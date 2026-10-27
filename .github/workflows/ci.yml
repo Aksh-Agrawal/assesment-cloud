@@ -1,0 +1,43 @@
+name: Verify cloud
+on: [push, pull_request]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: assessment
+          POSTGRES_PASSWORD: assessment
+          POSTGRES_DB: assessment_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U assessment -d assessment_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: pip install -r backend/requirements.lock && pip install -e . --no-deps && pip install pytest ruff
+      - run: ruff check backend shared schemas tests
+      - run: pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://assessment:assessment@localhost:5432/assessment_test
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
