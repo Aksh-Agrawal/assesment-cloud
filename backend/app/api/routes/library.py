@@ -73,7 +73,7 @@ def browse(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
 ):
-    query = latest_packs()
+    query = latest_packs(account.id)
     if profile_id is not None:
         owned(session, account, profile_id)
     elif selected is not None:
@@ -127,7 +127,7 @@ def browse(
 @router.get("/api/v1/student/library/{set_id}/versions")
 def versions(set_id: str, session: DB, account: Student):
     rows = session.scalars(
-        discoverable().where(QuestionPack.set_id == set_id).order_by(QuestionPack.version.desc())
+        discoverable(account.id).where(QuestionPack.set_id == set_id).order_by(QuestionPack.version.desc())
     ).all()
     if not rows:
         raise HTTPException(404, "Library item not found")
@@ -136,7 +136,7 @@ def versions(set_id: str, session: DB, account: Student):
 
 @router.get("/api/v1/student/library/{set_id}")
 def detail(set_id: str, session: DB, account: Student):
-    row = latest(session, set_id)
+    row = latest(session, set_id, account.id)
     if row is None:
         raise HTTPException(404, "Library item not found")
     return {**pack_view(row), "platforms": ["pi", "web"], "web_practice": "available"}
@@ -167,7 +167,7 @@ def add(profile_id: UUID, body: SelectInput, request: Request, session: DB, acco
     profile = owned(session, account, profile_id)
     if profile.status != "active":
         raise HTTPException(409, "Archived profile cannot select content")
-    if latest(session, body.set_id) is None:
+    if latest(session, body.set_id, account.id) is None:
         raise HTTPException(404, "Library item not found")
     row = session.scalar(
         select(LibrarySelection)
@@ -237,7 +237,7 @@ def send(
     )
     if link is None:
         raise HTTPException(404, "Linked profile not found")
-    if row.status != "active" or profile.status != "active" or latest(session, row.set_id) is None:
+    if row.status != "active" or profile.status != "active" or latest(session, row.set_id, account.id) is None:
         raise HTTPException(409, "Selection is unavailable")
     delivery = session.scalar(
         select(ProfileContentDelivery).where(
@@ -282,7 +282,7 @@ def profile_catalog(
     link = device_link(session, device, link_id, local_profile_id)
     selected_sets = eligible_deliveries(link).with_only_columns(LibrarySelection.set_id)
     rows = session.scalars(
-        latest_packs()
+        latest_packs(link.student_account_id)
         .where(QuestionPack.set_id.in_(selected_sets))
         .order_by(QuestionPack.set_id)
         .offset(offset)

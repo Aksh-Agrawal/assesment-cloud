@@ -207,6 +207,8 @@ class QuestionSet(Base):
     set_id: Mapped[str] = mapped_column(String(100), primary_key=True)
     chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id"), index=True)
     title: Mapped[str] = mapped_column(String(200))
+    owner_account_id: Mapped[UUID | None] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT", name="fk_question_sets_owner"))
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
 
 class ContentVersion(Base):
@@ -480,3 +482,21 @@ class AssignmentRecipient(Base):
     membership_id: Mapped[UUID] = mapped_column(ForeignKey("institute_memberships.id"), primary_key=True)
     study_profile_id: Mapped[UUID] = mapped_column(ForeignKey("study_profiles.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AccountDeviceLink(Base):
+    """Product ownership, independent of transport credentials; retain revoked history."""
+    __tablename__ = "account_device_links"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'revoked')"),
+        Index("uq_active_account_device_owner", "device_id", unique=True,
+              postgresql_where=text("status = 'active'"), sqlite_where=text("status = 'active'")),
+        Index("uq_active_account_primary_device", "account_id", unique=True,
+              postgresql_where=text("status = 'active'"), sqlite_where=text("status = 'active'")),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT"))
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="RESTRICT"))
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

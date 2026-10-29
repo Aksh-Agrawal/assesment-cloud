@@ -55,6 +55,10 @@ def required(session, model, key):
     row = session.get(model, key)
     if row is None:
         raise HTTPException(404, "Record not found")
+    if isinstance(row, (QuestionPack, ContentVersion, QuestionSet)):
+        owner = row if isinstance(row, QuestionSet) else session.get(QuestionSet, row.set_id)
+        if owner is not None and owner.owner_account_id is not None:
+            raise HTTPException(404, "Record not found")
     return row
 
 
@@ -253,7 +257,7 @@ def version_json(row, session):
 def content(session: DB, user: User):
     return [
         version_json(row, session)
-        for row in session.scalars(select(ContentVersion).order_by(ContentVersion.id.desc()))
+        for row in session.scalars(select(ContentVersion).join(QuestionSet, QuestionSet.set_id == ContentVersion.set_id).where(QuestionSet.owner_account_id.is_(None)).order_by(ContentVersion.id.desc()))
     ]
 
 
@@ -326,6 +330,8 @@ async def upload(request: Request, session: DB, user: User):
         question_set = QuestionSet(set_id=metadata.id, chapter_id=chapter.id, title=metadata.title)
         session.add(question_set)
         session.flush()
+    elif question_set.owner_account_id is not None:
+        raise HTTPException(404, "Content not found")
     elif question_set.chapter_id != chapter.id:
         raise HTTPException(409, "A question set cannot change its subject/chapter")
     row = ContentVersion(

@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.app.api.dependencies import AuthenticatedDevice, authenticate_device
 from backend.app.api.routes.student import DB, Student, owned
 from backend.app.db.models import (
+    AccountDeviceLink,
     Device,
     ProfileDeviceLink,
     ProfileLinkSession,
@@ -200,6 +201,10 @@ def claim(body: Claim, request: Request, session: DB, device: DeviceActor):
         .with_for_update()
     )
     if profile is None:
+        link_error("LINK_OWNERSHIP_MISMATCH", 403)
+    owner = session.scalar(select(AccountDeviceLink).where(
+        AccountDeviceLink.device_id == device.database_id, AccountDeviceLink.status == "active"))
+    if owner and owner.account_id != profile.account_id:
         link_error("LINK_OWNERSHIP_MISMATCH", 403)
     previous = list(
         session.scalars(

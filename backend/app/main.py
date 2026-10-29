@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from backend.app.api.limits import RequestBodyLimitMiddleware
 from backend.app.api.routes import (
+    account_devices,
     admin,
     attempts,
     content,
@@ -29,6 +30,7 @@ from backend.app.api.routes import (
     profile_links,
     student,
     updates,
+    uploads,
 )
 from backend.app.config import Settings
 from backend.app.db.models import Base
@@ -119,7 +121,7 @@ def create_app(
             ):
                 return JSONResponse({"detail": "Untrusted origin"}, status_code=403)
         if request.method == "POST" and (
-            path.endswith("/auth/login") or path.endswith("/auth/register") or path.endswith("/pairing/request") or path == "/api/v1/profile-links/claim" or path.endswith("/link-sessions") or "/institute-invitations/" in path
+            path.endswith("/auth/login") or path.endswith("/auth/register") or path.endswith("/pairing/request") or path == "/api/v1/profile-links/claim" or path.endswith("/link-sessions") or path.endswith("/devices/preview") or path.endswith("/devices/connect") or "/institute-invitations/" in path
         ):
             key = (request.client.host if request.client else "unknown", path)
             now = time.monotonic()
@@ -174,6 +176,8 @@ def create_app(
 
     application.include_router(admin.router)
     application.include_router(student.router)
+    application.include_router(account_devices.router)
+    application.include_router(uploads.router)
     application.include_router(profile_links.router)
     application.include_router(library.router)
     application.include_router(practice.router)

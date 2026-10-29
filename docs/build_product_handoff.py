@@ -1,11 +1,17 @@
 """Build the inspected-state and student-first product handoff PDF."""
-from pathlib import Path
 from html import escape
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, Table, TableStyle, KeepTogether
+from pathlib import Path
+
 from reportlab.lib import colors
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.platypus import (
+    PageBreak,
+    Paragraph,
+    SimpleDocTemplate,
+    Table,
+    TableStyle,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'output' / 'pdf'
@@ -28,7 +34,8 @@ def sub(title,text):
 def bullet(text):
     story.append(Paragraph(escape(text), styles['BodyCustom'], bulletText='-'))
 def page(number,title,tag='PRODUCT & ENGINEERING HANDOFF'):
-    if story: story.append(PageBreak())
+    if story:
+        story.append(PageBreak())
     para(f'{tag}  /  {number:02d}', 'LabelCustom')
     para(title,'SectionCustom')
     source.append('\n## '+title+'\n')

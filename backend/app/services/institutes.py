@@ -11,6 +11,7 @@ from backend.app.db.models import (
     InstituteMembership,
     InstituteStaffMembership,
     QuestionPack,
+    QuestionSet,
     StudyProfile,
 )
 from backend.app.services.pairing import _aware
@@ -50,6 +51,7 @@ def work_query(profile_id):
         .join(InstituteMembership, InstituteMembership.id == AssignmentRecipient.membership_id)
         .join(Institute, Institute.id == InstituteAssignment.institute_id)
         .join(QuestionPack, QuestionPack.id == InstituteAssignment.pack_id)
+        .join(QuestionSet, QuestionSet.set_id == QuestionPack.set_id)
         .join(StudyProfile, StudyProfile.id == InstituteMembership.study_profile_id)
         .where(
             AssignmentRecipient.study_profile_id == profile_id,
@@ -60,6 +62,7 @@ def work_query(profile_id):
             Institute.status == "active",
             StudyProfile.status == "active",
             InstituteAssignment.status == "active",
+            QuestionSet.owner_account_id.is_(None),
         )
     )
 
@@ -101,7 +104,9 @@ def published_pack(session, pack_id):
     row = session.scalar(
         select(QuestionPack)
         .join(ContentVersion, ContentVersion.pack_id == QuestionPack.id)
+        .join(QuestionSet, QuestionSet.set_id == QuestionPack.set_id)
         .where(
+            QuestionSet.owner_account_id.is_(None),
             QuestionPack.id == pack_id,
             QuestionPack.is_active.is_(True),
             ContentVersion.state == "PUBLISHED",

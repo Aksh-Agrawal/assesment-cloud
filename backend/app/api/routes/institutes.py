@@ -25,6 +25,7 @@ from backend.app.db.models import (
     InstituteMembership,
     InstituteStaffMembership,
     QuestionPack,
+    QuestionSet,
     StudentAccount,
     StudyProfile,
 )
@@ -414,7 +415,8 @@ def content(institute_id: UUID, session: DB, user: User):
         for p in session.scalars(
             select(QuestionPack)
             .join(ContentVersion, ContentVersion.pack_id == QuestionPack.id)
-            .where(ContentVersion.state == "PUBLISHED", QuestionPack.is_active.is_(True))
+            .join(QuestionSet, QuestionSet.set_id == QuestionPack.set_id)
+            .where(ContentVersion.state == "PUBLISHED", QuestionPack.is_active.is_(True), QuestionSet.owner_account_id.is_(None))
         )
     ]
 

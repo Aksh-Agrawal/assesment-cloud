@@ -44,7 +44,7 @@ export default function StudentHistory({ route }: { route: string[] }) {
     let active = true;
     if (!attemptId) studentApi<StudyProfile[]>("profiles").then(rows => {
       if (!active) return;
-      setProfiles(rows); if (!initialProfileId) setProfileId(rows[0]?.id || "");
+      setProfiles(rows); setProfileId(initialProfileId || rows[0]?.id || "");
     }).catch(e => { if (active) setError(e instanceof Error ? e.message : "Unable to load profiles."); });
     return () => { active = false; };
   }, [attemptId, initialProfileId]);
@@ -70,7 +70,7 @@ export default function StudentHistory({ route }: { route: string[] }) {
   }, [attemptId, profileId, offset, source, revision]);
   if (attemptId) return <section className="practice-result">
     <h1>Attempt Result</h1>{error && <p role="alert">{error}</p>}{busy && <p>Loading result...</p>}
-    {detail && <><h2>{detail.title}</h2><p>{detail.institute_assignment_id ? "Institute Assignment / " + detail.institute_name + " / " + detail.assignment_title : "Personal Practice"}</p>
+    {detail && <><h2>{detail.title}</h2><p>Study Profile: {detail.study_profile_name || detail.study_profile_id} / {detail.content_origin === "student_created" ? "Student-created content" : "Published content"}</p><p>{detail.institute_assignment_id ? "Institute Assignment / " + detail.institute_name + " / " + detail.assignment_title : "Personal Practice"}</p>
       <p>{detail.source === "web" ? "Web" : "Raspberry Pi"} / Version {detail.version} / {new Date(detail.completed_at).toLocaleString()}</p>
       <dl className="result-grid">
         <div><dt>Score</dt><dd>{detail.result.score}</dd></div>

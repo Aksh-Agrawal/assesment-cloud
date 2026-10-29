@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import ProfileLinks from "@/components/profile-links";
+import StudentHome from "@/components/student-home";
+import AccountDevices from "@/components/account-devices";
 import StudentLibrary from "@/components/student-library";
 import BrowserPractice from "@/components/browser-practice";
 import StudentInstitutes from "@/components/student-institutes";
@@ -11,8 +12,8 @@ import { ApiError } from "@/lib/api";
 import { studentApi, type StudentAccount, type StudyProfile } from "@/lib/student-api";
 const navigation = [
   ["", "Home"], ["profiles", "Profiles"], ["library", "Library"],
-  ["practice", "Practice / Downloads"], ["history", "History"],
-  ["institute", "Institute"], ["analytics", "Analytics"], ["account", "Account / Devices"],
+  ["practice", "Practice & Downloads"], ["history", "History"],
+  ["institute", "Institute"], ["analytics", "Analytics"], ["account", "Account & Devices"],
 ];
 export default function StudentPortal({ route }: { route: string[] }) {
   const router = useRouter();
@@ -20,10 +21,10 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const profileId = section === "profiles" ? route[1] : undefined;
   const analyticsId = section === "analytics" ? route[1] : undefined;
   const authPage = section === "login" || section === "register";
-  const navigationProfile = ["profiles", "library", "practice", "analytics"].includes(section) ? route[1] :
+  const navigationProfile = ["profiles", "library", "practice", "analytics", "institute"].includes(section) ? route[1] :
     section === "history" && route[1] === "profile" ? route[2] : undefined;
   function studentPath(path: string) {
-    if (navigationProfile && ["library", "practice", "analytics"].includes(path)) return "/" + path + "/" + navigationProfile;
+    if (navigationProfile && ["library", "practice", "analytics", "institute"].includes(path)) return "/" + path + "/" + navigationProfile;
     if (navigationProfile && path === "history") return "/history/profile/" + navigationProfile;
     return "/" + path;
   }
@@ -51,6 +52,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
           }
         }
         if (section === "profiles") {
+          setProfile(null);
           if (profileId) {
             const detail = await studentApi<StudyProfile>("profiles/" + encodeURIComponent(profileId));
             if (active) setProfile(detail);
@@ -121,18 +123,18 @@ export default function StudentPortal({ route }: { route: string[] }) {
       <main className="student-main">
         {error && <p role="alert">{error}</p>}
         {loading ? <p role="status">Loading your account...</p> : account && <>
-          {section === "" && <><h1>Welcome, {account.display_name}</h1><p>Choose a study profile to get started.</p><Link href="/profiles">Your Study Profiles</Link></>}
+          {section === "" && <StudentHome account={account} />}
           {section === "profiles" && !profileId && <>
             <h1>Your Study Profiles</h1>
             <div className="student-profiles">{profiles.map(p => <article key={p.id}>
               <h2>{p.name}</h2><p>{p.exam_context} / {p.status}</p><Link href={"/profiles/" + p.id}>Open</Link>
             </article>)}</div>
             {!profiles.length && <p>Create your first study profile.</p>}
-            <h2>Create Profile</h2>
+            <h2>{profiles.length < 3 ? "+ Create Profile" : "3 / 3 profiles — Profile limit reached"}</h2>
           </>}
           {section === "profiles" && (!profileId || profile) && <>
             {profile && <><h1>{profile.name}</h1><p>{profile.exam_context} / {profile.status}</p></>}
-            {profile?.status !== "archived" && <form key={profile?.id || "new"} onSubmit={saveProfile}>
+            {(profile ? profile.status !== "archived" : profiles.length < 3) && <form key={profile?.id || "new"} onSubmit={saveProfile}>
               <label>Profile name<input name="name" required maxLength={200} defaultValue={profile?.name} /></label>
               <label>Exam context<input name="exam_context" required maxLength={100} placeholder="For example, NEET" defaultValue={profile?.exam_context} /></label>
               <button disabled={busy}>{busy ? "Saving..." : profile ? "Save profile" : "Create profile"}</button>
@@ -142,7 +144,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                 setProfile(await studentApi<StudyProfile>("profiles/" + profile.id + "/archive", "POST"));
               });
             }}>Archive profile</button>}
-            {profile && <><p><Link href={"/practice/" + profile.id}>My Library / Downloads</Link></p><p><Link href={"/library/" + profile.id}>Browse General Library</Link></p><p><Link href={"/history/profile/" + profile.id}>Study Profile History</Link></p><ProfileLinks profileId={profile.id} enabled={profile.status === "active"} /><p><Link href="/profiles">All profiles</Link></p></>}
+            {profile && <><p><Link href={"/practice/" + profile.id}>Practice & Downloads</Link></p><p><Link href={"/library/" + profile.id}>Browse Library</Link></p><p><Link href={"/history/profile/" + profile.id}>Study Profile History</Link></p><p><Link href="/account">Account &amp; Devices</Link> — profiles sync automatically to your connected Raspberry Pi.</p><p><Link href="/profiles">All profiles</Link></p></>}
           </>}
           {section === "analytics" && <><h1>Analytics</h1><p>Your performance analytics will appear here.</p>
             <p>Your assessment history is being preserved for future analytics. Detailed metrics have not yet been enabled.</p>
@@ -154,10 +156,10 @@ export default function StudentPortal({ route }: { route: string[] }) {
           </>}
           {section === "library" && <StudentLibrary personal={false} initialProfileId={route[1]} />}
           {section === "practice" && <StudentLibrary personal={true} initialProfileId={route[1]} />}
-          {section === "institute" && <StudentInstitutes />}
+          {section === "institute" && <StudentInstitutes key={route[1] || "institute"} initialProfileId={route[1]} />}
           {section === "history" && <StudentHistory route={route.slice(1)} />}
           {section === "web-practice" && <BrowserPractice route={route.slice(1)} />}
-          {section === "account" && <><h1>Account / Devices</h1><p>{account.display_name}</p><p>{account.email}</p><p>Open a study profile to link or manage its Raspberry Pi devices.</p>
+          {section === "account" && <><AccountDevices account={account} />
             <button disabled={busy} onClick={() => void perform(async () => { await studentApi("auth/logout", "POST"); window.location.replace("/login"); })}>Log out</button></>}
           {section !== "web-practice" && !navigation.some(([path]) => path === section) && <h1>Page not found</h1>}
         </>}

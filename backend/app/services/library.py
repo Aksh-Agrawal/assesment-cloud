@@ -1,33 +1,37 @@
 """Student discovery is opt-in; selections and delivery are not staff assignments."""
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from backend.app.db.models import (
     ContentVersion,
     LibrarySelection,
     ProfileContentDelivery,
     QuestionPack,
+    QuestionSet,
     StudentLibraryPublication,
 )
 from backend.app.services.pairing import _aware
 
 
-def discoverable():
+def discoverable(account_id=None):
     return (
         select(QuestionPack)
-        .join(StudentLibraryPublication, StudentLibraryPublication.pack_id == QuestionPack.id)
+        .outerjoin(StudentLibraryPublication, StudentLibraryPublication.pack_id == QuestionPack.id)
+        .join(QuestionSet, QuestionSet.set_id == QuestionPack.set_id)
         .join(ContentVersion, ContentVersion.pack_id == QuestionPack.id)
         .where(
             QuestionPack.is_active.is_(True),
-            StudentLibraryPublication.enabled.is_(True),
+            QuestionSet.archived.is_(False),
+            or_(and_(QuestionSet.owner_account_id.is_(None), StudentLibraryPublication.enabled.is_(True)),
+                QuestionSet.owner_account_id == account_id if account_id is not None else False),
             ContentVersion.state == "PUBLISHED",
         )
     )
 
 
-def latest_packs():
-    available = discoverable().subquery()
+def latest_packs(account_id=None):
+    available = discoverable(account_id).subquery()
     versions = (
         select(available.c.set_id, func.max(available.c.version).label("version"))
         .group_by(available.c.set_id)
@@ -39,9 +43,9 @@ def latest_packs():
     )
 
 
-def latest(session, set_id):
+def latest(session, set_id, account_id=None):
     return session.scalar(
-        discoverable()
+        discoverable(account_id)
         .where(QuestionPack.set_id == set_id)
         .order_by(QuestionPack.version.desc())
         .limit(1)
@@ -96,7 +100,7 @@ def delivery_for_pack(session, link, set_id, version):
         eligible_deliveries(link).where(LibrarySelection.set_id == set_id)
     ).first()
     pack = session.scalar(
-        discoverable().where(QuestionPack.set_id == set_id, QuestionPack.version == version)
+        discoverable(link.student_account_id).where(QuestionPack.set_id == set_id, QuestionPack.version == version)
     )
     if row is None or pack is None:
         raise HTTPException(404, "Eligible pack not found")
@@ -104,7 +108,7 @@ def delivery_for_pack(session, link, set_id, version):
 
 
 def selection_view(session, row):
-    pack = latest(session, row.set_id)
+    pack = latest(session, row.set_id, row.student_account_id)
     deliveries = []
     from backend.app.db.models import ProfileDeviceLink
 

@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "content_status": "development_fixture",
+  "content_notice": "Sample/testing content only. Not reviewed or licensed for production educational use.",
+  "set": {
+    "id": "demo-sample-1",
+    "version": 1,
+    "title": "Sample Set 1 - Sample / Demo Content",
+    "subject": "Biology",
+    "chapter": "Cell: The Unit of Life",
+    "marking": {
+      "correct": 4,
+      "wrong": -1,
+      "skip": 0
+    }
+  },
+  "questions": [
+    {
+      "id": "demo-1-q1",
+      "position": 1,
+      "topic": "Cell Theory",
+      "difficulty": 1,
+      "question_text": "Which statement is part of classical cell theory?",
+      "options": [
+        {
+          "key": "A",
+          "text": "All living organisms are composed of one or more cells"
+        },
+        {
+          "key": "B",
+          "text": "Every cell contains a cell wall"
+        },
+        {
+          "key": "C",
+          "text": "Viruses are made of cells"
+        },
+        {
+          "key": "D",
+          "text": "All cells contain chloroplasts"
+        }
+      ],
+      "correct_key": "A",
+      "explanation": "Classical cell theory states that organisms are composed of cells and that the cell is the basic unit of life.",
+      "media_ref": null
+    },
+    {
+      "id": "demo-1-q2",
+      "position": 2,
+      "topic": "Cell Organelles",
+      "difficulty": 1,
+      "question_text": "Which organelle is the main site of aerobic ATP production in a eukaryotic cell?",
+      "options": [
+        {
+          "key": "A",
+          "text": "Golgi apparatus"
+        },
+        {
+          "key": "B",
+          "text": "Mitochondrion"
+        },
+        {
+          "key": "C",
+          "text": "Lysosome"
+        },
+        {
+          "key": "D",
+          "text": "Nucleolus"
+        }
+      ],
+      "correct_key": "B",
+      "explanation": "Oxidative phosphorylation occurs on the inner mitochondrial membrane.",
+      "media_ref": null
+    },
+    {
+      "id": "demo-1-q3",
+      "position": 3,
+      "topic": "Ribosomes",
+      "difficulty": 1,
+      "question_text": "What is the primary function of ribosomes?",
+      "options": [
+        {
+          "key": "A",
+          "text": "Lipid storage"
+        },
+        {
+          "key": "B",
+          "text": "DNA replication"
+        },
+        {
+          "key": "C",
+          "text": "Protein synthesis"
+        },
+        {
+          "key": "D",
+          "text": "ATP storage"
+        }
+      ],
+      "correct_key": "C",
+      "explanation": "Ribosomes translate messenger RNA to form polypeptides.",
+      "media_ref": null
+    },
+    {
+      "id": "demo-1-q4",
+      "position": 4,
+      "topic": "Plasma Membrane",
+      "difficulty": 1,
+      "question_text": "Which model describes the plasma membrane as proteins embedded in a mobile lipid bilayer?",
+      "options": [
+        {
+          "key": "A",
+          "text": "Lock-and-key model"
+        },
+        {
+          "key": "B",
+          "text": "Operon model"
+        },
+        {
+          "key": "C",
+          "text": "Sliding filament model"
+        },
+        {
+          "key": "D",
+          "text": "Fluid mosaic model"
+        }
+      ],
+      "correct_key": "D",
+      "explanation": "The fluid mosaic model describes lateral movement of lipids and many membrane proteins.",
+      "media_ref": null
+    },
+    {
+      "id": "demo-1-q5",
+      "position": 5,
+      "topic": "Nucleus",
+      "difficulty": 1,
+      "question_text": "The nucleolus is chiefly associated with the production of which cellular component?",
+      "options": [
+        {
+          "key": "A",
+          "text": "Ribosomal subunits"
+        },
+        {
+          "key": "B",
+          "text": "Spindle fibres"
+        },
+        {
+          "key": "C",
+          "text": "Cellulose fibres"
+        },
+        {
+          "key": "D",
+          "text": "Glycogen granules"
+        }
+      ],
+      "correct_key": "A",
+      "explanation": "Ribosomal RNA is transcribed and ribosomal subunits begin assembly in the nucleolus.",
+      "media_ref": null
+    }
+  ]
+}

@@ -47,28 +47,21 @@ try {
   await page.getByRole("button", { name: "Create profile", exact: true }).click();
   await page.waitForURL(/\/profiles\/[a-f0-9-]+$/);
   const profileUrl = page.url();
-  const provision = spawnSync(python, ["-c",
-    "from backend.app.main import create_app; from backend.app.config import Settings; from backend.tests.conftest import issue_test_credential; app=create_app(Settings.from_environment()); issue_test_credential(app)"],
-    { cwd: root, env, encoding: "utf8" });
-  assert.equal(provision.status, 0);
-  await page.getByRole("button", { name: "Link Raspberry Pi", exact: true }).click();
-  await page.locator(".link-code").waitFor();
-  await page.screenshot({ path: join(temporary, "link-code.png"), fullPage: true });
-  await page.getByRole("button", { name: "Cancel link code", exact: true }).click();
-  await page.getByText("Link cancelled", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Link Raspberry Pi", exact: true }).click();
-  await page.locator(".link-code").waitFor();
-  const linkCode = (await page.locator(".link-code").innerText()).replaceAll(" ", "");
-  const claim = await fetch(apiOrigin + "/api/v1/profile-links/claim", {
-    method: "POST", headers: { "Content-Type": "application/json",
-      Authorization: "Bearer device_testid.test-secret-never-logged" },
-    body: JSON.stringify({ code: linkCode, local_profile_id: "browser-local-profile" }),
-  });
-  assert.equal(claim.status, 200);
-  const claimedLink = await claim.json();
-  await page.getByText("Linked successfully", { exact: true }).waitFor();
-  await page.getByRole("heading", { name: "Test device", exact: true }).waitFor();
-  await page.screenshot({ path: join(temporary, "linked-device.png"), fullPage: true });
+  const intentResponse = await fetch(apiOrigin + "/api/v1/pairing/request", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({device_id:crypto.randomUUID(),device_name:"Assessment Pi"})});
+  assert.equal(intentResponse.status,201);
+  const intent=await intentResponse.json();
+  await page.goto(webOrigin+"/account");
+  await page.getByLabel("Pairing code").fill(intent.pairing_code);
+  await page.getByRole("button",{name:"Connect Raspberry Pi",exact:true}).click();
+  await page.getByRole("dialog",{name:"Confirm device connection"}).waitFor();
+  await page.getByRole("button",{name:"Connect",exact:true}).click();
+  await page.getByRole("button",{name:"Disconnect Device",exact:true}).waitFor();
+  const claim=await fetch(apiOrigin+"/api/v1/pairing/"+intent.session_id+"/claim",{method:"POST",headers:{"X-Pairing-Claim":intent.claim_secret}});
+  assert.equal(claim.status,200);
+  const credential=(await claim.json()).credential;
+  const state=await fetch(apiOrigin+"/api/v1/device-account",{headers:{Authorization:"Bearer "+credential}});
+  const claimedLink=(await state.json()).profiles[0];
+  await page.goto(profileUrl);
   const publicationScript = [
     "import os",
     "from pathlib import Path",
@@ -92,28 +85,28 @@ try {
   const publication = spawnSync(python, ["-c", publicationScript], { cwd: root, env, encoding: "utf8" });
   assert.equal(publication.status, 0, publication.stderr);
   await page.getByRole("link", { name: "Library", exact: true }).click();
-  await page.getByRole("heading", { name: "General Library", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
   await page.getByLabel("Search title").fill("Cell");
   await page.getByRole("button", { name: "Filter library", exact: true }).click();
   await page.getByRole("button", { name: "View details", exact: true }).click();
   await page.getByRole("region", { name: "Pack details", exact: true }).waitFor();
   await page.getByRole("button", { name: "Close details", exact: true }).click();
-  await page.getByRole("button", { name: "Add to My Library", exact: true }).click();
-  await page.getByText("Added to My Library.", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "View My Library", exact: true }).click();
-  await page.getByRole("heading", { name: "My Library", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Add to Practice", exact: true }).click();
+  await page.getByText("Added to Practice.", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Practice & Downloads", exact: true }).waitFor();
   await page.getByRole("button", { name: "Send to Pi", exact: true }).click();
   await page.getByText("Queued", { exact: true }).waitFor();
-  const deviceHeaders = { Authorization: "Bearer device_testid.test-secret-never-logged" };
-  const catalogResponse = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/catalog?local_profile_id=browser-local-profile", { headers: deviceHeaders });
+  const deviceHeaders = { Authorization: "Bearer " + credential };
+  const catalogResponse = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/catalog?local_profile_id=cloud-" + profileUrl.split("/").at(-1) + "", { headers: deviceHeaders });
   assert.equal(catalogResponse.status, 200);
   const deliveredPack = (await catalogResponse.json()).packs[0];
-  const bytes = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/packs/" + deliveredPack.set_id + "/" + deliveredPack.version + "?local_profile_id=browser-local-profile", { headers: deviceHeaders });
+  const bytes = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/packs/" + deliveredPack.set_id + "/" + deliveredPack.version + "?local_profile_id=cloud-" + profileUrl.split("/").at(-1) + "", { headers: deviceHeaders });
   assert.equal(bytes.status, 200);
   assert.equal((await bytes.arrayBuffer()).byteLength, deliveredPack.size_bytes);
   const acknowledgement = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/status", {
     method: "POST", headers: { ...deviceHeaders, "Content-Type": "application/json" },
-    body: JSON.stringify({ local_profile_id: "browser-local-profile", set_id: deliveredPack.set_id, version: deliveredPack.version, status: "downloaded" }),
+    body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, set_id: deliveredPack.set_id, version: deliveredPack.version, status: "downloaded" }),
   });
   assert.equal(acknowledgement.status, 200);
   await page.getByRole("button", { name: "Refresh delivery status", exact: true }).click();
@@ -121,12 +114,23 @@ try {
   await page.screenshot({ path: join(temporary, "my-library.png"), fullPage: true });
   await page.getByRole("button", { name: "Remove from My Library", exact: true }).click();
   await page.getByText("No available packs in your personal library.", { exact: true }).waitFor();
+  await page.goto(webOrigin+"/library/"+profileUrl.split("/").at(-1));
+  await page.getByRole("button",{name:"My Uploads",exact:true}).click();
+  await page.getByRole("button",{name:"Create Question Set",exact:true}).click();
+  await page.getByLabel("title",{exact:true}).fill("My Manual Revision");
+  await page.getByLabel("chapter",{exact:true}).fill("Cells");
+  await page.getByLabel("Question text",{exact:true}).fill("Which option is A?");
+  for(const key of ["A","B","C","D"]) await page.getByLabel(key,{exact:true}).fill("Option "+key);
+  await page.getByLabel("Explanation",{exact:true}).fill("A is the first option.");
+  await page.getByRole("button",{name:"Preview",exact:true}).click();
+  await page.getByRole("button",{name:"Save private question set",exact:true}).click();
+  await page.getByText("Private question set saved.",{exact:true}).waitFor();
+  await page.getByRole("heading",{name:"My Manual Revision",exact:true}).waitFor();
+  await page.getByLabel("Upload Question Set — JSON",{exact:true}).setInputFiles(join(root,"content","sample_set_2.json"));
+  await page.getByRole("button",{name:"Save private question set",exact:true}).click();
+  await page.getByRole("heading",{name:"Sample Set 2 - Sample / Demo Content",exact:true}).waitFor();
+  await page.screenshot({path:join(temporary,"private-uploads.png"),fullPage:true});
   await page.goto(profileUrl);
-  await page.getByRole("button", { name: "Unlink", exact: true }).waitFor();
-  page.once("dialog", dialog => dialog.accept());
-  await page.getByRole("button", { name: "Unlink", exact: true }).click();
-  await page.getByText(/Status: revoked/).waitFor();
-
   await page.getByLabel("Profile name").fill("NEET preparation");
   await page.getByRole("button", { name: "Save profile", exact: true }).click();
   await page.getByRole("heading", { name: "NEET preparation", exact: true }).waitFor();
@@ -140,6 +144,10 @@ try {
   const neetId=profileUrl.split("/").at(-1);
   const jeeResponse=await context.request.post(webOrigin+"/api/student/profiles",{headers:{Origin:webOrigin},data:{name:"JEE",exam_context:"JEE"}});
   assert.equal(jeeResponse.status(),201);const jee=await jeeResponse.json();
+  const third=await context.request.post(webOrigin+"/api/student/profiles",{headers:{Origin:webOrigin},data:{name:"UPSC",exam_context:"UPSC"}});
+  assert.equal(third.status(),201);
+  const fourth=await context.request.post(webOrigin+"/api/student/profiles",{headers:{Origin:webOrigin},data:{name:"Fourth",exam_context:"x"}});
+  assert.equal(fourth.status(),409);
   await page.reload();await page.getByLabel(/Study Profile/).selectOption(jee.id);
   await page.getByText("Selected Study Profile: JEE / JEE",{exact:true}).waitFor();
   assert.equal(await page.getByRole("link",{name:"View History",exact:true}).getAttribute("href"),"/history/profile/"+jee.id);
@@ -149,7 +157,7 @@ try {
   await page.goto(webOrigin+"/analytics/"+neetId);
   await page.getByText(/Selected Study Profile: NEET preparation/).waitFor();
   await page.screenshot({ path: join(temporary, "analytics.png"), fullPage: true });
-  await page.getByRole("link", { name: "Account / Devices", exact: true }).click();
+  await page.getByRole("link", { name: "Account & Devices", exact: true }).click();
   await page.getByRole("button", { name: "Log out", exact: true }).click();
   await page.waitForURL("**/login");
   await page.getByLabel("Email", { exact: true }).fill("student-a@example.test");
@@ -181,7 +189,7 @@ try {
   await page.goto(webOrigin + "/staff/login");
   await page.getByRole("button", { name: /sign in|log in/i }).waitFor();
   assert.deepEqual(errors, []);
-  console.log("PASS: real browser registration, login/logout, profile create/list/select/edit/archive, analytics, link code generation/cancel/claim/list/unlink, library browse/filter/details/select/send/remove, cross-account errors and staff login.");
+  console.log("PASS: real browser registration, login/logout, profile create/list/select/edit/archive, analytics, self-service account pairing, private JSON upload/manual builder, three-profile limit, library browse/filter/details/select/send/remove, cross-account errors and staff login.");
   console.log("Screenshots: " + temporary);
 } finally {
   await browser?.close();

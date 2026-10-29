@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import StudentUploads from "@/components/student-uploads";
 import { useRouter } from "next/navigation";
 import { ContinuePractice } from "@/components/student-history";
 import { useEffect, useState } from "react";
@@ -14,6 +15,7 @@ const statusLabel: Record<string, string> = { queued: "Queued", downloaded: "Dow
 
 export default function StudentLibrary({ personal, initialProfileId }: { personal: boolean; initialProfileId?: string }) {
   const router = useRouter();
+  const [tab, setTab] = useState("browse");
   const [profiles, setProfiles] = useState<StudyProfile[]>([]);
   const [profileId, setProfileId] = useState(initialProfileId || "");
   const [items, setItems] = useState<Pack[]>([]);
@@ -34,7 +36,7 @@ export default function StudentLibrary({ personal, initialProfileId }: { persona
       if (!active) return;
       const available = rows.filter(p => p.status === "active");
       setProfiles(available);
-      if (!initialProfileId) setProfileId(available[0]?.id || "");
+      setProfileId(initialProfileId || available[0]?.id || "");
     }).catch(e => { if (active) setError(e instanceof Error ? e.message : "Unable to load profiles."); });
     return () => { active = false; };
   }, [initialProfileId]);
@@ -65,16 +67,18 @@ export default function StudentLibrary({ personal, initialProfileId }: { persona
     catch (e) { setError(e instanceof Error ? e.message : "Unable to update library."); }
     finally { setBusy(false); }
   }
-  const rows = personal ? selections.map(s => s.pack).filter((p): p is Pack => p !== null) : items;
+  const rows = (personal || tab === "selected") ? selections.map(s => s.pack).filter((p): p is Pack => p !== null) : items;
   const chosen = new Map(selections.map(s => [s.set_id, s]));
   return <section>
-    <h1>{personal ? "My Library" : "General Library"}</h1>
-    <p>{personal ? "Your selected packs and Raspberry Pi deliveries." : "Browse published study content. Choose a profile to build your own library."}</p>
-    <label>Study profile<select value={profileId} onChange={e => { const id = e.target.value; if (id) router.push("/" + (personal ? "practice" : "library") + "/" + id); setProfileId(id); setDetails(null); setOffset(0); setMessage(""); setItems([]); setSelections([]); setLinks([]); }}>
+    <h1>{personal ? "Practice & Downloads" : "Library"}</h1>
+    <p>{personal ? "Your selected packs and Raspberry Pi deliveries." : "Discover available content, including published sets and your private uploads."}</p>
+    <label>Study profile<select value={profileId} onChange={e => { const id = e.target.value; if (id) router.push("/" + (personal ? "practice" : "library") + "/" + id); setProfileId(id); if(id) localStorage.setItem("study-profile", id); setDetails(null); setOffset(0); setMessage(""); setItems([]); setSelections([]); setLinks([]); }}>
       <option value="">Choose a study profile</option>{profiles.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}
     </select></label>
     {!profiles.length && <p><Link href="/profiles">Create a study profile</Link> to select content.</p>}
-    {profileId && <p><Link href={"/" + (personal ? "library" : "practice") + "/" + profileId}>{personal ? "Browse General Library" : "View My Library"}</Link></p>}
+    {profileId && <p><Link href={"/" + (personal ? "library" : "practice") + "/" + profileId}>{personal ? "Browse Library" : "Open Practice & Downloads"}</Link></p>}
+    {!personal && <nav aria-label="Library sections"><button onClick={() => setTab("browse")}>Browse</button><button onClick={() => setTab("selected")}>My Library</button><button onClick={() => setTab("uploads")}>My Uploads</button></nav>}
+    {!personal && tab === "uploads" ? <StudentUploads profileId={profileId}/> : <>
     {!personal && <form onSubmit={e => {
       e.preventDefault(); const f = new FormData(e.currentTarget); setOffset(0);
       setFilter({ search: String(f.get("search") || ""), subject: String(f.get("subject") || ""), chapter: String(f.get("chapter") || "") });
@@ -103,8 +107,9 @@ export default function StudentLibrary({ personal, initialProfileId }: { persona
         }, "")}>View details</button>
         {!selection && <button disabled={busy || !profileId} onClick={() => void act(async () => {
           await studentApi(base + "/library", "POST", { set_id: pack.set_id });
-        }, "Added to My Library.")}>Add to My Library</button>}
-        {selection && <><button disabled={busy} onClick={() => void act(async () => {
+        }, "Added to Practice.")}>Add to Practice</button>}
+        {selection && !personal && <p>Added <Link href={"/practice/" + profileId}>Open Practice &amp; Downloads</Link></p>}
+        {selection && personal && <><button disabled={busy} onClick={() => void act(async () => {
           await studentApi(base + "/library/" + selection.id, "DELETE");
         }, "Selection removed. Historical attempts are retained.")}>Remove from My Library</button>
           <p><Link className="practice-start-link" href={"/web-practice/setup/" + profileId + "/" + encodeURIComponent(pack.set_id)}>Practice on Web</Link></p>
@@ -128,5 +133,6 @@ export default function StudentLibrary({ personal, initialProfileId }: { persona
     {details && <section className="student-link" aria-label="Pack details"><h2>Pack details</h2>
       {details.map(p => <p key={p.version}>{p.title} / {p.subject} / {p.chapter} / {p.question_count} questions / Version {p.version} / {(p.size_bytes / 1024).toFixed(1)} KB</p>)}
       <p>Start browser practice from your selected profile\u0027s My Library.</p><button onClick={() => setDetails(null)}>Close details</button></section>}
+    </>}
   </section>;
 }

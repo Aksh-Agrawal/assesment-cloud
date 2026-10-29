@@ -26,7 +26,7 @@ function harness(personal, api) {
     target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   const compiledModule = { exports: {} };
   new Function("require", "module", "exports", code)(id => ({
-    react: hooks, "next/navigation": { useRouter: () => ({ push() {} }) }, "@/components/student-history": { ContinuePractice: "continue-practice" }, "next/link": { __esModule: true, default: "a" },
+    react: hooks, "next/navigation": { useRouter: () => ({ push() {} }) }, "@/components/student-history": { ContinuePractice: "continue-practice" }, "@/components/student-uploads": { __esModule: true, default: "student-uploads" }, "next/link": { __esModule: true, default: "a" },
     "@/lib/student-api": { studentApi: api },
   })[id] || require(id), compiledModule, compiledModule.exports);
   function render() { cursor = effectCursor = 0; return compiledModule.exports.default({ personal }); }
@@ -68,9 +68,9 @@ function button(h, tree, name) { return h.nodes(tree).find(n => n?.type === "but
 test("general library shows real metadata and selected-profile add", async () => {
   const m = mock(), h = harness(false, m.api);
   let tree = await h.flush();
-  assert.ok(h.text(tree).includes("General Library"));
+  assert.ok(h.text(tree).includes("Library"));
   assert.ok(h.text(tree).includes("Cell"));
-  button(h, tree, "Add to My Library").props.onClick();
+  button(h, tree, "Add to Practice").props.onClick();
   tree = await h.flush();
   assert.ok(m.calls.some(c => c.path === "profiles/p1/library" && c.method === "POST" && c.body.set_id === "cell"));
   assert.ok(h.text(tree).includes("Selected / Latest available version"));

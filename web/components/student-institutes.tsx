@@ -5,10 +5,10 @@ import { studentApi, type StudyProfile } from "@/lib/student-api";
 type Membership = { id: string; institute_name: string; study_profile_id: string; status: string };
 type Work = { assignment_id: string; institute_name: string; title: string; instructions: string; due_at: string | null; set_id: string; version: number; attempts: string[] };
 type Preview = { institute_name: string; profile_name: string; request: string };
-export default function StudentInstitutes() {
+export default function StudentInstitutes({ initialProfileId }: { initialProfileId?: string } = {}) {
   const [members, setMembers] = useState<Membership[]>([]);
   const [profiles, setProfiles] = useState<StudyProfile[]>([]);
-  const [profileId, setProfileId] = useState("");
+  const [profileId, setProfileId] = useState(initialProfileId || "");
   const [work, setWork] = useState<Work[]>([]);
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);

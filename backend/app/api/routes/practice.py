@@ -58,7 +58,7 @@ def start(profile_id: UUID, body: Start, request: Request, session: DB, account:
             LibrarySelection.status == "active",
         )
     )
-    pack = latest(session, body.set_id)
+    pack = latest(session, body.set_id, account.id)
     if body.institute_assignment_id:
         from backend.app.services.institutes import recipient
         _, _, pack, _ = recipient(session, profile.id, body.institute_assignment_id, request.app.state.clock())

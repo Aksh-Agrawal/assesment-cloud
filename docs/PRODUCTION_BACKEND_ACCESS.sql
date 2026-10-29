@@ -5,7 +5,7 @@ DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='assessment_back
 
 GRANT SELECT, INSERT ON TABLE public.student_accounts TO assessment_backend;
 
-GRANT UPDATE (status) ON TABLE public.student_accounts TO assessment_backend;
+GRANT UPDATE (status, updated_at) ON TABLE public.student_accounts TO assessment_backend;
 
 CREATE POLICY assessment_backend_select ON public.student_accounts FOR SELECT TO assessment_backend USING (true);
 

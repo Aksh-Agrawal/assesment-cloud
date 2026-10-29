@@ -11,6 +11,6 @@ export async function studentApi<T>(path: string, method = "GET", body?: unknown
   });
   const value = await response.json();
   if (!response.ok) throw new ApiError(response.status,
-    typeof value.detail === "string" ? value.detail : value.detail?.message || "Please check your details and try again.");
+    typeof value.detail === "string" ? value.detail : value.detail?.errors ? value.detail.message + ": " + value.detail.errors.map((e: {path: string; message: string}) => e.path + " " + e.message).join("; ") : value.detail?.message || "Please check your details and try again.");
   return value as T;
 }

@@ -68,9 +68,9 @@ try {
   const publication = spawnSync(python, ["-c", publicationScript], { cwd: root, env, encoding: "utf8" });
   assert.equal(publication.status, 0, publication.stderr);
   await page.goto(webOrigin + "/library/" + profileId);
-  await page.getByRole("button", { name: "Add to My Library", exact: true }).click();
-  await page.getByText("Added to My Library.", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "View My Library", exact: true }).click();
+  await page.getByRole("button", { name: "Add to Practice", exact: true }).click();
+  await page.getByText("Added to Practice.", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
   await page.getByRole("link", { name: "Practice on Web", exact: true }).click();
   await page.getByRole("heading", { name: "Test Setup", exact: true }).waitFor();
   await page.getByRole("button", { name: "Start Practice", exact: true }).click();

@@ -15,6 +15,7 @@ export type Result = {
   confidence: Record<string, { total: number; correct: number; wrong: number }>;
 };
 export type HistoryAttempt = {
+  content_origin?: string; study_profile_name?: string;
   assignment_title?: string; institute_name?: string; institute_assignment_id?: string | null; context?: "personal" | "institute";
   attempt_id: string; study_profile_id: string; source: "web" | "device"; title: string;
   set_id: string; version: number; completed_at: string; result: Result;

@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.api.dependencies import database_session
@@ -169,6 +169,13 @@ def profiles(session: DB, account: Student):
 
 @router.post("/profiles", status_code=201)
 def create_profile(body: NewProfile, request: Request, session: DB, account: Student):
+    # Serialize profile creation per owner (including concurrent web/device requests).
+    session.execute(update(StudentAccount).where(StudentAccount.id == account.id)
+                    .values(updated_at=request.app.state.clock()))
+    count = session.scalar(select(func.count()).select_from(StudyProfile)
+                           .where(StudyProfile.account_id == account.id))
+    if count >= 3:
+        raise HTTPException(409, "Profile limit reached: 3 / 3 profiles (archived profiles count).")
     now = request.app.state.clock()
     profile = StudyProfile(
         id=uuid4(),

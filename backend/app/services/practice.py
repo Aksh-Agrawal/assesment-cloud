@@ -9,7 +9,13 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from backend.app.db.models import Attempt, ContentVersion, PracticeSession, StudyProfile
+from backend.app.db.models import (
+    Attempt,
+    ContentVersion,
+    PracticeSession,
+    QuestionSet,
+    StudyProfile,
+)
 from backend.app.services.pairing import _aware
 from shared.models import Confidence, Response
 from shared.scoring import score_attempt
@@ -183,10 +189,13 @@ def history_view(session, attempt, *, detail=False):
             },
             "scoring": "device_snapshot",
         }
+    content_owner = session.get(QuestionSet, attempt.question_set_id)
     response = {
         "attempt_id": attempt.device_attempt_id,
         "study_profile_id": attempt.study_profile_id,
         "source": attempt.source,
+        "content_origin": "student_created" if content_owner and content_owner.owner_account_id is not None else "published",
+        "study_profile_name": session.get(StudyProfile, attempt.study_profile_id).name,
         "institute_assignment_id": attempt.institute_assignment_id,
         "context": "institute" if attempt.institute_assignment_id else "personal",
         "status": "completed",

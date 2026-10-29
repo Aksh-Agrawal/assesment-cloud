@@ -24,7 +24,7 @@ function harness(route, api) {
   const Component = compile("../components/student-portal.tsx", {
     "@/components/student-institutes": { __esModule: true, default: "student-institutes" },
     react: hooks, "@/components/browser-practice": { __esModule: true, default: "browser-practice" },
-    "@/components/student-history": { __esModule: true, default: "student-history" }, "@/components/student-library": { __esModule: true, default: "student-library" }, "@/components/profile-links": { __esModule: true, default: "profile-links" }, "next/link": { __esModule: true, default: "a" },
+    "@/components/student-history": { __esModule: true, default: "student-history" }, "@/components/student-library": { __esModule: true, default: "student-library" }, "@/components/student-home": { __esModule: true, default: "student-home" }, "@/components/account-devices": { __esModule: true, default: "account-devices" }, "@/components/profile-links": { __esModule: true, default: "profile-links" }, "next/link": { __esModule: true, default: "a" },
     "next/navigation": { useRouter: () => ({ push: path => destinations.push(path) }) },
     "@/lib/api": { ApiError }, "@/lib/student-api": { studentApi: api },
   }).default;
@@ -45,7 +45,7 @@ const me = { id: "a", email: "a@test", display_name: "Student" };
 test("student home and shell expose student navigation", async () => {
   const h = harness([], async path => { assert.equal(path, "me"); return me; });
   const text = h.text(await h.load());
-  for (const label of ["Welcome,", "Profiles", "Library", "History", "Analytics", "Account / Devices"]) assert.ok(text.includes(label));
+  for (const label of ["Profiles", "Library", "History", "Analytics", "Account & Devices"]) assert.ok(text.includes(label));
   assert.doesNotMatch(text, /Global results|Publishing|Release management/);
 });
 test("profile list selects a profile and creation posts no owner ID", async () => {
