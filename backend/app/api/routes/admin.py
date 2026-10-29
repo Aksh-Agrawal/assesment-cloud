@@ -141,14 +141,14 @@ def device_json(row, request):
 
 
 @router.get("/devices")
-def devices(request: Request, session: DB, user: User):
+def devices(request: Request, session: DB, user: Admin):
     return [
         device_json(row, request) for row in session.scalars(select(Device).order_by(Device.id))
     ]
 
 
 @router.get("/devices/{device_id}")
-def device_detail(device_id: int, request: Request, session: DB, user: User):
+def device_detail(device_id: int, request: Request, session: DB, user: Admin):
     row = required(session, Device, device_id)
     result = device_json(row, request)
     result["assignments"] = [
@@ -423,7 +423,7 @@ class Assign(BaseModel):
 
 
 @router.get("/assignments")
-def assignments(session: DB, user: User):
+def assignments(session: DB, user: Admin):
     return [
         assignment_json(row)
         for row in session.scalars(select(Assignment).order_by(Assignment.id.desc()))
@@ -431,7 +431,7 @@ def assignments(session: DB, user: User):
 
 
 @router.post("/assignments", status_code=201)
-def assign(body: Assign, request: Request, session: DB, user: User):
+def assign(body: Assign, request: Request, session: DB, user: Admin):
     pack = required(session, QuestionPack, body.pack_id)
     if not pack.is_active:
         raise HTTPException(409, "Only published content can be assigned")
@@ -459,7 +459,7 @@ def assign(body: Assign, request: Request, session: DB, user: User):
 
 
 @router.delete("/assignments/{assignment_id}")
-def remove_assignment(assignment_id: int, session: DB, user: User):
+def remove_assignment(assignment_id: int, session: DB, user: Admin):
     session.delete(required(session, Assignment, assignment_id))
     session.commit()
     return {"status": "removed"}
@@ -517,7 +517,7 @@ def result_json(row, session, *, detail=False):
 
 
 @router.get("/results")
-def results(session: DB, user: User, offset: int = 0, limit: int = 100):
+def results(session: DB, user: Admin, offset: int = 0, limit: int = 100):
     rows = session.scalars(
         select(Attempt)
         .options(selectinload(Attempt.responses))
@@ -529,7 +529,7 @@ def results(session: DB, user: User, offset: int = 0, limit: int = 100):
 
 
 @router.get("/results/{attempt_id}")
-def result_detail(attempt_id: UUID, session: DB, user: User):
+def result_detail(attempt_id: UUID, session: DB, user: Admin):
     row = session.scalar(
         select(Attempt)
         .options(selectinload(Attempt.responses))
@@ -541,7 +541,7 @@ def result_detail(attempt_id: UUID, session: DB, user: User):
 
 
 @router.get("/dashboard")
-def dashboard(request: Request, session: DB, user: User):
+def dashboard(request: Request, session: DB, user: Admin):
     rows = list(session.scalars(select(Device)))
     online = sum(device_json(row, request)["online"] for row in rows)
     return {
@@ -635,7 +635,7 @@ async def publish_release(request: Request, session: DB, user: Admin):
 
 
 @router.get("/settings")
-def settings(request: Request, user: User):
+def settings(request: Request, user: Admin):
     config = request.app.state.settings
     return {
         "environment": config.environment,

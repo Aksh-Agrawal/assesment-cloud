@@ -1,0 +1,220 @@
+"""Account-scoped student API; device and staff credentials grant no access."""
+
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from backend.app.api.dependencies import database_session
+from backend.app.db.models import StudentAccount, StudentSession, StudyProfile
+from backend.app.services.auth import token_hash
+from backend.app.services.student_auth import COOKIE, current_student, start_session
+
+router = APIRouter(prefix="/api/v1/student", tags=["student"])
+DB = Annotated[Session, Depends(database_session)]
+Student = Annotated[StudentAccount, Depends(current_student)]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+    @field_validator("display_name", "name", "exam_context", mode="before", check_fields=False)
+    @classmethod
+    def trim_metadata(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class Login(Input):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def email_identity(cls, value):
+        value = value.strip().lower()
+        if value.count("@") != 1 or any(c.isspace() for c in value) or not all(value.split("@")):
+            raise ValueError("Enter a valid email address")
+        return value
+
+
+class Register(Login):
+    display_name: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=12, max_length=256)
+
+
+class NewProfile(Input):
+    name: str = Field(min_length=1, max_length=200)
+    exam_context: str = Field(min_length=1, max_length=100)
+
+
+class UpdateProfile(Input):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    exam_context: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @field_validator("name", "exam_context")
+    @classmethod
+    def non_null(cls, value):
+        if value is None:
+            raise ValueError("Field cannot be null")
+        return value
+
+
+def account_view(account):
+    return {
+        key: getattr(account, key)
+        for key in ("id", "email", "display_name", "status", "created_at", "updated_at")
+    }
+
+
+def profile_view(profile):
+    return {
+        key: getattr(profile, key)
+        for key in (
+            "id",
+            "account_id",
+            "name",
+            "exam_context",
+            "status",
+            "created_at",
+            "updated_at",
+        )
+    }
+
+
+def owned(session, account, profile_id):
+    profile = session.scalar(
+        select(StudyProfile).where(
+            StudyProfile.id == profile_id, StudyProfile.account_id == account.id
+        )
+    )
+    if profile is None:
+        raise HTTPException(404, "Profile not found")
+    return profile
+
+
+def sign_in(request, response, session, account):
+    token = start_session(request, session, account)
+    response.set_cookie(
+        COOKIE,
+        token,
+        httponly=True,
+        secure=request.app.state.settings.environment == "production",
+        samesite="lax",
+        max_age=43200,
+        path="/",
+    )
+    return account_view(account)
+
+
+@router.post("/auth/register", status_code=201)
+def register(body: Register, request: Request, response: Response, session: DB):
+    if session.scalar(select(StudentAccount.id).where(StudentAccount.email == body.email)):
+        raise HTTPException(409, "Email already registered")
+    now = request.app.state.clock()
+    account = StudentAccount(
+        id=uuid4(),
+        email=body.email,
+        display_name=body.display_name,
+        status="active",
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(account)
+    session.flush()
+    request.app.state.student_auth.enroll(session, account, body.password)
+    return sign_in(request, response, session, account)
+
+
+@router.post("/auth/login")
+def login(body: Login, request: Request, response: Response, session: DB):
+    account = request.app.state.student_auth.authenticate(
+        session, body.email, body.password, request.app.state.dummy_password_hash
+    )
+    if account is None:
+        raise HTTPException(401, "Invalid email or password")
+    return sign_in(request, response, session, account)
+
+
+@router.post("/auth/logout")
+def logout(request: Request, response: Response, session: DB, account: Student):
+    session.execute(
+        delete(StudentSession).where(
+            StudentSession.token_hash == token_hash(request, "student:" + request.cookies[COOKIE])
+        )
+    )
+    session.commit()
+    response.delete_cookie(COOKIE, path="/")
+    return {"status": "signed_out"}
+
+
+@router.get("/me")
+def me(account: Student):
+    return account_view(account)
+
+
+@router.get("/profiles")
+def profiles(session: DB, account: Student):
+    return [
+        profile_view(p)
+        for p in session.scalars(
+            select(StudyProfile)
+            .where(StudyProfile.account_id == account.id)
+            .order_by(StudyProfile.created_at, StudyProfile.id)
+        )
+    ]
+
+
+@router.post("/profiles", status_code=201)
+def create_profile(body: NewProfile, request: Request, session: DB, account: Student):
+    now = request.app.state.clock()
+    profile = StudyProfile(
+        id=uuid4(),
+        account_id=account.id,
+        name=body.name,
+        exam_context=body.exam_context,
+        status="active",
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(profile)
+    session.commit()
+    return profile_view(profile)
+
+
+@router.get("/profiles/{profile_id}")
+def get_profile(profile_id: UUID, session: DB, account: Student):
+    return profile_view(owned(session, account, profile_id))
+
+
+@router.patch("/profiles/{profile_id}")
+def update_profile(
+    profile_id: UUID, body: UpdateProfile, request: Request, session: DB, account: Student
+):
+    profile = owned(session, account, profile_id)
+    if profile.status == "archived":
+        raise HTTPException(409, "Archived profiles cannot be edited")
+    for key, value in body.model_dump(exclude_unset=True).items():
+        setattr(profile, key, value)
+    profile.updated_at = request.app.state.clock()
+    session.commit()
+    return profile_view(profile)
+
+
+@router.post("/profiles/{profile_id}/archive")
+def archive(profile_id: UUID, request: Request, session: DB, account: Student):
+    profile = owned(session, account, profile_id)
+    if profile.status != "archived":
+        profile.status = "archived"
+        profile.updated_at = request.app.state.clock()
+        session.commit()
+    return profile_view(profile)
+
+
+@router.get("/profiles/{profile_id}/analytics")
+def analytics(profile_id: UUID, session: DB, account: Student):
+    profile = owned(session, account, profile_id)
+    return {"status": "not_available", "study_profile_id": profile.id, "metrics": [],
+            "message": "Your performance analytics will appear here."}

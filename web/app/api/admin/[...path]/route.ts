@@ -9,7 +9,7 @@ async function proxy(
   if (path.some((p) => !/^[a-zA-Z0-9_.-]+$/.test(p) || p === "." || p === ".."))
     return Response.json({ detail: "Invalid path" }, { status: 400 });
   const origin = process.env.WEB_ORIGIN;
-  const upstreamUrl = process.env.NEXT_PUBLIC_API_URL;
+  const upstreamUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL;
   if (!origin || !upstreamUrl)
     return Response.json({ detail: "Server configuration incomplete" }, { status: 503 });
   if (
@@ -79,4 +79,4 @@ async function proxy(
     );
   }
 }
-export { proxy as GET, proxy as POST, proxy as DELETE };
+export { proxy as GET, proxy as POST, proxy as DELETE, proxy as PUT };

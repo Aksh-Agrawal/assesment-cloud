@@ -12,6 +12,7 @@ class Settings:
     """Environment configuration shared by development and production."""
 
     database_url: str
+    profile_link_ttl_seconds: int = 600
     pairing_code_ttl_seconds: int = 600
     update_catalog_directory: Path = BACKEND_ROOT / "releases"
     content_storage_path: Path = BACKEND_ROOT / "runtime" / "content"
@@ -57,6 +58,7 @@ class Settings:
             supabase_storage_bucket=os.environ.get("SUPABASE_STORAGE_BUCKET", "assessment-packs"),
             max_upload_bytes=int(os.environ.get("MAX_UPLOAD_BYTES", str(25 * 1024 * 1024))),
             release_public_keys=os.environ.get("RELEASE_PUBLIC_KEYS", "{}"),
+            profile_link_ttl_seconds=int(os.environ.get("PROFILE_LINK_TTL_SECONDS", "600")),
             pairing_code_ttl_seconds=int(os.environ.get("ASSESS_PAIRING_CODE_TTL_SECONDS", "600")),
             update_catalog_directory=Path(
                 os.environ.get("ASSESS_UPDATE_CATALOG", str(BACKEND_ROOT / "releases"))

@@ -10,8 +10,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.api.dependencies import AuthenticatedDevice
-from backend.app.db.models import Attempt, AttemptResponse
+from backend.app.db.models import Attempt, AttemptResponse, PracticeSession
 from backend.app.schemas.attempts import AttemptUpload
+from backend.app.services.profile_links import require_device_profile_link
 
 
 class ConflictingAttempt(RuntimeError):
@@ -30,8 +31,13 @@ class StoreResult:
 
 def payload_fingerprint(payload: AttemptUpload) -> str:
     """SHA-256 of every request-body field as sorted, compact canonical JSON."""
+    data = payload.model_dump(mode="json")
+    if payload.ownership is None:
+        data.pop("ownership", None)  # Keep old v1 fingerprints byte-for-byte compatible.
+    if payload.institute_assignment_id is None:
+        data.pop("institute_assignment_id", None)
     canonical = json.dumps(
-        payload.model_dump(mode="json"),
+        data,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
@@ -54,12 +60,41 @@ def store_attempt(
             raise ConflictingAttempt(str(external_id))
         return StoreResult(existing, already_uploaded=True)
 
+    if session.get(PracticeSession, external_id) is not None:
+        raise ConflictingAttempt(str(external_id))
+
+    verified_link = None
+    if payload.ownership is not None:
+        verified_link = require_device_profile_link(
+            session, authenticated_device, payload.profile.local_profile_id,
+            payload.ownership.study_profile_id, payload.ownership.link_id,
+        )
+        from backend.app.services.pairing import _aware
+        if payload.started_at < _aware(verified_link.created_at):
+            from backend.app.services.profile_links import link_error
+            link_error("LINK_OWNERSHIP_MISMATCH", 403)
+
+    if payload.institute_assignment_id:
+        from backend.app.services.institutes import recipient
+        if verified_link is None:
+            raise InvalidAttempt("Assignment requires verified profile ownership")
+        assignment, membership, pack, _ = recipient(session, verified_link.study_profile_id,
+            payload.institute_assignment_id, datetime.now(UTC))
+        from backend.app.services.pairing import _aware
+        if (payload.question_set.set_id != pack.set_id or payload.question_set.set_version != pack.version
+                or payload.started_at < _aware(membership.joined_at)
+                or payload.started_at < _aware(assignment.available_from)):
+            raise InvalidAttempt("Assignment content or membership mismatch")
     question_set = payload.question_set
     profile = payload.profile
     attempt = Attempt(
         device_attempt_id=external_id,
         authenticated_device_id=authenticated_device.database_id,
         payload_version=payload.payload_version,
+        source="device",
+        institute_assignment_id=payload.institute_assignment_id,
+        ownership_state="owned" if verified_link else "legacy_unclaimed",
+        study_profile_id=verified_link.study_profile_id if verified_link else None,
         device_id=authenticated_device.device_id,
         profile_id=profile.local_profile_id,
         server_user_id=profile.server_user_id,

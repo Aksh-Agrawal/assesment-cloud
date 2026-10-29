@@ -63,6 +63,10 @@ class RacingSession:
             return None
         return SimpleNamespace(payload_hash=self.stored_hash, authenticated_device_id=1)
 
+    def get(self, _model, _identity):
+        # This race fixture has no browser draft reserving the external UUID.
+        return None
+
     def begin_nested(self):
         return nullcontext()
 

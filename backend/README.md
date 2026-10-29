@@ -11,7 +11,7 @@ python -m backend.tools.create_admin admin@example.com
 python -m uvicorn backend.app.main:app --port 8000
 ```
 
-Set DATABASE_URL and a stable ADMIN_AUTH_SECRET before those commands. Production requires PostgreSQL and HTTPS WEB_ORIGIN. The default SQLite database is a smoke-test fallback. The current Alembic head is 3244d8fd3de0. Private storage is selected with STORAGE_BACKEND=local or supabase. Root packaging includes the server-local stable schema validator; `backend/pyproject.toml` is retained from migration as provenance, and root `pyproject.toml` is the supported installation entrypoint.
+Set DATABASE_URL and a stable ADMIN_AUTH_SECRET before those commands. Production requires PostgreSQL and HTTPS WEB_ORIGIN. The default SQLite database is a smoke-test fallback. The current Alembic head is 20261029_03. Private storage is selected with STORAGE_BACKEND=local or supabase. Root packaging includes the server-local stable schema validator; `backend/pyproject.toml` is retained from migration as provenance, and root `pyproject.toml` is the supported installation entrypoint.
 
 Canonical device endpoints are preserved alongside optional aliases. See [device API](../docs/DEVICE_API.md). Admin API docs are generated at /docs. The portal at localhost:3000 uses secure cookie sessions independently from device bearer credentials.
 

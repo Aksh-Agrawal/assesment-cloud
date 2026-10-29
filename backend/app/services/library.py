@@ -1,0 +1,140 @@
+"""Student discovery is opt-in; selections and delivery are not staff assignments."""
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
+from backend.app.db.models import (
+    ContentVersion,
+    LibrarySelection,
+    ProfileContentDelivery,
+    QuestionPack,
+    StudentLibraryPublication,
+)
+from backend.app.services.pairing import _aware
+
+
+def discoverable():
+    return (
+        select(QuestionPack)
+        .join(StudentLibraryPublication, StudentLibraryPublication.pack_id == QuestionPack.id)
+        .join(ContentVersion, ContentVersion.pack_id == QuestionPack.id)
+        .where(
+            QuestionPack.is_active.is_(True),
+            StudentLibraryPublication.enabled.is_(True),
+            ContentVersion.state == "PUBLISHED",
+        )
+    )
+
+
+def latest_packs():
+    available = discoverable().subquery()
+    versions = (
+        select(available.c.set_id, func.max(available.c.version).label("version"))
+        .group_by(available.c.set_id)
+        .subquery()
+    )
+    return select(QuestionPack).join(
+        versions,
+        (QuestionPack.set_id == versions.c.set_id) & (QuestionPack.version == versions.c.version),
+    )
+
+
+def latest(session, set_id):
+    return session.scalar(
+        discoverable()
+        .where(QuestionPack.set_id == set_id)
+        .order_by(QuestionPack.version.desc())
+        .limit(1)
+    )
+
+
+def pack_view(row):
+    return {
+        "set_id": row.set_id,
+        "version": row.version,
+        "title": row.title,
+        "subject": row.subject,
+        "chapter": row.chapter,
+        "question_count": row.question_count,
+        "size_bytes": row.size_bytes,
+        "sha256": row.sha256,
+        "published_at": _aware(row.published_at),
+    }
+
+
+def selection_for(session, account, profile_id, selection_id):
+    row = session.scalar(
+        select(LibrarySelection)
+        .where(
+            LibrarySelection.id == selection_id,
+            LibrarySelection.student_account_id == account.id,
+            LibrarySelection.study_profile_id == profile_id,
+        )
+        .with_for_update()
+    )
+    if row is None:
+        raise HTTPException(404, "Selection not found")
+    return row
+
+
+def eligible_deliveries(link):
+    return (
+        select(ProfileContentDelivery, LibrarySelection)
+        .join(LibrarySelection, LibrarySelection.id == ProfileContentDelivery.selection_id)
+        .where(
+            ProfileContentDelivery.link_id == link.id,
+            ProfileContentDelivery.status != "removed",
+            LibrarySelection.status == "active",
+            LibrarySelection.study_profile_id == link.study_profile_id,
+            LibrarySelection.student_account_id == link.student_account_id,
+        )
+    )
+
+
+def delivery_for_pack(session, link, set_id, version):
+    row = session.execute(
+        eligible_deliveries(link).where(LibrarySelection.set_id == set_id)
+    ).first()
+    pack = session.scalar(
+        discoverable().where(QuestionPack.set_id == set_id, QuestionPack.version == version)
+    )
+    if row is None or pack is None:
+        raise HTTPException(404, "Eligible pack not found")
+    return row[0], pack
+
+
+def selection_view(session, row):
+    pack = latest(session, row.set_id)
+    deliveries = []
+    from backend.app.db.models import ProfileDeviceLink
+
+    for delivery, link in session.execute(
+        select(ProfileContentDelivery, ProfileDeviceLink)
+        .join(ProfileDeviceLink, ProfileDeviceLink.id == ProfileContentDelivery.link_id)
+        .where(
+            ProfileContentDelivery.selection_id == row.id,
+            ProfileDeviceLink.study_profile_id == row.study_profile_id,
+            ProfileDeviceLink.student_account_id == row.student_account_id,
+        )
+    ):
+        state = (
+            "removed"
+            if row.status == "removed"
+            else "revoked"
+            if link.status != "active"
+            else "unavailable"
+            if pack is None
+            else "queued"
+            if delivery.status == "downloaded" and delivery.acknowledged_pack_id != pack.id
+            else delivery.status
+        )
+        deliveries.append({"id": delivery.id, "link_id": link.id, "status": state})
+    return {
+        "id": row.id,
+        "study_profile_id": row.study_profile_id,
+        "set_id": row.set_id,
+        "status": row.status,
+        "version_policy": row.version_policy,
+        "pack": pack_view(pack) if pack else None,
+        "deliveries": deliveries,
+    }

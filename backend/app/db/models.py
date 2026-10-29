@@ -7,15 +7,18 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     LargeBinary,
     String,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -111,6 +114,13 @@ class Attempt(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    study_profile_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("study_profiles.id", ondelete="RESTRICT"), index=True
+    )
+    source: Mapped[str] = mapped_column(String(16), default="device", server_default="device")
+    ownership_state: Mapped[str] = mapped_column(
+        String(32), default="legacy_unclaimed", server_default="legacy_unclaimed"
+    )
     authenticated_device_id: Mapped[int | None] = mapped_column(
         ForeignKey("devices.id", ondelete="RESTRICT"), index=True
     )
@@ -128,6 +138,8 @@ class Attempt(Base):
     completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     score: Mapped[float] = mapped_column(Float, nullable=False)
+    institute_assignment_id: Mapped[UUID | None] = mapped_column(ForeignKey("institute_assignments.id", ondelete="RESTRICT", name="fk_attempts_institute_assignment"), index=True)
+    result_snapshot: Mapped[dict | None] = mapped_column(JSON)
     payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -224,3 +236,247 @@ class SoftwareRelease(Base):
     signature: Mapped[str] = mapped_column(String(256))
     storage_key: Mapped[str] = mapped_column(String(255))
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class StudentAccount(Base):
+    __tablename__ = "student_accounts"
+    __table_args__ = (CheckConstraint("status IN ('active', 'disabled')"),)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class StudentPasswordCredential(Base):
+    """Replaceable local-password adapter; account identity is provider independent."""
+    __tablename__ = "student_password_credentials"
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id"), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+
+
+class StudentSession(Base):
+    __tablename__ = "student_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class StudyProfile(Base):
+    __tablename__ = "study_profiles"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'archived')"),
+        Index("uq_study_profile_owner", "id", "account_id", unique=True),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("student_accounts.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(200))
+    exam_context: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ProfileLinkSession(Base):
+    __tablename__ = "profile_link_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(["study_profile_id", "student_account_id"],
+                             ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
+        CheckConstraint("status IN ('pending', 'consumed', 'expired', 'cancelled')"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    student_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    study_profile_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id", ondelete="RESTRICT"))
+    local_profile_id: Mapped[str | None] = mapped_column(String(255))
+
+
+class ProfileDeviceLink(Base):
+    __tablename__ = "profile_device_links"
+    __table_args__ = (
+        ForeignKeyConstraint(["study_profile_id", "student_account_id"],
+                             ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
+        CheckConstraint("status IN ('active', 'revoked')"),
+        Index("uq_active_device_local_profile", "device_id", "local_profile_id", unique=True,
+              postgresql_where=text("status = 'active'"), sqlite_where=text("status = 'active'")),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    student_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    study_profile_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="RESTRICT"))
+    local_profile_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StudentLibraryPublication(Base):
+    """Explicit student discovery, separate from immutable pack bytes."""
+    __tablename__ = "student_library_publications"
+    pack_id: Mapped[int] = mapped_column(ForeignKey("question_packs.id", ondelete="RESTRICT"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LibrarySelection(Base):
+    __tablename__ = "library_selections"
+    __table_args__ = (
+        ForeignKeyConstraint(["study_profile_id", "student_account_id"],
+                             ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
+        UniqueConstraint("study_profile_id", "set_id", name="uq_profile_library_set"),
+        CheckConstraint("status IN ('active', 'removed')"),
+        CheckConstraint("version_policy = 'latest_available'"),
+        Index("ix_library_selections_account", "student_account_id", "study_profile_id"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    student_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    study_profile_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    set_id: Mapped[str] = mapped_column(ForeignKey("question_sets.set_id", ondelete="RESTRICT"))
+    version_policy: Mapped[str] = mapped_column(String(32), default="latest_available")
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ProfileContentDelivery(Base):
+    __tablename__ = "profile_content_deliveries"
+    __table_args__ = (
+        UniqueConstraint("selection_id", "link_id", name="uq_selection_delivery_link"),
+        CheckConstraint("status IN ('queued', 'downloaded', 'failed', 'removed')"),
+        Index("ix_profile_delivery_link", "link_id"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    selection_id: Mapped[UUID] = mapped_column(ForeignKey("library_selections.id", ondelete="RESTRICT"))
+    link_id: Mapped[UUID] = mapped_column(ForeignKey("profile_device_links.id", ondelete="RESTRICT"))
+    status: Mapped[str] = mapped_column(String(16))
+    acknowledged_pack_id: Mapped[int | None] = mapped_column(ForeignKey("question_packs.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PracticeSession(Base):
+    """Durable web draft; completion uses the common Attempt/AttemptResponse domain."""
+    __tablename__ = "practice_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(["study_profile_id", "student_account_id"],
+                             ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
+        CheckConstraint("status IN ('in_progress', 'completed')"),
+        CheckConstraint("revision >= 0"),
+        CheckConstraint("(status = 'in_progress' AND completed_attempt_id IS NULL) OR "
+                        "(status = 'completed' AND completed_attempt_id IS NOT NULL)"),
+        Index("ix_practice_owner_status", "student_account_id", "study_profile_id", "status"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    student_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    study_profile_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    institute_assignment_id: Mapped[UUID | None] = mapped_column(ForeignKey("institute_assignments.id", ondelete="RESTRICT", name="fk_practice_sessions_institute_assignment"), index=True)
+    pack_id: Mapped[int] = mapped_column(ForeignKey("question_packs.id", ondelete="RESTRICT"))
+    content_snapshot: Mapped[dict] = mapped_column(JSON)
+    question_order: Mapped[list] = mapped_column(JSON)
+    progress: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(16))
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    last_save_id: Mapped[UUID | None] = mapped_column(Uuid())
+    last_save_hash: Mapped[str | None] = mapped_column(String(64))
+    submitted_revision: Mapped[int | None] = mapped_column(Integer)
+    completed_attempt_id: Mapped[int | None] = mapped_column(
+        ForeignKey("attempts.id", ondelete="RESTRICT"), unique=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Institute(Base):
+    __tablename__ = "institutes"
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class InstituteStaffMembership(Base):
+    __tablename__ = "institute_staff_memberships"
+    __table_args__ = (UniqueConstraint("institute_id", "staff_user_id"),
+                      CheckConstraint("role IN ('owner', 'admin', 'teacher')"),
+                      CheckConstraint("status IN ('active', 'revoked')"))
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    institute_id: Mapped[UUID] = mapped_column(ForeignKey("institutes.id"), index=True)
+    staff_user_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"), index=True)
+    role: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class InstituteMembership(Base):
+    __tablename__ = "institute_memberships"
+    __table_args__ = (UniqueConstraint("institute_id", "study_profile_id"),
+        ForeignKeyConstraint(["study_profile_id", "student_account_id"],
+                             ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
+        CheckConstraint("status IN ('invited', 'active', 'left', 'revoked')"))
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    institute_id: Mapped[UUID] = mapped_column(ForeignKey("institutes.id"), index=True)
+    student_account_id: Mapped[UUID] = mapped_column(Uuid(), index=True)
+    study_profile_id: Mapped[UUID] = mapped_column(Uuid(), index=True)
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InstituteInvitation(Base):
+    __tablename__ = "institute_invitations"
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    membership_id: Mapped[UUID] = mapped_column(ForeignKey("institute_memberships.id"), index=True)
+    created_by_staff_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"))
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InstituteGroup(Base):
+    __tablename__ = "institute_groups"
+    __table_args__ = (UniqueConstraint("institute_id", "name"),)
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    institute_id: Mapped[UUID] = mapped_column(ForeignKey("institutes.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class InstituteGroupMember(Base):
+    __tablename__ = "institute_group_members"
+    group_id: Mapped[UUID] = mapped_column(ForeignKey("institute_groups.id"), primary_key=True)
+    membership_id: Mapped[UUID] = mapped_column(ForeignKey("institute_memberships.id"), primary_key=True)
+
+
+class InstituteAssignment(Base):
+    __tablename__ = "institute_assignments"
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    institute_id: Mapped[UUID] = mapped_column(ForeignKey("institutes.id"), index=True)
+    created_by_staff_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"))
+    pack_id: Mapped[int] = mapped_column(ForeignKey("question_packs.id", ondelete="RESTRICT"))
+    title: Mapped[str] = mapped_column(String(200))
+    instructions: Mapped[str] = mapped_column(String(4000))
+    available_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AssignmentRecipient(Base):
+    __tablename__ = "institute_assignment_recipients"
+    assignment_id: Mapped[UUID] = mapped_column(ForeignKey("institute_assignments.id"), primary_key=True)
+    membership_id: Mapped[UUID] = mapped_column(ForeignKey("institute_memberships.id"), primary_key=True)
+    study_profile_id: Mapped[UUID] = mapped_column(ForeignKey("study_profiles.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

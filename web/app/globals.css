@@ -353,3 +353,48 @@ code {
     flex-direction: column;
   }
 }
+
+.student-site { min-height: 100vh; background: #f4f7f4; color: #183a30; }
+.student-header { display: flex; align-items: center; gap: 2rem; padding: 1.5rem 5%; border-bottom: 1px solid #ccd9cf; }
+.student-header > a:last-child { margin-left: auto; }
+.student-nav { display: flex; flex-wrap: wrap; gap: 1.4rem; padding: 1.3rem 5%; background: white; }
+.student-nav a[aria-current] { font-weight: 700; text-decoration: underline; text-underline-offset: 6px; }
+.student-main { max-width: 1050px; margin: auto; padding: 3rem 1.5rem; }
+.student-main h1 { font-size: 2.5rem; margin-bottom: 1rem; }
+.student-main h2 { margin: 1.5rem 0 1rem; }
+.student-main p { margin: 1rem 0; }
+.student-main form { max-width: 420px; display: grid; gap: 1rem; margin: 1.5rem 0; }
+.student-main label { display: grid; gap: .4rem; }
+.student-main input { background: white; border: 1px solid #9bad9f; padding: .8rem; border-radius: 6px; color: #183a30; }
+.student-main button { background: #205f48; color: white; border: 0; border-radius: 6px; padding: .8rem 1.2rem; cursor: pointer; }
+.student-main button:disabled { opacity: .6; cursor: wait; }
+.student-profiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+.student-profiles article { padding: 1.4rem; background: white; border: 1px solid #ccd9cf; border-radius: 12px; }
+.student-main [role=alert] { color: #9a241d; background: #fff0eb; padding: 1rem; }
+
+.student-header .brand { color: #183a30; }
+
+.student-link { border: 1px solid #ccd9cf; padding: 1.2rem; border-radius: 8px; margin: 1.5rem 0; overflow-wrap: anywhere; }
+.link-code { font-size: 2rem; letter-spacing: .15em; font-family: monospace; }
+
+.student-main select { background: white; border: 1px solid #9bad9f; padding: .8rem; border-radius: 6px; color: #183a30; max-width: 420px; }
+.student-profiles button { margin: .4rem .4rem .4rem 0; }
+.student-profiles h3 { margin-top: 1.3rem; }
+
+.practice-runner { max-width: 920px; }
+.practice-runner progress { width: 100%; height: 14px; }
+.practice-runner fieldset { border: 1px solid #bccdc2; border-radius: 10px; padding: 1rem; margin: 1.5rem 0; display: grid; gap: .8rem; }
+.practice-runner legend { padding: .3rem; font-weight: 600; }
+.practice-runner fieldset button { text-align: left; white-space: normal; padding: 1rem; min-height: 48px; }
+.practice-runner button[aria-pressed=true] { outline: 3px solid #ca8c16; outline-offset: 2px; }
+.practice-question { line-height: 1.6; white-space: pre-wrap; }
+.practice-actions { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: 1.5rem 0; }
+.question-navigator { display: flex; flex-wrap: wrap; gap: .5rem; padding: 1rem 0; }
+.question-navigator [aria-current] { outline: 3px solid #ca8c16; }
+.result-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap: 1rem; margin: 2rem 0; }
+.result-grid div { background: white; border: 1px solid #ccd9cf; padding: 1rem; border-radius: 8px; }
+.result-grid dd { font-size: 1.8rem; margin-top: .5rem; }
+.practice-result table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
+.practice-result th, .practice-result td { border-bottom: 1px solid #ccd9cf; padding: .6rem; text-align: left; }
+.student-main [role=alert] { overflow-wrap: anywhere; }
+@media(max-width:600px) { .student-header { flex-wrap: wrap; gap: .6rem; } .student-main h1 { font-size: 1.8rem; } }

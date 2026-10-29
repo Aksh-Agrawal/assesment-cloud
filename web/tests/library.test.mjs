@@ -1,0 +1,109 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import ts from "typescript";
+const require = createRequire(import.meta.url);
+const React = require("react");
+const profile = { id: "p1", name: "NEET", status: "active" };
+const pack = { set_id: "cell", title: "Cell", subject: "Biology", chapter: "Cells", version: 1, question_count: 20, size_bytes: 2000 };
+function harness(personal, api) {
+  const values = [], dependencies = [], jobs = [];
+  let cursor = 0, effectCursor = 0;
+  const hooks = { ...React,
+    useState(initial) {
+      const i = cursor++;
+      if (!(i in values)) values[i] = initial;
+      return [values[i], v => { values[i] = typeof v === "function" ? v(values[i]) : v; }];
+    },
+    useEffect(fn, deps) {
+      const i = effectCursor++, key = JSON.stringify(deps);
+      if (dependencies[i] !== key) { dependencies[i] = key; jobs.push(fn); }
+    },
+  };
+  const source = readFileSync(new URL("../components/student-library.tsx", import.meta.url), "utf8");
+  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
+  const compiledModule = { exports: {} };
+  new Function("require", "module", "exports", code)(id => ({
+    react: hooks, "next/navigation": { useRouter: () => ({ push() {} }) }, "@/components/student-history": { ContinuePractice: "continue-practice" }, "next/link": { __esModule: true, default: "a" },
+    "@/lib/student-api": { studentApi: api },
+  })[id] || require(id), compiledModule, compiledModule.exports);
+  function render() { cursor = effectCursor = 0; return compiledModule.exports.default({ personal }); }
+  function nodes(tree) {
+    if (tree == null) return [];
+    if (Array.isArray(tree)) return tree.flatMap(nodes);
+    if (typeof tree !== "object") return [tree];
+    return [tree, ...nodes(tree.props?.children)];
+  }
+  return { nodes, render,
+    text: tree => nodes(tree).filter(n => typeof n === "string").join(" "),
+    async flush() {
+      let tree;
+      for (let i = 0; i < 5; i++) {
+        tree = render();
+        while (jobs.length) jobs.shift()();
+        await new Promise(r => setTimeout(r, 0));
+      }
+      return render();
+    },
+  };
+}
+function mock() {
+  const calls = [];
+  let chosen = false, queued = false;
+  return { calls, api: async (path, method, body) => {
+    calls.push({ path, method, body });
+    if (path === "profiles") return [profile];
+    if (path.startsWith("library?")) return { items: [pack], next_offset: null };
+    if (path.endsWith("/versions")) return [pack];
+    if (path.endsWith("/links")) return [{ link_id: "l1", status: "linked", device_name: "Pi", local_profile_id: "local" }];
+    if (method === "DELETE") { chosen = false; return {}; }
+    if (method === "POST" && path.endsWith("/deliveries")) { queued = true; return {}; }
+    if (method === "POST") { chosen = true; return {}; }
+    return chosen ? [{ id: "s1", set_id: "cell", pack, deliveries: queued ? [{ id: "d1", link_id: "l1", status: "queued" }] : [] }] : [];
+  }};
+}
+function button(h, tree, name) { return h.nodes(tree).find(n => n?.type === "button" && n.props.children === name); }
+test("general library shows real metadata and selected-profile add", async () => {
+  const m = mock(), h = harness(false, m.api);
+  let tree = await h.flush();
+  assert.ok(h.text(tree).includes("General Library"));
+  assert.ok(h.text(tree).includes("Cell"));
+  button(h, tree, "Add to My Library").props.onClick();
+  tree = await h.flush();
+  assert.ok(m.calls.some(c => c.path === "profiles/p1/library" && c.method === "POST" && c.body.set_id === "cell"));
+  assert.ok(h.text(tree).includes("Selected / Latest available version"));
+});
+test("library details expose versions and direct students to their selected profile", async () => {
+  const m = mock(), h = harness(false, m.api);
+  let tree = await h.flush();
+  button(h, tree, "View details").props.onClick();
+  tree = await h.flush();
+  assert.ok(h.text(tree).includes("Start browser practice"));
+  assert.ok(m.calls.some(c => c.path === "library/cell/versions"));
+});
+test("personal library targets an exact profile link and supports removal", async () => {
+  const m = mock();
+  await m.api("profiles/p1/library", "POST", { set_id: "cell" });
+  const h = harness(true, m.api);
+  let tree = await h.flush();
+  button(h, tree, "Send to Pi").props.onClick();
+  tree = await h.flush();
+  assert.ok(m.calls.some(c => c.path === "profiles/p1/library/s1/deliveries" && c.body.link_id === "l1"));
+  assert.ok(h.text(tree).includes("Queued"));
+  button(h, tree, "Remove from My Library").props.onClick();
+  tree = await h.flush();
+  assert.ok(m.calls.some(c => c.path === "profiles/p1/library/s1" && c.method === "DELETE"));
+  assert.ok(h.text(tree).includes("No available packs"));
+});
+test("foreign profile errors clear personal library data and actions", async () => {
+  const h = harness(true, async path => {
+    if (path === "profiles") return [profile];
+    if (path.startsWith("library?")) return { items: [], next_offset: null };
+    throw new Error("Profile not found");
+  });
+  const tree = await h.flush();
+  assert.ok(h.text(tree).includes("Profile not found"));
+  assert.equal(button(h, tree, "Send to Pi"), undefined);
+});

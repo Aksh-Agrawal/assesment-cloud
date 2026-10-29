@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from backend.app import __version__
 
-ALEMBIC_HEAD = "3244d8fd3de0"
+ALEMBIC_HEAD = "20261029_03"
 
 router = APIRouter()
 

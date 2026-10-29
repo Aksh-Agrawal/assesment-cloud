@@ -106,7 +106,7 @@ export default function Portal({ route }: { route: string[] }) {
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         setUser(null);
-        if (section !== "login") window.location.replace("/login");
+        if (section !== "login") window.location.replace("/staff/login");
       } else setError(e instanceof Error ? e.message : "Unable to load data");
     } finally {
       setReady(true);
@@ -333,7 +333,7 @@ export default function Portal({ route }: { route: string[] }) {
             onClick={() =>
               void action(async () => {
                 await api("auth/logout", "POST");
-                window.location.replace("/login");
+                window.location.replace("/staff/login");
               }, "Signed out")
             }
           >
@@ -718,6 +718,16 @@ export default function Portal({ route }: { route: string[] }) {
                                         : "Archive"}
                                   </button>
                                 )}
+                                {v.state === "PUBLISHED" && <>
+                                  <button disabled={busy} onClick={() => void action(
+                                    () => api("content/versions/" + v.id + "/student-library", "PUT", { enabled: true }),
+                                    "Available in student library",
+                                  )}>Show in student library</button>
+                                  <button disabled={busy} onClick={() => void action(
+                                    () => api("content/versions/" + v.id + "/student-library", "PUT", { enabled: false }),
+                                    "Hidden from student library",
+                                  )}>Hide from student library</button>
+                                </>}
                                 {v.state === "PUBLISHED" && (
                                   <Link
                                     className="button secondary"

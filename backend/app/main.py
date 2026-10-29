@@ -9,23 +9,40 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from fastapi import FastAPI
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from backend.app.api.limits import RequestBodyLimitMiddleware
-from backend.app.api.routes import admin, attempts, content, health, heartbeat, pairing, updates
+from backend.app.api.routes import (
+    admin,
+    attempts,
+    content,
+    health,
+    heartbeat,
+    institutes,
+    library,
+    pairing,
+    practice,
+    profile_links,
+    student,
+    updates,
+)
 from backend.app.config import Settings
 from backend.app.db.models import Base
 from backend.app.db.session import create_database_engine, create_session_factory
 from backend.app.services.auth import password_hash
 from backend.app.services.storage import make_storage
+from backend.app.services.student_auth import PasswordAuthentication, StudentAuthentication
 
 
 def create_app(
     settings: Settings | None = None,
     *,
     clock: Callable[[], datetime] | None = None,
+    student_auth: StudentAuthentication | None = None,
 ) -> FastAPI:
     resolved = settings or Settings.from_environment()
     if resolved.environment == "production":
@@ -73,12 +90,13 @@ def create_app(
     application.state.auth_secret = (
         resolved.admin_auth_secret or secrets.token_urlsafe(48)
     ).encode()
+    application.state.student_auth = student_auth or PasswordAuthentication()
     application.state.dummy_password_hash = password_hash(secrets.token_urlsafe(32))
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved.allowed_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=[
             "Content-Type",
             "Authorization",
@@ -93,15 +111,15 @@ def create_app(
     @application.middleware("http")
     async def security_boundary(request, call_next):
         path = request.url.path
-        if path.startswith("/api/v1/admin") and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if path.startswith(("/api/v1/admin", "/api/v1/student")) and request.method not in {"GET", "HEAD", "OPTIONS"}:
             origin = request.headers.get("origin")
             # Browser mutations require exact Origin. CLI clients have no ambient cookies.
             if origin not in resolved.allowed_origins and (
-                origin is not None or request.cookies.get("assessment_session")
+                origin is not None or request.cookies.get("assessment_session") or request.cookies.get("assessment_student_session")
             ):
                 return JSONResponse({"detail": "Untrusted origin"}, status_code=403)
         if request.method == "POST" and (
-            path.endswith("/auth/login") or path.endswith("/pairing/request")
+            path.endswith("/auth/login") or path.endswith("/auth/register") or path.endswith("/pairing/request") or path == "/api/v1/profile-links/claim" or path.endswith("/link-sessions") or "/institute-invitations/" in path
         ):
             key = (request.client.host if request.client else "unknown", path)
             now = time.monotonic()
@@ -123,10 +141,20 @@ def create_app(
             # Catch before ServerErrorMiddleware re-raises into Uvicorn's raw traceback log.
             logger.error("Unhandled request failure type=%s", type(error).__name__)
             response = JSONResponse({"detail": "Internal server error"}, status_code=500)
-        if path.startswith("/api/v1/admin"):
+        if path.startswith(("/api/v1/admin", "/api/v1/student", "/api/v1/profile-content", "/api/v1/institute-content")):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_error(request, error):
+        if request.url.path.startswith(("/api/v1/student/auth/", "/api/v1/profile-links/", "/api/v1/student/institute-invitations/")):
+            # FastAPI's default validation response includes raw rejected input.
+            return JSONResponse({"detail": [
+                {key: item[key] for key in ("loc", "msg", "type")}
+                for item in error.errors()
+            ]}, status_code=422)
+        return await request_validation_exception_handler(request, error)
 
     @application.exception_handler(IntegrityError)
     async def constraint_error(request, error):
@@ -145,6 +173,11 @@ def create_app(
         return JSONResponse({"detail": "Internal server error"}, status_code=500)
 
     application.include_router(admin.router)
+    application.include_router(student.router)
+    application.include_router(profile_links.router)
+    application.include_router(library.router)
+    application.include_router(practice.router)
+    application.include_router(institutes.router)
     application.include_router(heartbeat.router)
     application.include_router(health.router)
     application.include_router(pairing.router)

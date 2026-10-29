@@ -1,0 +1,227 @@
+"""Browser persistence, server scoring and account-scoped common attempt history."""
+
+import hashlib
+import json
+from datetime import UTC
+from uuid import uuid5
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from backend.app.db.models import Attempt, ContentVersion, PracticeSession, StudyProfile
+from backend.app.services.pairing import _aware
+from shared.models import Confidence, Response
+from shared.scoring import score_attempt
+from shared.validator import validate_pack_bytes
+
+
+def fingerprint(value):
+    return hashlib.sha256(
+        json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ).encode()
+    ).hexdigest()
+
+
+def require_practice(session, account, attempt_id, *, lock=False):
+    query = (
+        select(PracticeSession)
+        .join(StudyProfile, StudyProfile.id == PracticeSession.study_profile_id)
+        .where(
+            PracticeSession.id == attempt_id,
+            PracticeSession.student_account_id == account.id,
+            StudyProfile.account_id == account.id,
+        )
+    )
+    row = session.scalar(query.with_for_update() if lock else query)
+    if row is None:
+        raise HTTPException(404, "Practice attempt not found")
+    return row
+
+
+def questions(snapshot):
+    return sorted(snapshot["questions"], key=lambda q: (q["position"], q["id"]))
+
+
+def practice_view(row):
+    by_id = {q["id"]: q for q in questions(row.content_snapshot)}
+    return {
+        "attempt_id": row.id,
+        "study_profile_id": row.study_profile_id,
+        "source": "web",
+        "institute_assignment_id": row.institute_assignment_id,
+        "status": row.status,
+        "revision": row.revision,
+        "set_id": row.content_snapshot["set"]["id"],
+        "version": row.content_snapshot["set"]["version"],
+        "title": row.content_snapshot["set"]["title"],
+        "subject": row.content_snapshot["set"]["subject"],
+        "chapter": row.content_snapshot["set"]["chapter"],
+        "started_at": _aware(row.started_at).astimezone(UTC),
+        "updated_at": _aware(row.updated_at).astimezone(UTC),
+        "question_order": row.question_order,
+        "progress": row.progress,
+        "questions": [
+            {
+                "id": q["id"],
+                "question_text": q["question_text"],
+                "options": q["options"],
+                "has_media": bool(q.get("media_ref")),
+            }
+            for q in (by_id[qid] for qid in row.question_order)
+        ],
+    }
+
+
+def score_practice(row):
+    validated = validate_pack_bytes(json.dumps(row.content_snapshot).encode()).question_set
+    by_id = {q.id: q for q in validated.questions}
+    answers = [
+        Response(
+            id=str(uuid5(row.id, a["question_id"])),
+            attempt_id=str(row.id),
+            question_id=a["question_id"],
+            selected_key=a["selected_key"],
+            confidence=Confidence(a["confidence"]) if a["confidence"] else None,
+            marked_review=a["marked_review"],
+            response_time_ms=a["response_time_ms"],
+        )
+        for a in row.progress["responses"]
+    ]
+    result = score_attempt(answers, by_id, validated.marking)
+    duration = sum(a.response_time_ms for a in answers)
+    summary = {
+        "score": result.score,
+        "maximum_score": len(by_id) * validated.marking.correct,
+        "correct": result.correct,
+        "wrong": result.wrong,
+        "skipped": result.skipped,
+        "accuracy": result.accuracy,
+        "duration_ms": duration,
+        "confidence": {
+            c.value: {
+                "total": result.confidence_totals[c],
+                "correct": result.confidence_correct[c],
+                "wrong": result.confidence_wrong[c],
+            }
+            for c in Confidence
+        },
+        "scoring": "server",
+    }
+    return validated, by_id, answers, summary
+
+
+def owned_attempt_query(account):
+    return (
+        select(Attempt)
+        .join(StudyProfile, StudyProfile.id == Attempt.study_profile_id)
+        .where(StudyProfile.account_id == account.id, Attempt.ownership_state == "owned")
+        .options(selectinload(Attempt.responses))
+    )
+
+
+def require_history(session, account, attempt_id):
+    row = session.scalar(
+        owned_attempt_query(account).where(Attempt.device_attempt_id == attempt_id)
+    )
+    if row is None:
+        raise HTTPException(404, "Attempt not found")
+    return row
+
+
+def retained_content(session, attempt):
+    draft = session.scalar(
+        select(PracticeSession).where(PracticeSession.completed_attempt_id == attempt.id)
+    )
+    if draft:
+        return draft.content_snapshot, draft.question_order
+    version = session.scalar(
+        select(ContentVersion).where(
+            ContentVersion.set_id == attempt.question_set_id,
+            ContentVersion.version == attempt.question_set_version,
+            ContentVersion.pack_id.is_not(None),
+        )
+    )
+    if version:
+        content = json.loads(version.data)
+        return content, [q["id"] for q in questions(content)]
+    return None, [r.question_id for r in sorted(attempt.responses, key=lambda r: r.id)]
+
+
+def history_view(session, attempt, *, detail=False):
+    snapshot, order = retained_content(session, attempt)
+    by_id = {q["id"]: q for q in questions(snapshot)} if snapshot else {}
+    metadata = snapshot["set"] if snapshot else {}
+    if attempt.result_snapshot is not None:
+        result = attempt.result_snapshot
+    else:
+        # Retain the uploaded score/correctness trust model for device attempts.
+        answered = [r for r in attempt.responses if r.selected_key is not None]
+        correct = sum(r.is_correct is True for r in answered)
+        wrong = sum(r.is_correct is False for r in answered)
+        count = len(by_id) if by_id else len(attempt.responses)
+        result = {
+            "score": attempt.score,
+            "maximum_score": count * attempt.marking_correct if by_id else None,
+            "correct": correct,
+            "wrong": wrong,
+            "skipped": max(0, count - len(answered)),
+            "accuracy": correct / len(answered) if answered else 0,
+            "duration_ms": attempt.duration_ms,
+            "confidence": {
+                c.value: {
+                    "total": sum(r.confidence == c.value for r in answered),
+                    "correct": sum(
+                        r.confidence == c.value and r.is_correct is True for r in answered
+                    ),
+                    "wrong": sum(
+                        r.confidence == c.value and r.is_correct is False for r in answered
+                    ),
+                }
+                for c in Confidence
+            },
+            "scoring": "device_snapshot",
+        }
+    response = {
+        "attempt_id": attempt.device_attempt_id,
+        "study_profile_id": attempt.study_profile_id,
+        "source": attempt.source,
+        "institute_assignment_id": attempt.institute_assignment_id,
+        "context": "institute" if attempt.institute_assignment_id else "personal",
+        "status": "completed",
+        "title": metadata.get("title") or attempt.question_set_id,
+        "subject": metadata.get("subject"),
+        "chapter": metadata.get("chapter"),
+        "set_id": attempt.question_set_id,
+        "version": attempt.question_set_version,
+        "started_at": _aware(attempt.started_at).astimezone(UTC),
+        "completed_at": _aware(attempt.completed_at).astimezone(UTC),
+        "result": result,
+    }
+    if attempt.institute_assignment_id:
+        from backend.app.db.models import Institute, InstituteAssignment
+        assignment = session.get(InstituteAssignment, attempt.institute_assignment_id)
+        institute = session.get(Institute, assignment.institute_id)
+        response["assignment_title"] = assignment.title
+        response["institute_name"] = institute.name
+    if detail:
+        answers = {r.question_id: r for r in attempt.responses}
+        response["review"] = []
+        for qid in order:
+            question, answer = by_id.get(qid), answers.get(qid)
+            response["review"].append(
+                {
+                    "question_id": qid,
+                    "question_text": question["question_text"] if question else None,
+                    "options": question["options"] if question else [],
+                    "correct_key": question["correct_key"] if question else None,
+                    "explanation": question.get("explanation") if question else None,
+                    "selected_key": answer.selected_key if answer else None,
+                    "confidence": answer.confidence if answer else None,
+                    "is_correct": answer.is_correct if answer else None,
+                    "marked_review": answer.marked_review if answer else False,
+                    "response_time_ms": answer.response_time_ms if answer else 0,
+                }
+            )
+    return response

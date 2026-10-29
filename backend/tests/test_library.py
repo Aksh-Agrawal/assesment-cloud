@@ -1,0 +1,227 @@
+import json
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import delete, func, select
+
+from backend.app.db.models import (
+    Assignment,
+    LibrarySelection,
+    ProfileContentDelivery,
+    ProfileDeviceLink,
+    ProfileLinkSession,
+    StudentLibraryPublication,
+)
+from backend.tests.conftest import TOKEN, issue_test_credential
+from backend.tests.test_student_identity import BASE, ORIGIN, create, register
+from backend.tests.test_student_identity import client as student_client
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def client(request, tmp_path):
+    yield from student_client.__wrapped__(request, tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def cleanup(client):
+    yield
+    with client.app.state.session_factory() as session:
+        for model in (ProfileContentDelivery, LibrarySelection, StudentLibraryPublication,
+                      ProfileDeviceLink, ProfileLinkSession):
+            session.execute(delete(model))
+        session.commit()
+
+
+def publish(client, version=1, visible=True):
+    from backend.app.db.models import AdminUser
+    from backend.app.services.auth import password_hash
+    with client.app.state.session_factory() as session:
+        staff = session.scalar(select(AdminUser).where(AdminUser.email == "library-staff@test"))
+        if not staff:
+            session.add(AdminUser(email="library-staff@test", role="admin",
+                                  password_hash=password_hash("staff-test-password")))
+            session.commit()
+    assert client.post("/api/v1/admin/auth/login", headers=ORIGIN, json={
+        "email": "library-staff@test", "password": "staff-test-password"
+    }).status_code == 200
+    pack = json.loads(Path("content/sample_biology.json").read_text())
+    pack["set"]["version"] = version
+    data = json.dumps(pack).encode()
+    upload = client.post("/api/v1/admin/content/upload", content=data, headers=ORIGIN)
+    assert upload.status_code == 201, upload.text
+    row = upload.json()
+    path = "/api/v1/admin/content/versions/" + str(row["id"])
+    assert client.post(path + "/validate", headers=ORIGIN).status_code == 200
+    published = client.post(path + "/publish", headers=ORIGIN)
+    assert published.status_code == 200, published.text
+    if visible:
+        assert client.put(path + "/student-library", headers=ORIGIN,
+                          json={"enabled": True}).status_code == 200
+    return published.json(), data
+
+
+def link(client, profile, local="p1"):
+    intent = client.post(BASE + "/profiles/" + profile["id"] + "/link-sessions",
+                         headers=ORIGIN).json()
+    response = client.post("/api/v1/profile-links/claim",
+        json={"code": intent["code"], "local_profile_id": local},
+        headers={"Authorization": "Bearer " + TOKEN})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def select_pack(client, profile, set_id="biology-cell-practice-01"):
+    response = client.post(BASE + "/profiles/" + profile["id"] + "/library",
+                           headers=ORIGIN, json={"set_id": set_id})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_discovery_is_explicit_and_published_only(client, auth_headers):
+    published, data = publish(client, visible=False)
+    assert client.get(BASE + "/library").status_code == 401
+    register(client)
+    assert client.get(BASE + "/library").json()["items"] == []
+    path = "/api/v1/admin/content/versions/" + str(published["id"])
+    assert client.put(path + "/student-library", headers=ORIGIN, json={"enabled": True}).status_code == 200
+    items = client.get(BASE + "/library?subject=Biology&search=cell").json()["items"]
+    assert len(items) == 1 and "storage_path" not in items[0]
+    assert items[0]["set_id"] == "biology-cell-practice-01"
+    assert client.get(BASE + "/library?subject=Chemistry").json()["items"] == []
+    assert client.get(BASE + "/library/biology-cell-practice-01").status_code == 200
+    assert client.get(BASE + "/library/biology-cell-practice-01/versions").status_code == 200
+    # No device-wide assignment was created by student discovery.
+    assert client.get("/api/v1/content/catalog", headers=auth_headers).json()["packs"] == []
+    assert client.get("/api/v1/content/packs/biology-cell-practice-01/1",
+                      headers=auth_headers).status_code == 404
+    assert client.post(path + "/archive", headers=ORIGIN).status_code == 200
+    assert client.get(BASE + "/library").json()["items"] == []
+
+
+def test_selection_delivery_and_download_are_profile_scoped(client, auth_headers):
+    row, data = publish(client)
+    a = register(client)
+    profile = create(client)
+    mapping = link(client, profile)
+    selected = select_pack(client, profile)
+    base = BASE + "/profiles/" + profile["id"] + "/library"
+    endpoint = "/api/v1/profile-content/" + mapping["link_id"]
+    params = {"local_profile_id": "p1"}
+    assert client.get(endpoint + "/catalog", params=params, headers=auth_headers).json()["packs"] == []
+    response = client.post(base + "/" + selected["id"] + "/deliveries", headers=ORIGIN,
+                           json={"link_id": mapping["link_id"]})
+    assert response.status_code == 201, response.text
+    catalog = client.get(endpoint + "/catalog", params=params, headers=auth_headers)
+    assert catalog.status_code == 200, catalog.text
+    assert catalog.json()["packs"][0]["version"] == 1
+    response = client.get(endpoint + "/packs/biology-cell-practice-01/1", params=params, headers=auth_headers)
+    assert response.content == data
+    assert client.get(endpoint + "/catalog", params={"local_profile_id": "other"},
+                      headers=auth_headers).status_code == 403
+    assert client.get(endpoint + "/catalog", params=params).status_code == 401
+    issue_test_credential(client.app, token="device_unrelated.secret", device_uuid=uuid4())
+    assert client.get(endpoint + "/catalog", params=params,
+        headers={"Authorization": "Bearer device_unrelated.secret"}).status_code == 403
+    status = client.post(endpoint + "/status", headers=auth_headers, json={
+        **params, "set_id": "biology-cell-practice-01", "version": 1, "status": "downloaded"})
+    assert status.status_code == 200, status.text
+    assert client.get(base).json()[0]["deliveries"][0]["status"] == "downloaded"
+    cookie = client.cookies.get("assessment_student_session")
+    client.cookies.clear()
+    b = register(client, "b@example.test")
+    foreign = create(client)
+    foreign_base = BASE + "/profiles/" + foreign["id"] + "/library"
+    assert client.get(base).status_code == 404
+    assert client.get(BASE + "/library?profile_id=" + profile["id"]).status_code == 404
+    assert client.post(base, headers=ORIGIN, json={"set_id": "biology-cell-practice-01"}).status_code == 404
+    assert client.delete(base + "/" + selected["id"], headers=ORIGIN).status_code == 404
+    assert client.post(foreign_base + "/" + selected["id"] + "/deliveries", headers=ORIGIN,
+                      json={"link_id": mapping["link_id"]}).status_code == 404
+    client.cookies.clear()
+    client.cookies.set("assessment_student_session", cookie)
+    assert client.delete(base + "/" + selected["id"], headers=ORIGIN).status_code == 200
+    assert client.get(endpoint + "/catalog", params=params, headers=auth_headers).json()["packs"] == []
+    assert client.get(endpoint + "/packs/biology-cell-practice-01/1", params=params,
+                      headers=auth_headers).status_code == 404
+    assert a["id"] != b["id"]
+
+
+def test_latest_available_version_removal_and_assignment_separation(client, auth_headers):
+    first, _ = publish(client)
+    register(client)
+    profile = create(client)
+    mapping = link(client, profile)
+    selected = select_pack(client, profile)
+    base = BASE + "/profiles/" + profile["id"] + "/library"
+    assert client.post(base + "/" + selected["id"] + "/deliveries", headers=ORIGIN,
+                       json={"link_id": mapping["link_id"]}).status_code == 201
+    publish(client, version=2)
+    catalog = client.get("/api/v1/profile-content/" + mapping["link_id"] + "/catalog",
+        params={"local_profile_id": "p1"}, headers=auth_headers).json()
+    assert catalog["packs"][0]["version"] == 2
+    assert len(client.get(BASE + "/library/biology-cell-practice-01/versions").json()) == 2
+    assert client.get(base).json()[0]["pack"]["version"] == 2
+    with client.app.state.session_factory() as session:
+        assert session.scalar(select(func.count(Assignment.id))) == 0
+        assert session.scalar(select(func.count(LibrarySelection.id))) == 1
+    # Existing assignment API continues to work independently.
+    assert client.post("/api/v1/admin/assignments", headers=ORIGIN,
+        json={"pack_id": first["pack_id"], "all_devices": True}).status_code == 201
+    assert len(client.get("/api/v1/content/catalog", headers=auth_headers).json()["packs"]) == 1
+    assert client.delete(base + "/" + selected["id"], headers=ORIGIN).status_code == 200
+    again = select_pack(client, profile)
+    assert again["id"] == selected["id"]
+    # Re-adding a selection does not silently resurrect a removed delivery.
+    assert again["deliveries"][0]["status"] == "removed"
+
+
+
+def test_persisted_selection_prevents_destructive_downgrade_and_history_is_retained(client, payload, auth_headers):
+    from alembic import command
+    from alembic.config import Config
+
+    from backend.app.db.models import Attempt, AttemptResponse
+    from backend.tests.conftest import upload_headers
+    publish(client)
+    register(client)
+    profile = create(client)
+    chosen = select_pack(client, profile)
+    url = "/api/v1/attempts/" + payload["attempt_id"]
+    assert client.put(url, json=payload,
+        headers=upload_headers(auth_headers, payload["attempt_id"])).status_code == 201
+    assert client.delete(BASE + "/profiles/" + profile["id"] + "/library/" + chosen["id"],
+                         headers=ORIGIN).status_code == 200
+    with client.app.state.session_factory() as session:
+        assert session.scalar(select(func.count(Attempt.id))) == 1
+        assert session.scalar(select(func.count(AttemptResponse.id))) == len(payload["responses"])
+    config = Config("backend/alembic.ini")
+    config.attributes["database_url"] = client.app.state.settings.database_url
+    if client.app.state.engine.dialect.name == "sqlite":
+        command.stamp(config, "head")  # This fixture creates a disposable schema via metadata.
+    with pytest.raises(RuntimeError, match="Library data exists"):
+        command.downgrade(config, "20261028_02")
+    with client.app.state.session_factory() as session:
+        # Only test-owned attempt rows are cleaned up before the shared fixture reset.
+        session.execute(delete(AttemptResponse))
+        session.execute(delete(Attempt))
+        session.commit()
+
+
+def test_foreign_link_target_and_revoked_link_fail_closed(client, auth_headers):
+    publish(client)
+    register(client)
+    a = create(client)
+    b = create(client, "JEE")
+    linked_a = link(client, a, "a-local")
+    linked_b = link(client, b, "b-local")
+    selected = select_pack(client, a)
+    base = BASE + "/profiles/" + a["id"] + "/library/" + selected["id"]
+    assert client.post(base + "/deliveries", headers=ORIGIN,
+                      json={"link_id": linked_b["link_id"]}).status_code == 404
+    assert client.post(base + "/deliveries", headers=ORIGIN,
+                      json={"link_id": linked_a["link_id"]}).status_code == 201
+    assert client.delete(BASE + "/profiles/" + a["id"] + "/links/" + linked_a["link_id"],
+                         headers=ORIGIN).status_code == 200
+    assert client.get("/api/v1/profile-content/" + linked_a["link_id"] + "/catalog",
+        params={"local_profile_id": "a-local"}, headers=auth_headers).status_code == 403

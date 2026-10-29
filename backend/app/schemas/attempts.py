@@ -54,7 +54,14 @@ class ResponsePayload(StrictModel):
         return self
 
 
+class OwnershipPayload(StrictModel):
+    study_profile_id: UUID
+    link_id: UUID
+
+
 class AttemptUpload(StrictModel):
+    institute_assignment_id: UUID | None = None
+    ownership: OwnershipPayload | None = None
     payload_version: Literal[1]
     attempt_id: UUID
     device_id: str | None = Field(default=None, min_length=1, max_length=255)

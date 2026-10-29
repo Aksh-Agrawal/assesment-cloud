@@ -44,3 +44,16 @@ Optional integration: set `DEVICE_REPO_PATH` to the independent device checkout 
 - [Supabase](docs/SUPABASE_SETUP.md), [Render](docs/RENDER_DEPLOYMENT.md), [Vercel](docs/VERCEL_DEPLOYMENT.md)
 
 No hosting account is necessary for local development. Deployment configuration is supplied; no remote deployment has been performed.
+
+## Student identity foundation
+
+See [Phase 2 implementation and migration notes](docs/STUDENT_IDENTITY.md) and the
+[shared identity contract](docs/STUDENT_IDENTITY_CONTRACT.md).
+
+
+## Phase 8 migration and pilot gate
+
+See [pilot evidence](docs/PILOT_ACCEPTANCE.md), [migration runbook](docs/MIGRATION_RUNBOOK.md),
+[rollback](docs/ROLLBACK.md) and [compatibility](docs/COMPATIBILITY_MATRIX.md). Local test
+success is recorded separately from hosted and physical evidence. Physical Pi acceptance
+is pending; no production migration or deployment was performed.
