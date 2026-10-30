@@ -330,6 +330,17 @@ class StudentLibraryPublication(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class SavedLibraryItem(Base):
+    """Account collection membership, independent of profile practice and delivery."""
+    __tablename__ = "saved_library_items"
+    __table_args__ = (CheckConstraint("status IN ('saved', 'removed')"),)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT"), primary_key=True)
+    set_id: Mapped[str] = mapped_column(ForeignKey("question_sets.set_id", ondelete="RESTRICT"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class LibrarySelection(Base):
     __tablename__ = "library_selections"
     __table_args__ = (

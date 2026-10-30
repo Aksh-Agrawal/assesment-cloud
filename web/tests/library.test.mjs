@@ -75,17 +75,18 @@ function harness(personal, api) {
 
 function mock() {
   const calls = [];
-  let chosen = false, queued = false;
+  let chosen = false, queued = false, saved = false;
   return { calls, api: async (path, method, body) => {
     calls.push({ path, method, body });
     if (path === "profiles") return [profile];
-    if (path.startsWith("library?")) return { items: [pack], next_offset: null };
+    if (path.startsWith("library?")) return { items: path.includes("saved=true") && !saved ? [] : [{ ...pack, saved }], next_offset: null };
+    if (path.startsWith("collection/")) { saved = method === "PUT"; return { saved }; }
     if (path.endsWith("/versions")) return [pack];
     if (path.endsWith("/links")) return [{ link_id: "l1", status: "linked", device_name: "Pi", local_profile_id: "local" }];
     if (method === "DELETE") { chosen = false; return {}; }
     if (method === "POST" && path.endsWith("/deliveries")) { queued = true; return {}; }
     if (method === "POST") { chosen = true; return {}; }
-    return chosen ? [{ id: "s1", set_id: "cell", pack, deliveries: queued ? [{ id: "d1", link_id: "l1", status: "queued" }] : [] }] : [];
+    return chosen ? [{ id: "s1", status: "active", set_id: "cell", pack, deliveries: queued ? [{ id: "d1", link_id: "l1", status: "queued" }] : [] }] : [];
   }};
 }
 
@@ -121,7 +122,7 @@ test("personal library targets an exact profile link and supports removal", asyn
   button(h, tree, "Send to Pi").props.onClick();
   tree = await h.flush();
   assert.ok(m.calls.some(c => c.path === "profiles/p1/library/s1/deliveries" && c.body.link_id === "l1"));
-  assert.ok(h.text(tree).includes("Queued"));
+  assert.ok(h.text(tree).includes("Waiting for device"));
   const removeBtn = button(h, tree, "Remove from Practice") || button(h, tree, "Remove from My Library");
   removeBtn.props.onClick();
   tree = await h.flush();
@@ -140,7 +141,7 @@ test("foreign profile errors clear personal library data and actions", async () 
   assert.equal(button(h, tree, "Send to Pi"), undefined);
 });
 
-test("pending removal survives reload with real state steps and disables conflicting actions", async () => {
+test("pending removal survives reload, offers re-add and never claims In Practice", async () => {
   for (const [status, step] of [["removal_requested", 1], ["device_seen", 2], ["removing", 3], ["failed", 1]]) {
     const calls = [];
     const h = harness(true, async (path, method) => {
@@ -152,16 +153,35 @@ test("pending removal survives reload with real state steps and disables conflic
         deliveries: [{ id: "d1", link_id: "l1", status, operation: "remove" }] }];
     });
     const tree = await h.flush();
-    assert.ok(h.text(tree).includes("Removing from Raspberry Pi"));
-    assert.ok(h.text(tree).includes("when the Pi reconnects"));
+    assert.ok(h.text(tree).includes(status === "failed" ? "Removal failed" : "Waiting for device"));
+    assert.ok(!h.text(tree).includes("In Practice"));
+    assert.ok(button(h, tree, "Add to Practice"));
     assert.equal(button(h, tree, "Send to Pi"), undefined);
     assert.equal(button(h, tree, "Remove from Practice"), undefined);
     assert.equal(button(h, tree, "Remove from My Library"), undefined);
-    assert.equal(h.nodes(tree).find((n) => n?.type === "progress").props.value, step);
+    assert.equal(h.nodes(tree).find((n) => n?.type === "progress")?.props.value, status === "failed" ? undefined : step);
     if (status === "failed") {
       button(h, tree, "Retry").props.onClick();
       await h.flush();
       assert.ok(calls.some((c) => c.path.endsWith("/retry-removal") && c.method === "POST"));
     }
   }
+});
+
+test("saved collection removes and re-adds independently of Practice", async () => {
+  const m = mock(), h = harness(false, m.api);
+  let tree = await h.flush();
+  button(h, tree, "Add to My Library").props.onClick();
+  tree = await h.flush();
+  button(h, tree, "My Library").props.onClick();
+  tree = await h.flush();
+  assert.ok(h.text(tree).includes("Cell"));
+  button(h, tree, "Remove from My Library").props.onClick();
+  tree = await h.flush();
+  assert.ok(!h.text(tree).includes("Cell"));
+  button(h, tree, "All").props.onClick();
+  tree = await h.flush();
+  assert.ok(h.text(tree).includes("Cell"));
+  assert.equal(button(h, tree, "Add to Practice") !== undefined, true);
+  assert.ok(!m.calls.some(c => c.path.startsWith("profiles/") && c.method === "DELETE"));
 });

@@ -127,3 +127,12 @@ $\text{ONE pack} \times \text{ONE linked Pi} = \text{ONE AssessmentDeviceStatus 
 5. `Installing` → Label: "Installing…", Step 3/4 progress bar
 6. `Ready on Pi` → Label: "✓ Ready on Pi", Step 4/4 progress bar, CTA: none (NEVER show Send to Pi)
 7. Removal lifecycle: `Removal requested` → `Device received` → `Removing locally` → `Removed` (with `[ Retry ]` on failure).
+
+## Components
+
+- `web/components/student-library.tsx`: existing Library/Practice cards; independent account collection actions.
+- `web/components/assessment-device-status.tsx`: one current device state per pack/device; active timelines only.
+
+## Decisions
+
+- 2026-10-31 — Keep existing tokens, card layout and responsive rules. My Library is saved account membership; Practice remains profile membership. Device status follows current Practice intent and delivery revision. Remove/re-add supersedes prior operations. Loading uses the existing card/button geometry; error recovery remains visible. No new animation or visual theme.

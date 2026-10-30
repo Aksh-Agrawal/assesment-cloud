@@ -1,0 +1,37 @@
+{
+  "browser": "msedge",
+  "audits": [
+    {
+      "name": "practice",
+      "width": 1440,
+      "violations": []
+    },
+    {
+      "name": "library",
+      "width": 1440,
+      "violations": []
+    },
+    {
+      "name": "practice",
+      "width": 1024,
+      "violations": []
+    },
+    {
+      "name": "library",
+      "width": 1024,
+      "violations": []
+    },
+    {
+      "name": "practice",
+      "width": 390,
+      "violations": []
+    },
+    {
+      "name": "library",
+      "width": 390,
+      "violations": []
+    }
+  ],
+  "errors": [],
+  "status": "PASS"
+}

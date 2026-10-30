@@ -107,7 +107,7 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
         profileId ? studentApi<Selection[]>(`profiles/${profileId}/library`).catch(() => []) : Promise.resolve([]),
       ]);
       setRows(uploadsList);
-      setSelections(new Set((profileSelections as Selection[]).map((s) => s.set_id)));
+      setSelections(new Set((profileSelections as Selection[]).filter(s => s.status !== "removed").map((s) => s.set_id)));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to load uploads.");
     }
@@ -122,7 +122,7 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
       .then(([uploadsList, profileSelections]) => {
         if (active) {
           setRows(uploadsList);
-          setSelections(new Set((profileSelections as Selection[]).map((s) => s.set_id)));
+          setSelections(new Set((profileSelections as Selection[]).filter(s => s.status !== "removed").map((s) => s.set_id)));
         }
       })
       .catch((e) => {

@@ -57,6 +57,7 @@ test("AssessmentDeviceStatus: Not on device state shows Send to Pi action and de
   const tree = AssessmentDeviceStatus({
     device: mockDevice,
     delivery: null,
+    onSendToDevice: () => {},
   });
   const t = text(tree);
   assert.ok(t.includes("Alex's Raspberry Pi"));
@@ -105,9 +106,10 @@ test("AssessmentDeviceStatus: Installed state renders ✓ Ready on Pi and NEVER 
   const t = text(tree);
   assert.ok(t.includes("Ready on Pi"));
   assert.equal(button(tree, "Send to Pi"), undefined, "Must NOT render Send to Pi when installed");
-  // Invariant: Exactly one progress bar indicating 4/4 completion
+  // Completion is one current status, with no lingering operation timeline.
   const progress = nodes(tree).find((n) => n?.type === "progress");
-  assert.equal(progress?.props?.value, 4);
+  assert.equal(progress, undefined);
+  assert.equal((t.match(/Ready on Pi/g) || []).length, 1);
 });
 
 test("AssessmentDeviceStatus: Removal lifecycle states disable conflicting actions", () => {
@@ -130,11 +132,27 @@ test("AssessmentDeviceStatus: Removal lifecycle states disable conflicting actio
       selectionStatus: "removed",
     });
     const t = text(tree);
-    assert.ok(t.includes("Removing") || t.includes("Waiting for Raspberry Pi"));
+    assert.ok(t.includes(status === "removed" ? "Removed from Pi" : "Removing from device"));
+    if (status === "removed") assert.ok(!t.includes("Removing"));
     assert.equal(button(tree, "Send to Pi"), undefined, "Must never offer Send to Pi during removal");
     const progress = nodes(tree).find((n) => n?.type === "progress");
-    assert.equal(progress?.props?.value, step);
+    assert.equal(progress?.props?.value, status === "removed" ? undefined : step);
   }
+});
+
+test("latest selected intent cannot render an old removal as current", () => {
+  const state = DeviceStatusModule.getContentDeviceState("active", { operation: "remove", status: "removed" });
+  assert.equal(state.label, "Preparing on device…");
+  assert.equal(state.removal, false);
+  const tree = AssessmentDeviceStatus({ device: mockDevice, selectionStatus: "active", delivery: { operation: "remove", status: "removed" } });
+  assert.ok(!text(tree).includes("Removed from Pi"));
+});
+
+test("device identity deduplicates historical links and old polls cannot overwrite re-add", () => {
+  const previous = { id: "s", status: "active", deliveries: [{ id: "d", link_id: "new", device_id: "pi", revision: 12, operation: "install", status: "queued" }] };
+  const stale = { id: "s", status: "removed", deliveries: [{ id: "d", link_id: "old", device_id: "pi", revision: 11, operation: "remove", status: "removed" }] };
+  assert.equal(DeviceStatusModule.latestSelection(previous, stale), previous);
+  assert.equal(DeviceStatusModule.getDeviceRecipients([{ ...mockDevice, device_id: "pi", link_id: "new" }], stale).length, 1);
 });
 
 test("AssessmentDeviceStatus: Failed states offer Retry", () => {

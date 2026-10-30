@@ -1281,6 +1281,8 @@ button.danger:hover:not(:disabled),
   border-color: #bccdc2;
 }
 
+.tab-chip-active:hover,
+.tab-chip-active:active,
 .tab-chip-active,
 .tab-chip[aria-pressed="true"] {
   background: var(--color-primary);

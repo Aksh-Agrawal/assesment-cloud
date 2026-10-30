@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
 import StudentUploads from "@/components/student-uploads";
 import { ContinuePractice } from "@/components/student-history";
-import AssessmentDeviceStatus from "@/components/assessment-device-status";
+import AssessmentDeviceStatus, { getDeviceRecipients, latestSelection } from "@/components/assessment-device-status";
 import { useToast } from "@/components/toast";
 import {
   studentApi,
@@ -38,7 +38,6 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   const [message, setMessage] = useState("");
   const [sendingTo, setSendingTo] = useState("");
   const [addingId, setAddingId] = useState("");
-  const [locallyAdded, setLocallyAdded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
 
@@ -76,6 +75,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
       try {
         const query = new URLSearchParams({ ...filter, offset: String(offset), limit: "50" });
         if (profileId) query.set("profile_id", profileId);
+        if (!personal && tab === "selected") query.set("saved", "true");
         const [catalog, chosen, devices] = await Promise.all([
           studentApi<{ items: Pack[]; next_offset: number | null }>("library?" + query),
           profileId ? studentApi<Selection[]>(base + "/library") : Promise.resolve([]),
@@ -84,7 +84,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
         if (active) {
           setItems(catalog.items);
           setNext(catalog.next_offset);
-          setSelections(chosen);
+          setSelections(previous => chosen.map(s => latestSelection(previous.find(p => p.id === s.id), s)));
           setLinks(devices.filter((d) => d.status === "linked"));
         }
       } catch (e) {
@@ -102,7 +102,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
     return () => {
       active = false;
     };
-  }, [profileId, base, filter, offset, revision]);
+  }, [profileId, base, filter, offset, revision, tab, personal]);
 
   // Poll only selections with active device work, never the whole catalogue.
   const activeIds = selections
@@ -122,16 +122,10 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           if (!active) return;
           if (updated.some((s) => s.status === "removed" && s.deliveries.every((d) => d.status === "removed"))) {
             setMessage("Removed from Practice and Raspberry Pi.");
-            const removed = new Set(
-              updated
-                .filter((s) => s.status === "removed" && s.deliveries.every((d) => d.status === "removed"))
-                .map((s) => s.set_id)
-            );
-            setLocallyAdded((previous) => new Set([...previous].filter((id) => !removed.has(id))));
           }
           setSelections((previous) =>
             previous
-              .map((s) => updated.find((u) => u.id === s.id) || s)
+              .map((s) => latestSelection(s, updated.find((u) => u.id === s.id) || s))
               .filter((s) => s.status !== "removed" || s.deliveries.some((d) => d.status !== "removed"))
           );
         })
@@ -170,8 +164,8 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
     setAddingId(pack.set_id);
     setCardErrors((prev) => ({ ...prev, [pack.set_id]: "" }));
     try {
-      await studentApi(base + "/library", "POST", { set_id: pack.set_id });
-      setLocallyAdded((prev) => new Set([...prev, pack.set_id]));
+      const selected = await studentApi<Selection>(base + "/library", "POST", { set_id: pack.set_id });
+      if (selected.id) setSelections(previous => [...previous.filter(s => s.id !== selected.id), selected]);
       setMessage("Added to Practice.");
       showToast(`Added to Practice: ${pack.title}`, "success", {
         label: "View in Practice",
@@ -200,13 +194,13 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
     setOffset(0);
     setMessage("");
     setCardErrors({});
-    setLocallyAdded(new Set());
+    setSelections([]);
   }
 
   const chosenMap = new Map(selections.map((s) => [s.set_id, s]));
 
   const rows =
-    personal || tab === "selected"
+    personal
       ? selections.map((s) => s.pack).filter((p): p is Pack => p !== null)
       : items;
 
@@ -269,6 +263,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           <button
             type="button"
             className={`tab-chip ${tab === "browse" ? "tab-chip-active" : ""}`}
+            aria-pressed={tab === "browse"}
             onClick={() => {
               setTab("browse");
               setFilter({ search: "", subject: "", chapter: "" });
@@ -280,6 +275,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           <button
             type="button"
             className={`tab-chip ${tab === "sample" ? "tab-chip-active" : ""}`}
+            aria-pressed={tab === "sample"}
             onClick={() => {
               setTab("sample");
               setFilter({ search: "Sample", subject: "", chapter: "" });
@@ -291,6 +287,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           <button
             type="button"
             className={`tab-chip ${tab === "selected" ? "tab-chip-active" : ""}`}
+            aria-pressed={tab === "selected"}
             onClick={() => {
               setTab("selected");
               setOffset(0);
@@ -301,6 +298,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           <button
             type="button"
             className={`tab-chip ${tab === "uploads" ? "tab-chip-active" : ""}`}
+            aria-pressed={tab === "uploads"}
             onClick={() => {
               setTab("uploads");
               setOffset(0);
@@ -390,6 +388,14 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           )}
 
           {busy && <p role="status" className="loading-status">Updating your library...</p>}
+          {busy && !rows.length && <div className="student-profiles" aria-hidden="true">
+            {[0, 1].map(key => <article key={key} className="content-card library-loading-card">
+              <span className="badge badge-meta">Loading question set</span><h2>Preparing your library…</h2>
+              <p className="card-sub">Title, subject and questions</p><div className="card-actions-row">
+                <button type="button" className="button primary" disabled tabIndex={-1}>Loading…</button>
+              </div>
+            </article>)}
+          </div>}
 
           {/* Empty States */}
           {!busy && !rows.length && (
@@ -397,6 +403,8 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
               <p>
                 {personal
                   ? "No available packs in your personal library."
+                  : tab === "selected"
+                  ? "No saved question sets yet."
                   : tab === "sample"
                   ? "No sample question sets found."
                   : "No matching published content."}
@@ -416,11 +424,11 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                     type="button"
                     className="button secondary"
                     onClick={() => {
-                      setFilter({ search: "Sample", subject: "", chapter: "" });
-                      setTab("sample");
+                      setFilter({ search: "", subject: "", chapter: "" });
+                      setTab("browse");
                     }}
                   >
-                    Try Sample Content
+                    Browse all content
                   </button>
                 </div>
               )}
@@ -460,7 +468,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           <div className="student-profiles">
             {rows.map((pack) => {
               const selection = chosenMap.get(pack.set_id);
-              const isSelected = Boolean(selection || locallyAdded.has(pack.set_id));
+              const isSelected = Boolean(selection && selection.status !== "removed");
               const isSample =
                 pack.set_id.startsWith("demo-sample-") ||
                 pack.title.toLowerCase().includes("sample") ||
@@ -477,7 +485,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                   {/* Clean Badges Header */}
                   <div className="card-badges">
                     <span className={`badge ${isSample ? "badge-sample" : "badge-official"}`}>
-                      {isSample ? "Sample" : "Official"}
+                      {pack.origin === "student" ? "My upload" : isSample ? "Sample" : "Official"}
                     </span>
                     <span className="badge badge-meta">{pack.subject}</span>
                     <span className="badge badge-meta">{pack.question_count} questions</span>
@@ -489,8 +497,6 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                     {pack.subject} • {pack.chapter}
                   </p>
 
-                  {/* Compatibility note for legacy test queries if needed */}
-                  {selection && <p className="selection-active-note visually-hidden">Selected / Latest available version</p>}
 
                   {cardError && (
                     <div className="card-error-state" role="alert">
@@ -541,6 +547,12 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                       >
                         View details
                       </button>
+                      <button type="button" className="button secondary" disabled={busy}
+                        onClick={() => void act(async () => {
+                          await studentApi("collection/" + encodeURIComponent(pack.set_id), pack.saved ? "DELETE" : "PUT");
+                        }, pack.saved ? "Removed from My Library. Practice is unchanged." : "Added to My Library.")}>
+                        {pack.saved ? "Remove from My Library" : "Add to My Library"}
+                      </button>
                     </div>
                   )}
 
@@ -560,107 +572,30 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                         </div>
                       )}
 
-                      {/* Assessment Device Section: Canonical Invariant */}
-                      {isRemoving ? (
-                        <div role="status" className="pi-delivery-box pi-removal-box">
-                          <h3>Removing from Raspberry Pi…</h3>
-                          <p className="removal-explanation">
-                            Content will become unavailable to this profile when the Pi reconnects. Retained history is safe.
-                          </p>
-                          {links.map((link) => {
-                            const delivery =
-                              selection.deliveries.find((d) => d.link_id === link.link_id) ||
-                              selection.deliveries[0];
-                            return (
-                              <AssessmentDeviceStatus
-                                key={link.link_id}
-                                device={link}
-                                delivery={delivery}
-                                selectionStatus="removed"
-                                busy={busy}
-                                onRetryRemoval={() =>
-                                  void act(async () => {
-                                    await studentApi(base + "/library/" + selection.id + "/retry-removal", "POST");
-                                  }, "Removal retry requested.")
-                                }
-                              />
-                            );
-                          })}
-                          {links.length === 0 &&
-                            selection.deliveries.map((delivery) => (
-                              <AssessmentDeviceStatus
-                                key={delivery.id}
-                                device={{
-                                  link_id: delivery.link_id,
-                                  device_name: "Alex's Raspberry Pi",
-                                  status: "linked",
-                                  local_profile_id: "",
-                                }}
-                                delivery={delivery}
-                                selectionStatus="removed"
-                                busy={busy}
-                                onRetryRemoval={() =>
-                                  void act(async () => {
-                                    await studentApi(base + "/library/" + selection.id + "/retry-removal", "POST");
-                                  }, "Removal retry requested.")
-                                }
-                              />
-                            ))}
-                        </div>
-                      ) : (
-                        <div className="pi-delivery-box">
-                          <div className="device-box-header">
-                            <h3>Assessment Device</h3>
-                          </div>
-                          {!links.length && (
-                            <p className="connect-device-hint">
-                              Connect your Raspberry Pi in <Link href="/account">Account &amp; Devices</Link>, then
-                              Sync Profiles on the Pi.
-                            </p>
-                          )}
-                          {links.map((link) => {
-                            const delivery = selection.deliveries.find((d) => d.link_id === link.link_id);
-                            const isDelivering = sendingTo === link.link_id;
-                            return (
-                              <AssessmentDeviceStatus
-                                key={link.link_id}
-                                device={link}
-                                delivery={delivery}
-                                isDelivering={isDelivering}
-                                busy={busy}
-                                onSendToDevice={(linkId) =>
-                                  void act(async () => {
-                                    setSendingTo(linkId);
-                                    try {
-                                      await studentApi(base + "/library/" + selection.id + "/deliveries", "POST", {
-                                        link_id: linkId,
-                                      });
-                                    } finally {
-                                      setSendingTo("");
-                                    }
-                                  }, "Request saved. Delivery status below confirms receipt and installation.")
-                                }
-                              />
-                            );
-                          })}
-                          {/* Fallback for active orphaned deliveries if links list not yet refreshed */}
-                          {selection.deliveries
-                            .filter((d) => !links.some((l) => l.link_id === d.link_id))
-                            .map((d) => (
-                              <AssessmentDeviceStatus
-                                key={d.id}
-                                device={{
-                                  link_id: d.link_id,
-                                  device_name: "Assessment Device",
-                                  status: "linked",
-                                  local_profile_id: "",
-                                }}
-                                delivery={d}
-                                busy={busy}
-                              />
-                            ))}
-                        </div>
-                      )}
+                      <div className="pi-delivery-box">
+                        <h3>Assessment Device</h3>
+                        {!links.length && !selection.deliveries.length && (
+                          <p className="connect-device-hint">Connect your Raspberry Pi in <Link href="/account">Account &amp; Devices</Link>.</p>
+                        )}
+                        {getDeviceRecipients(links, selection).map(({ device, delivery }) => (
+                          <AssessmentDeviceStatus key={device.device_id || device.link_id}
+                            device={device} delivery={delivery} selectionStatus={selection.status}
+                            busy={busy} isDelivering={sendingTo === device.link_id}
+                            onSendToDevice={linkId => void act(async () => {
+                              setSendingTo(linkId);
+                              try {
+                                const updated = await studentApi<Selection>(base + "/library/" + selection.id + "/deliveries", "POST", { link_id: linkId });
+                                if (updated.id) setSelections(previous => previous.map(s => s.id === updated.id ? updated : s));
+                              } finally { setSendingTo(""); }
+                            }, "Request saved. Preparing on device…")}
+                            onRetryRemoval={() => void act(async () => {
+                              await studentApi(base + "/library/" + selection.id + "/retry-removal", "POST");
+                            }, "Removal retry requested.")}
+                          />
+                        ))}
+                        {isRemoving && <button type="button" className="button secondary" disabled={busy || isAdding}
+                          onClick={() => void handleAdd(pack)}>{isAdding ? "Adding…" : "Add to Practice"}</button>}
+                      </div>
 
                       {/* Secondary Actions Row */}
                       {!isRemoving && (
@@ -685,11 +620,12 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                             disabled={busy}
                             onClick={() =>
                               void act(async () => {
-                                await studentApi(base + "/library/" + selection.id, "DELETE");
+                                const updated = await studentApi<Selection>(base + "/library/" + selection.id, "DELETE");
+                                if (updated.id) setSelections(previous => previous.map(s => s.id === updated.id ? updated : s));
                               }, "Removal requested. Waiting for device acknowledgement.")
                             }
                           >
-                            Remove from My Library
+                            Remove from Practice
                           </button>
                         </div>
                       )}

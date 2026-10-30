@@ -53,6 +53,8 @@ def setup_sync(client, tmp_path, monkeypatch):
     def bridge(request):
         requests.append((request.method, request.url.path, str(request.url.query)))
         fault = next((value for key, value in faults.items() if key in request.url.path), None)
+        if callable(fault):
+            fault = fault(request)
         if isinstance(fault, Exception):
             raise fault
         if fault:
@@ -74,6 +76,60 @@ def deliver(client, profile, mapping):
     assert client.post(path + "/deliveries", headers=ORIGIN,
         json={"link_id": mapping["link_id"]}).status_code == 201
     return path
+
+
+def test_remove_readd_offline_online_and_cached_reenable(client, setup_sync):
+    config, _, profiles, mappings, requests, faults = setup_sync
+    mapping = next(m for m in mappings if m["id"] == profiles[0]["id"])
+    target = deliver(client, profiles[0], mapping)
+    base = target.rsplit("/", 1)[0]
+    local = mapping["local_profile_id"]
+    service.run_cycle(config, refresh=True)
+    downloads_before = sum("/packs/" in path for _, path, _ in requests)
+    for complete in (True, False, True, False):
+        assert client.delete(target, headers=ORIGIN).status_code == 200
+        if complete:
+            service.run_cycle(config, refresh=True)
+            with Repository(config.database_path) as repo:
+                assert repo.visible_question_sets(local) == ()
+                assert repo.get_question_set("biology-cell-practice-01", 1)
+        else:
+            faults["/api/v1/device-account"] = httpx.ConnectError("offline")
+            with pytest.raises(httpx.ConnectError):
+                service.run_cycle(config, refresh=True)
+        added = client.post(base, headers=ORIGIN, json={"set_id": "biology-cell-practice-01"})
+        assert added.status_code == 201
+        faults.clear()
+        AutoSyncScheduler(config).tick()  # Automatic reconciliation toward latest intent.
+        with Repository(config.database_path) as repo:
+            assert repo.visible_question_sets(local)
+            assert not repo.visible_question_sets("cloud-" + profiles[1]["id"])
+        row = client.get(base).json()[0]
+        assert row["status"] == "active" and row["deliveries"][0]["status"] == "installed"
+    assert sum("/packs/" in path for _, path, _ in requests) == downloads_before
+
+
+def test_readd_during_final_removal_ack_recovers_without_redownload(client, setup_sync):
+    config, _, profiles, mappings, requests, faults = setup_sync
+    mapping = next(m for m in mappings if m["id"] == profiles[0]["id"])
+    target = deliver(client, profiles[0], mapping)
+    base = target.rsplit("/", 1)[0]
+    service.run_cycle(config, refresh=True)
+    initial_downloads = sum("/packs/" in path for _, path, _ in requests)
+    assert client.delete(target, headers=ORIGIN).status_code == 200
+    def race(request):
+        if b'"removed"' in request.content:
+            faults.clear()
+            assert client.post(base, headers=ORIGIN, json={"set_id": "biology-cell-practice-01"}).status_code == 201
+        return None
+    faults["/operations/"] = race
+    first = service.run_cycle(config, refresh=True)
+    assert first.stage_failures  # Obsolete ACK cannot certify current intent.
+    service.run_cycle(config, refresh=True)
+    with Repository(config.database_path) as repo:
+        assert repo.visible_question_sets(mapping["local_profile_id"])
+    assert client.get(base).json()[0]["deliveries"][0]["status"] == "installed"
+    assert sum("/packs/" in path for _, path, _ in requests) == initial_downloads
 
 
 def test_add_remove_browser_down_pi_up_dedupe_isolation_and_update_404(client, setup_sync):

@@ -68,6 +68,10 @@ def test_workflow_restricted_role_permissions(tmp_path):
                 assert not c.execute(text(
                     "SELECT has_table_privilege(:role,'profile_content_deliveries','SELECT')"
                 ), {"role": role}).scalar()
+                assert not c.execute(text(
+                    "SELECT has_table_privilege(:role,'saved_library_items','SELECT')"
+                ), {"role": role}).scalar()
+            assert c.execute(text("SELECT relrowsecurity FROM pg_class WHERE oid='public.saved_library_items'::regclass")).scalar()
             assert c.execute(text(
                 "SELECT count(*) FROM pg_policies WHERE tablename='profile_content_deliveries'"
             )).scalar() > 0
@@ -156,6 +160,7 @@ def test_workflow_restricted_role_permissions(tmp_path):
                 content = json.loads(Path("content/sample_set_1.json").read_text(encoding="utf-8"))
                 pack = save_pack(session, LocalStorageBackend(tmp_path / "objects"), content, now)
                 pack_id = pack.id
+                set_id = pack.set_id
                 session.add(LibrarySelection(id=selection_id, student_account_id=account,
                     study_profile_id=profile_id, set_id=pack.set_id, status="active",
                     version_policy="latest_available", created_at=now, updated_at=now))
@@ -164,6 +169,11 @@ def test_workflow_restricted_role_permissions(tmp_path):
                     status="active", created_at=now, updated_at=now))
                 session.commit()
             c.execute(text("SET LOCAL ROLE assessment_backend"))
+            c.execute(text("INSERT INTO saved_library_items(account_id,set_id,status,created_at,updated_at) "
+                           "VALUES(:account,:set_id,'saved',now(),now())"),
+                      {"account": account, "set_id": set_id})
+            assert c.execute(text("UPDATE saved_library_items SET status='removed' WHERE account_id=:account "
+                                  "RETURNING status"), {"account": account}).scalar() == "removed"
             c.execute(text("INSERT INTO profile_content_deliveries(id,selection_id,link_id,status,created_at,updated_at) "
                            "VALUES (:id,:selection,:link,'queued',now(),now())"),
                       {"id": delivery_id, "selection": selection_id, "link": profile_link})

@@ -17,6 +17,9 @@ from backend.app.db.models import (
     ProfileContentDelivery,
     ProfileDeviceLink,
     QuestionPack,
+    QuestionSet,
+    SavedLibraryItem,
+    StudentAccount,
     StudentLibraryPublication,
 )
 from backend.app.services.library import (
@@ -70,6 +73,7 @@ def browse(
     chapter: str | None = None,
     search: str = Query(default="", max_length=200),
     selected: bool | None = None,
+    saved: bool | None = None,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
 ):
@@ -79,6 +83,10 @@ def browse(
     elif selected is not None:
         raise HTTPException(422, "Choose a study profile to filter selections")
     selections = {}
+    saved_sets = set(session.scalars(select(SavedLibraryItem.set_id).where(
+        SavedLibraryItem.account_id == account.id, SavedLibraryItem.status == "saved")))
+    if saved is not None:
+        query = query.where(QuestionPack.set_id.in_(saved_sets) if saved else ~QuestionPack.set_id.in_(saved_sets))
     if profile_id is not None:
         selections = {
             row.set_id: str(row.id)
@@ -114,6 +122,8 @@ def browse(
             {
                 **pack_view(p),
                 "selection_id": selections.get(p.set_id),
+                "saved": p.set_id in saved_sets,
+                "origin": "student" if session.get(QuestionSet, p.set_id).owner_account_id else "official",
                 "availability": "available",
                 "platforms": ["pi", "web"],
                 "web_practice": "available",
@@ -122,6 +132,31 @@ def browse(
         ],
         "next_offset": offset + limit if len(rows) > limit else None,
     }
+
+
+@router.put("/api/v1/student/collection/{set_id}")
+def save_to_collection(set_id: str, request: Request, session: DB, account: Student):
+    if latest(session, set_id, account.id) is None:
+        raise HTTPException(404, "Library item not found")
+    session.get(StudentAccount, account.id, with_for_update=True)
+    row = session.get(SavedLibraryItem, (account.id, set_id))
+    now = request.app.state.clock()
+    if row is None:
+        session.add(SavedLibraryItem(account_id=account.id, set_id=set_id, status="saved",
+                                   created_at=now, updated_at=now))
+    else:
+        row.status, row.updated_at = "saved", now
+    session.commit()
+    return {"set_id": set_id, "saved": True}
+
+
+@router.delete("/api/v1/student/collection/{set_id}")
+def unsave_from_collection(set_id: str, request: Request, session: DB, account: Student):
+    row = session.get(SavedLibraryItem, (account.id, set_id), with_for_update=True)
+    if row:
+        row.status, row.updated_at = "removed", request.app.state.clock()
+        session.commit()
+    return {"set_id": set_id, "saved": False}
 
 
 @router.get("/api/v1/student/library/{set_id}/versions")
@@ -171,6 +206,7 @@ def selected_content(profile_id: UUID, session: DB, account: Student):
 @router.post(PREFIX, status_code=201)
 def add(profile_id: UUID, body: SelectInput, request: Request, session: DB, account: Student):
     profile = owned(session, account, profile_id)
+    session.refresh(profile, with_for_update=True)
     if profile.status != "active":
         raise HTTPException(409, "Archived profile cannot select content")
     if latest(session, body.set_id, account.id) is None:
@@ -196,10 +232,8 @@ def add(profile_id: UUID, body: SelectInput, request: Request, session: DB, acco
         )
         session.add(row)
     else:
-        from backend.app.services.device_operations import pending_removal
-        if pending_removal(session, row.id):
-            raise HTTPException(409, "Removal is still waiting for the Pi")
-        row.status, row.updated_at = "active", now
+        from backend.app.services.device_operations import request_present
+        request_present(session, row, now)
     session.commit()
     return selection_view(session, row)
 
@@ -239,7 +273,6 @@ def send(
             ProfileDeviceLink.study_profile_id == profile.id,
             ProfileDeviceLink.status == "active",
         )
-        .with_for_update()
     )
     if link is None:
         raise HTTPException(404, "Linked profile not found")
@@ -261,13 +294,9 @@ def send(
             updated_at=now,
         )
         session.add(delivery)
-    elif delivery.status in {"failed", "removed"}:
-        delivery.status, delivery.updated_at = "queued", now
-        delivery.operation = "install"
-        delivery.revision += 1
-        delivery.error_code = None
-        delivery.completed_at = delivery.device_seen_at = None
-        delivery.acknowledged_pack_id = None
+    elif delivery.operation == "remove" or delivery.status in {"failed", "removed"}:
+        from backend.app.services.device_operations import restart_install
+        restart_install(delivery, now)
     session.commit()
     return selection_view(session, row)
 
@@ -324,7 +353,9 @@ def profile_catalog(
     ).all()
     return {
         "schema_version": 1,
-        "packs": [pack_view(row) for row in rows[:limit]],
+        "packs": [{**pack_view(row), "delivery_id": delivery_for_pack(session, link, row.set_id, row.version)[0].id,
+                   "delivery_revision": delivery_for_pack(session, link, row.set_id, row.version)[0].revision}
+                  for row in rows[:limit]],
         "next_offset": offset + limit if len(rows) > limit else None,
     }
 
@@ -357,6 +388,8 @@ class Acknowledge(BaseModel):
     local_profile_id: str = Field(min_length=1, max_length=255)
     set_id: str = Field(min_length=1, max_length=100)
     version: int = Field(ge=1)
+    revision: int | None = Field(default=None, ge=1)
+    operation_id: UUID | None = None
     status: Literal["device_seen", "downloading", "downloaded", "installed", "failed"]
 
 
@@ -368,6 +401,10 @@ def acknowledge(
     delivery, pack = delivery_for_pack(session, link, body.set_id, body.version)
     # Serialize retry/late acknowledgements and reject an older version's progress.
     session.refresh(delivery, with_for_update=True)
+    if ((body.revision is None and delivery.revision > 1)
+            or (body.revision is not None and body.revision != delivery.revision)
+            or (body.operation_id is not None and body.operation_id != delivery.id)):
+        raise HTTPException(409, {"code": "operation_superseded", "message": "Refresh device content intent"})
     if delivery.operation != "install" or delivery.status == "removed":
         raise HTTPException(409, "Selection was removed. Refresh the Library.")
     current = latest(session, body.set_id, link.student_account_id)
@@ -406,9 +443,11 @@ def pending_operations(link_id: UUID, local_profile_id: str, session: DB, device
     packs = session.scalars(latest_packs(link.student_account_id).where(
         QuestionPack.set_id.in_([s.set_id for d, s in rows if s.status == "active" and d.operation == "install"]))).all()
     current_ids = {p.set_id: p.id for p in packs}
-    token = hashlib.sha256(json.dumps(sorted((p.set_id, p.version, p.sha256) for p in packs)).encode()).hexdigest()
+    token = hashlib.sha256(json.dumps({"packs": sorted((p.set_id, p.version, p.sha256) for p in packs),
+        "intent": sorted((str(d.id), d.revision, d.operation) for d, _ in rows)}).encode()).hexdigest()
     return {"snapshot_token": token, "removals": removals,
             "installations": [{"set_id": s.set_id, "status": d.status if d.acknowledged_pack_id == current_ids.get(s.set_id) else "queued",
+                               "id": str(d.id), "revision": d.revision, "desired": "present",
                                "acknowledged_pack_id": d.acknowledged_pack_id}
                               for d, s in rows if s.status == "active" and d.operation == "install"]}
 
@@ -426,11 +465,14 @@ def removal_progress(link_id: UUID, operation_id: UUID, body: RemovalProgress,
                      request: Request, session: DB, device: DeviceActor):
     link = device_link(session, device, link_id, body.local_profile_id)
     delivery = session.scalar(select(ProfileContentDelivery).where(
-        ProfileContentDelivery.id == operation_id, ProfileContentDelivery.link_id == link.id).with_for_update())
+        ProfileContentDelivery.id == operation_id, ProfileContentDelivery.link_id == link.id))
     if delivery is None:
         raise HTTPException(404, "Operation not found")
-    if delivery.operation != "remove" or delivery.revision != body.revision:
-        raise HTTPException(409, "Operation has changed")
+    selection = session.scalar(select(LibrarySelection).where(LibrarySelection.id == delivery.selection_id)
+        .with_for_update().execution_options(populate_existing=True))
+    session.refresh(delivery, with_for_update=True)
+    if selection.status != "removed" or delivery.operation != "remove" or delivery.revision != body.revision:
+        raise HTTPException(409, {"code": "operation_superseded", "message": "Operation has changed"})
     order = {"removal_requested": 0, "device_seen": 1, "removing": 2, "removed": 3}
     if delivery.status != "removed" and (body.status == "failed" or delivery.status == "failed"
             or order.get(body.status, -1) >= order.get(delivery.status, -1)):

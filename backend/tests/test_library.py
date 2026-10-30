@@ -170,7 +170,6 @@ def test_latest_available_version_removal_and_assignment_separation(client, auth
         json={"pack_id": first["pack_id"], "all_devices": True}).status_code == 201
     assert len(client.get("/api/v1/content/catalog", headers=auth_headers).json()["packs"]) == 1
     assert client.delete(base + "/" + selected["id"], headers=ORIGIN).status_code == 200
-    assert client.post(base, headers=ORIGIN, json={"set_id": "biology-cell-practice-01"}).status_code == 409
     endpoint = "/api/v1/profile-content/" + mapping["link_id"]
     operation = client.get(endpoint + "/operations", params={"local_profile_id": "p1"}, headers=auth_headers).json()["removals"][0]
     ack = client.post(endpoint + "/operations/" + operation["id"] + "/status", headers=auth_headers,
@@ -178,8 +177,9 @@ def test_latest_available_version_removal_and_assignment_separation(client, auth
     assert ack.status_code == 200, ack.text
     again = select_pack(client, profile)
     assert again["id"] == selected["id"]
-    # Re-adding a selection does not silently resurrect a removed delivery.
-    assert again["deliveries"][0]["status"] == "removed"
+    # Re-add is the new desired intent and starts a fresh delivery generation.
+    assert again["deliveries"][0]["status"] == "queued"
+    assert again["deliveries"][0]["operation"] == "install"
 
 
 

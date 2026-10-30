@@ -105,6 +105,12 @@ def delivery_for_pack(session, link, set_id, version):
     )
     if row is None or pack is None:
         raise HTTPException(404, "Eligible pack not found")
+    # Serialize with user intent changes in the same selection -> delivery order.
+    selection = session.scalar(select(LibrarySelection).where(
+        LibrarySelection.id == row[1].id).with_for_update().execution_options(populate_existing=True))
+    session.refresh(row[0], with_for_update=True)
+    if selection.status != "active" or row[0].operation != "install":
+        raise HTTPException(409, {"code": "operation_superseded"})
     return row[0], pack
 
 
@@ -115,7 +121,7 @@ def selection_view(session, row):
     deliveries = []
     from backend.app.db.models import Device, ProfileDeviceLink
 
-    for delivery, link in session.execute(
+    candidates = session.execute(
         select(ProfileContentDelivery, ProfileDeviceLink)
         .join(ProfileDeviceLink, ProfileDeviceLink.id == ProfileContentDelivery.link_id)
         .where(
@@ -123,7 +129,15 @@ def selection_view(session, row):
             ProfileDeviceLink.study_profile_id == row.study_profile_id,
             ProfileDeviceLink.student_account_id == row.student_account_id,
         )
-    ):
+    ).all()
+    # Historical/relinked recipients never create duplicate blocks for one device.
+    recipients = {}
+    for delivery, link in candidates:
+        previous = recipients.get(link.device_id)
+        rank = (link.status == "active", delivery.revision, _aware(delivery.updated_at))
+        if previous is None or rank > previous[0]:
+            recipients[link.device_id] = (rank, delivery, link)
+    for _, delivery, link in recipients.values():
         state = (
             delivery.status
             if delivery.operation == "remove"
@@ -137,9 +151,10 @@ def selection_view(session, row):
             else delivery.status
         )
         device = session.get(Device, link.device_id)
-        deliveries.append({"last_seen_at": device.last_heartbeat_at if device else None,
+        deliveries.append({"last_seen_at": _aware(device.last_heartbeat_at) if device and device.last_heartbeat_at else None,
+                           "device_id": str(device.device_id) if device else None,
                            "id": delivery.id, "link_id": link.id, "status": state,
-                           "updated_at": delivery.updated_at, "operation": delivery.operation,
+                           "updated_at": _aware(delivery.updated_at), "operation": delivery.operation,
                            "revision": delivery.revision, "error_code": delivery.error_code,
                            "device_seen_at": delivery.device_seen_at, "completed_at": delivery.completed_at,
                            "update_available": bool(pack and delivery.acknowledged_pack_id
@@ -149,6 +164,7 @@ def selection_view(session, row):
         "study_profile_id": row.study_profile_id,
         "set_id": row.set_id,
         "status": row.status,
+        "updated_at": _aware(row.updated_at),
         "version_policy": row.version_policy,
         "pack": pack_view(pack) if pack else None,
         "deliveries": deliveries,

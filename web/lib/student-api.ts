@@ -30,9 +30,12 @@ export type Pack = {
   platforms?: string[];
   web_practice?: string;
   is_sample?: boolean;
+  saved?: boolean;
+  origin?: "official" | "student";
 };
 
 export type Delivery = {
+  device_id?: string | null;
   operation?: "install" | "remove";
   revision?: number;
   last_seen_at?: string | null;
@@ -44,6 +47,7 @@ export type Delivery = {
 };
 
 export type Selection = {
+  updated_at?: string;
   id: string;
   set_id: string;
   pack: Pack | null;
@@ -54,6 +58,7 @@ export type Selection = {
 };
 
 export type DeviceLink = {
+  device_id?: string;
   link_id: string;
   status: string;
   device_name: string;

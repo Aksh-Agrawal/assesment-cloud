@@ -60,6 +60,7 @@ def link_view(session, row):
         "account_display_name": account.display_name,
         "local_profile_id": row.local_profile_id,
         "device_name": device.display_name or "Assessment Device",
+        "device_id": str(device.device_id),
         "created_at": _aware(row.created_at),
         "revoked_at": _aware(row.revoked_at) if row.revoked_at else None,
     }

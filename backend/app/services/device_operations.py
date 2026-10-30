@@ -4,6 +4,23 @@ from sqlalchemy import select
 from backend.app.db.models import LibrarySelection, ProfileContentDelivery
 
 
+def restart_install(delivery, now):
+    """Supersede an old generation; never reuse its acknowledgements."""
+    delivery.operation, delivery.status = "install", "queued"
+    delivery.revision += 1
+    delivery.updated_at = now
+    delivery.device_seen_at = delivery.completed_at = None
+    delivery.error_code = delivery.acknowledged_pack_id = None
+
+
+def request_present(session, selection, now):
+    selection.status, selection.updated_at = "active", now
+    for delivery in session.scalars(select(ProfileContentDelivery).where(
+            ProfileContentDelivery.selection_id == selection.id).with_for_update()):
+        if delivery.operation == "remove" or delivery.status == "removed":
+            restart_install(delivery, now)
+
+
 def request_removal(session, selection, now):
     selection.status, selection.updated_at = "removed", now
     for delivery in session.scalars(select(ProfileContentDelivery).where(
