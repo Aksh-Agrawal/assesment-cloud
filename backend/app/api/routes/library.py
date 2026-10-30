@@ -275,10 +275,33 @@ def send(
 def device_link(session, device, link_id, local_profile_id):
     link = session.get(ProfileDeviceLink, link_id)
     if link is None:
-        raise HTTPException(403, "Profile content authorization required")
+        raise HTTPException(403, {"code": "profile_not_available"})
     return require_device_profile_link(
         session, device, local_profile_id, link.study_profile_id, link_id
     )
+
+
+@router.get("/api/v1/profile-content/{link_id}/history")
+def device_history(
+    link_id: UUID, local_profile_id: str, session: DB, device: DeviceActor,
+    offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100),
+):
+    """Completed summaries only, authorized by the same exact device/profile link."""
+    from backend.app.db.models import Attempt, StudentAccount
+    from backend.app.services.practice import history_view, owned_attempt_query
+
+    link = device_link(session, device, link_id, local_profile_id)
+    account = session.get(StudentAccount, link.student_account_id)
+    rows = session.scalars(owned_attempt_query(account).where(
+        Attempt.study_profile_id == link.study_profile_id
+    ).order_by(Attempt.completed_at.desc(), Attempt.id.desc()).offset(offset).limit(limit + 1)).all()
+    items = []
+    for row in rows[:limit]:
+        item = history_view(session, row)
+        item["question_count"] = sum(item["result"].get(key, 0) for key in ("correct", "wrong", "skipped"))
+        items.append(item)
+    return {"items": items,
+            "next_offset": offset + limit if len(rows) > limit else None}
 
 
 @router.get("/api/v1/profile-content/{link_id}/catalog")
