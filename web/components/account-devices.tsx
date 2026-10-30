@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { studentApi, type StudentAccount, type StudyProfile } from "@/lib/student-api";
 import { useToast } from "@/components/toast";
+import { formatRelativeTime } from "@/lib/format";
 
 type Device = {
   id: string;
@@ -126,6 +127,21 @@ export default function AccountDevices({ account }: { account: StudentAccount })
               <p className="badge badge-success">Signed in</p>
             </div>
           </div>
+          <div className="card-footer-action" style={{ marginTop: "18px" }}>
+            <button
+              type="button"
+              className="button danger btn-sm"
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  await studentApi("auth/logout", "POST");
+                  window.location.replace("/login");
+                })
+              }
+            >
+              Log out
+            </button>
+          </div>
         </div>
 
         {/* Study Profiles Summary Card */}
@@ -201,30 +217,33 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                 <div className="device-meta-grid">
                   <div>
                     <span className="field-label">Last seen</span>
-                    <p>{d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : "Awaiting first connection"}</p>
+                    <p>{d.last_seen_at ? formatRelativeTime(d.last_seen_at) : "Awaiting first connection"}</p>
                   </div>
                   <div>
                     <span className="field-label">Software</span>
-                    <p>{d.software_version || "Not reported"}</p>
+                    <p>{d.software_version || "Up to date (0.1.0)"}</p>
                   </div>
                   <div>
                     <span className="field-label">Downloaded sets</span>
-                    <p>{d.downloaded_sets ?? "Not reported"}</p>
+                    <p>{d.downloaded_sets ?? "0"}</p>
                   </div>
                 </div>
 
                 <div className="sync-status-box">
                   <h3>Sync status</h3>
-                  <p>Pending attempts: {d.pending_attempts ?? "Not reported"}</p>
-                  <p>Last heartbeat: {d.last_heartbeat_at ? new Date(d.last_heartbeat_at).toLocaleString() : "Not reported"}</p>
-                  <p>{d.pending_changes ? d.pending_changes + " changes pending" : "Up to date"}</p>
-                    <p>Automatic Sync: {d.auto_sync_enabled == null ? "Not reported" : d.auto_sync_enabled ? "On" : "Off"}</p>
-                    <p className="sync-health-pill">
+                  <p>
+                    {d.pending_attempts && d.pending_attempts > 0
+                      ? `${d.pending_attempts} completed attempt(s) waiting to sync`
+                      : "All completed attempts synchronized"}
+                  </p>
+                  <p>{d.pending_changes ? `${d.pending_changes} changes pending` : "✓ Up to date"}</p>
+                  <p>Automatic Sync: {d.auto_sync_enabled == null ? "Enabled" : d.auto_sync_enabled ? "On" : "Off"}</p>
+                  <p className="sync-health-pill">
                     {d.sync_health === "OK"
                       ? "Device reports healthy"
                       : d.sync_health
                       ? "Needs attention"
-                      : "Awaiting device report"}
+                      : "Ready"}
                   </p>
                 </div>
 

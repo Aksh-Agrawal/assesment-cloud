@@ -1,5 +1,17 @@
+function safeWriteFile(filePath, buffer) {
+  for (let i = 0; i < 6; i++) {
+    try {
+      writeFileSync(filePath, buffer);
+      return;
+    } catch (err) {
+      if (i === 5) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+  }
+}
+
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -12,7 +24,9 @@ const axePath = require.resolve("axe-core/axe.min.js");
 const root = resolve("..");
 const temporary = mkdtempSync(join(tmpdir(), "prod-verify-"));
 const screenshotsDir = resolve(root, "output", "audit-screenshots");
+const uxReviewDir = resolve(root, "artifacts", "ux-review");
 mkdirSync(screenshotsDir, { recursive: true });
+mkdirSync(uxReviewDir, { recursive: true });
 
 const webOrigin = "http://localhost:3110";
 const apiOrigin = "http://127.0.0.1:8110";
@@ -241,7 +255,10 @@ try {
 
       // Save screenshot
       const shotPath = join(screenshotsDir, `${screen.name}-${vp.width}-${vp.name}.png`);
-      await page.screenshot({ path: shotPath, fullPage: true });
+      const uxShotPath = join(uxReviewDir, `${screen.name}-${vp.width}-${vp.name}.png`);
+      const shotBuffer = await page.screenshot({ fullPage: true });
+      safeWriteFile(shotPath, shotBuffer);
+      safeWriteFile(uxShotPath, shotBuffer);
       console.log(`  ✓ Captured ${screen.name} -> ${shotPath}`);
     }
   }

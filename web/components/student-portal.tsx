@@ -58,6 +58,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [deviceOnline, setDeviceOnline] = useState(false);
 
   async function refreshProfiles() {
     try {
@@ -107,6 +108,13 @@ export default function StudentPortal({ route }: { route: string[] }) {
         const available = await studentApi<StudyProfile[]>("profiles");
         if (!active) return;
         setProfiles(available);
+        studentApi<{ online?: boolean }[]>("devices")
+          .then((devs) => {
+            if (active && Array.isArray(devs)) {
+              setDeviceOnline(devs.some((d) => Boolean(d.online)));
+            }
+          })
+          .catch(() => {});
         const preferred = routeProfile || (typeof localStorage !== "undefined" ? localStorage.getItem("study-profile") : null);
         const selected =
           available.find((p) => p.id === preferred && p.status === "active") ||
@@ -215,50 +223,172 @@ export default function StudentPortal({ route }: { route: string[] }) {
 
       {/* Top Header */}
       <header className="student-header">
-        <div className="header-brand-group">
-          {!authPage && (
-            <button
-              type="button"
-              className="mobile-nav-toggle"
-              aria-label="Toggle navigation menu"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            >
-              ☰
-            </button>
-          )}
-          <Link href="/" className="brand">
-            Assessment
-          </Link>
-          <span className="brand-tagline">Your space to study</span>
-        </div>
-
-        {/* Global Study Profile Dropdown in Header */}
-        {!authPage && section !== "" && account && activeProfiles.length > 0 && (
-          <div className="header-profile-selector" aria-label="Active study profile switcher">
-            <span className="profile-badge-label">Study Profile:</span>
-            <select
-              value={currentSelectedProfile?.id || ""}
-              onChange={(e) => handleProfileSelect(e.target.value)}
-              className="header-profile-dropdown"
-              aria-label="Select active study profile"
-            >
-              {activeProfiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.exam_context})
-                </option>
-              ))}
-            </select>
-            <Link href="/profiles" className="header-change-profile-link">
-              Change
+        <div className="header-inner">
+          <div className="header-brand-group">
+            {!authPage && (
+              <button
+                type="button"
+                className="mobile-nav-toggle"
+                aria-label="Toggle navigation menu"
+                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              >
+                ☰
+              </button>
+            )}
+            <Link href="/" className="brand-lockup">
+              <span className="brand-title">Assessment</span>
+              <span className="brand-tagline">Your space to study</span>
             </Link>
           </div>
-        )}
 
-        <div className="header-external-links">
-          <Link href="/teaching">Institute teaching</Link>
-          <Link href="/staff/login">Staff portal</Link>
+          {/* Desktop Primary Navigation */}
+          {!authPage && account && (
+            <nav className="desktop-primary-nav" aria-label="Primary navigation">
+              <Link
+                href={studentPath("")}
+                className={`nav-tab ${(section === "" || section === "home") ? "active" : ""}`}
+                aria-current={(section === "" || section === "home") ? "page" : undefined}
+              >
+                Home
+              </Link>
+              <Link
+                href={studentPath("library")}
+                className={`nav-tab ${section === "library" ? "active" : ""}`}
+                aria-current={section === "library" ? "page" : undefined}
+              >
+                Library
+              </Link>
+              <Link
+                href={studentPath("practice")}
+                className={`nav-tab ${section === "practice" ? "active" : ""}`}
+                aria-current={section === "practice" ? "page" : undefined}
+              >
+                Practice <span className="visually-hidden">&amp; Downloads</span>
+              </Link>
+              <Link
+                href={studentPath("history")}
+                className={`nav-tab ${section === "history" ? "active" : ""}`}
+                aria-current={section === "history" ? "page" : undefined}
+              >
+                History
+              </Link>
+            </nav>
+          )}
+
+          {authPage && (
+            <div className="header-utility-cluster">
+              <Link href="/staff/login" className="utility-link external-portal-link">
+                Staff portal
+              </Link>
+            </div>
+          )}
+
+          {/* Header Right Utility Cluster */}
+          {!authPage && account && (
+            <div className="header-utility-cluster">
+              {activeProfiles.length > 0 && (
+                <div className="global-profile-pill" title="Active profile">
+                  <span className="profile-avatar-circle" aria-hidden="true">
+                    {currentSelectedProfile?.name ? currentSelectedProfile.name.charAt(0).toUpperCase() : "S"}
+                  </span>
+                  <select
+                    id="global-profile-select"
+                    value={currentSelectedProfile?.id || ""}
+                    onChange={(e) => handleProfileSelect(e.target.value)}
+                    className="global-profile-select"
+                    aria-label="Active profile selector"
+                  >
+                    {activeProfiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · {p.exam_context}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="pill-chevron" aria-hidden="true">▾</span>
+                </div>
+              )}
+
+              <Link href="/account" className="device-pill-indicator" title="Connected Assessment Device">
+                <span
+                  className={`device-dot ${deviceOnline ? "dot-online" : "dot-offline"}`}
+                  aria-hidden="true"
+                />
+                <span>Device</span>
+              </Link>
+
+              <Link
+                href="/profiles"
+                className={`utility-link ${section === "profiles" ? "utility-link-active" : ""}`}
+                aria-current={section === "profiles" ? "page" : undefined}
+              >
+                Profiles
+              </Link>
+              <Link
+                href="/account"
+                className={`utility-link ${section === "account" ? "utility-link-active" : ""}`}
+                aria-current={section === "account" ? "page" : undefined}
+              >
+                Account &amp; Devices
+              </Link>
+              <Link
+                href={studentPath("institute")}
+                className={`utility-link ${section === "institute" ? "utility-link-active" : ""}`}
+                aria-current={section === "institute" ? "page" : undefined}
+              >
+                Institute
+              </Link>
+              <Link
+                href={studentPath("analytics")}
+                className={`utility-link ${section === "analytics" ? "utility-link-active" : ""}`}
+                aria-current={section === "analytics" ? "page" : undefined}
+              >
+                Analytics
+              </Link>
+              <div className="header-divider" aria-hidden="true" />
+              <Link href="/teaching" className="utility-link external-portal-link">
+                Teaching
+              </Link>
+              <Link href="/staff/login" className="utility-link external-portal-link">
+                Staff
+              </Link>
+            </div>
+          )}
         </div>
       </header>
+
+      {/* Mobile Drawer Navigation (Only displayed when open on mobile/tablet) */}
+      {!authPage && (
+        <nav
+          className={`student-mobile-nav ${mobileMenuOpen ? "student-mobile-nav-open" : ""}`}
+          aria-label="Student mobile navigation"
+        >
+          {navigation.map(([path, label]) => (
+            <Link
+              key={path}
+              href={studentPath(path)}
+              aria-current={section === path ? "page" : undefined}
+              className={`nav-item ${section === path ? "nav-item-active" : ""}`}
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              {label}
+            </Link>
+          ))}
+          <Link
+            href="/teaching"
+            className="nav-item external-link"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            Institute teaching
+          </Link>
+          <Link
+            href="/staff/login"
+            className="nav-item external-link"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            Staff portal
+          </Link>
+        </nav>
+      )}
 
       {authPage ? (
         <main id="student-content" className="student-main auth-container">
@@ -301,21 +431,6 @@ export default function StudentPortal({ route }: { route: string[] }) {
         </main>
       ) : (
         <div className="student-app-layout">
-          {/* Navigation */}
-          <nav className={`student-nav ${mobileMenuOpen ? "student-nav-open" : ""}`} aria-label="Student navigation">
-            {navigation.map(([path, label]) => (
-              <Link
-                key={path}
-                href={studentPath(path)}
-                aria-current={section === path ? "page" : undefined}
-                className={`nav-item ${section === path ? "nav-item-active" : ""}`}
-                onClick={() => setMobileMenuOpen(false)}
-              >
-                {label}
-              </Link>
-            ))}
-          </nav>
-
           {/* Main Content Area */}
           <main id="student-content" className="student-main">
             {error && <p role="alert" className="error-banner">{error}</p>}
@@ -346,73 +461,132 @@ export default function StudentPortal({ route }: { route: string[] }) {
 
                   {section === "profiles" && !profileId && (
                     <div className="profiles-page-container">
-                      <h1>Your Study Profiles</h1>
-                      <p>{activeProfiles.length} / 3 active Study Profiles</p>
-                      <p className="active-count-label">
-                        <strong>{activeProfiles.length} of 3 profiles</strong> active
-                      </p>
-
-                      <div className="student-profiles">
-                        {profiles.map((p) => {
-                          const isSelected = p.id === navigationProfile;
-                          return (
-                            <article key={p.id} className={`profile-card ${isSelected ? "profile-card-active" : ""}`}>
-                              <h2>{p.name}</h2>
-                              <p>{p.exam_context} / {p.status}</p>
-                              {isSelected ? (
-                                <p className="badge badge-success">Currently selected</p>
-                              ) : (
-                                <p className="text-muted">Available</p>
-                              )}
-                              <div className="profile-card-actions">
-                                {!isSelected && p.status === "active" && (
-                                  <button
-                                    type="button"
-                                    className="button primary"
-                                    disabled={busy}
-                                    onClick={() => handleProfileSelect(p.id)}
-                                  >
-                                    Use this profile
-                                  </button>
-                                )}
-                                <Link href={"/profiles/" + p.id} className="button secondary">
-                                  Manage
-                                </Link>
-                                <Link href={"/profiles/" + p.id} className="open-profile-compat">
-                                  Open
-                                </Link>
-                              </div>
-                            </article>
-                          );
-                        })}
+                      <div className="profiles-page-header">
+                        <h1>Your Study Profiles</h1>
+                        <p className="section-subtitle">
+                          Organize your personal practice sets, institute assignments, and learning history.
+                        </p>
+                        <p className="active-count-label">
+                          <strong>{activeProfiles.length} of 3 profiles</strong> active
+                        </p>
                       </div>
 
-                      {!profiles.length && <p>Create your first study profile.</p>}
+                      <section aria-labelledby="active-profiles-heading">
+                        <h2 id="active-profiles-heading">Active Profiles</h2>
+                        <div className="student-profiles">
+                          {activeProfiles.map((p) => {
+                            const isSelected = p.id === navigationProfile;
+                            return (
+                              <article
+                                key={p.id}
+                                className={`profile-card ${isSelected ? "profile-card-active" : ""}`}
+                              >
+                                <div className="profile-card-header">
+                                  <h2>{p.name}</h2>
+                                  {isSelected ? (
+                                    <span className="badge badge-success">Currently selected</span>
+                                  ) : (
+                                    <span className="badge badge-meta">Active</span>
+                                  )}
+                                </div>
+                                <p className="text-muted">{p.exam_context}</p>
+                                <div className="profile-card-actions">
+                                  {!isSelected && (
+                                    <button
+                                      type="button"
+                                      className="button primary"
+                                      disabled={busy}
+                                      onClick={() => handleProfileSelect(p.id)}
+                                    >
+                                      Use this profile
+                                    </button>
+                                  )}
+                                  <Link href={"/profiles/" + p.id} className="button secondary">
+                                    Open
+                                  </Link>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                        {!activeProfiles.length && <p>Create your first study profile below.</p>}
+                      </section>
 
-                      <h2>
-                        {activeProfiles.length < 3 ? "+ Create Profile" : "3 / 3 profiles — Profile limit reached"}
-                      </h2>
+                      {profiles.some((p) => p.status === "archived") && (
+                        <section aria-labelledby="archived-profiles-heading" className="archived-profiles-section">
+                          <h2 id="archived-profiles-heading">Archived Profiles</h2>
+                          <p className="text-muted">
+                            Archived profiles preserve past assessment history while freeing up an active profile slot.
+                          </p>
+                          <div className="student-profiles">
+                            {profiles
+                              .filter((p) => p.status === "archived")
+                              .map((p) => (
+                                <article key={p.id} className="profile-card profile-card-archived">
+                                  <div className="profile-card-header">
+                                    <h2>{p.name}</h2>
+                                    <span className="badge badge-archived">Archived</span>
+                                  </div>
+                                  <p className="text-muted">{p.exam_context}</p>
+                                  <div className="profile-card-actions">
+                                    <button
+                                      type="button"
+                                      className="button secondary"
+                                      disabled={busy || isLimitReached}
+                                      onClick={() => {
+                                        void perform(async () => {
+                                          await studentApi<StudyProfile>("profiles/" + p.id + "/restore", "POST");
+                                          setMessage("Study Profile restored.");
+                                          showToast("Study Profile restored.", "success");
+                                          await refreshProfiles();
+                                        });
+                                      }}
+                                    >
+                                      Restore profile
+                                    </button>
+                                    <Link href={"/profiles/" + p.id} className="button secondary">
+                                      View history
+                                    </Link>
+                                  </div>
+                                </article>
+                              ))}
+                          </div>
+                        </section>
+                      )}
 
-                      {activeProfiles.length < 3 && (
-                        <form key="new" onSubmit={saveProfile} className="create-profile-form">
-                          <label>
-                            Profile name
-                            <input name="name" required maxLength={200} disabled={busy} />
-                          </label>
-                          <label>
-                            Exam context
-                            <input
-                              name="exam_context"
-                              required
-                              maxLength={100}
-                              placeholder="For example, NEET"
-                              disabled={busy}
-                            />
-                          </label>
-                          <button disabled={busy} className="button primary">
-                            {busy ? "Please wait..." : "Create profile"}
-                          </button>
-                        </form>
+                      {/* Profile limit notice directly above create profile form */}
+                      {isLimitReached ? (
+                        <div className="profile-limit-notice" role="note">
+                          <p>
+                            <strong>3 of 3 active profiles in use</strong>. To create a new profile, please archive an unused active profile first.
+                          </p>
+                        </div>
+                      ) : (
+                        <section aria-labelledby="create-profile-heading" className="create-profile-section">
+                          <h2 id="create-profile-heading">+ Create Profile</h2>
+                          <p className="text-muted">
+                            You have {3 - activeProfiles.length} active profile slot{3 - activeProfiles.length > 1 ? "s" : ""} remaining.
+                          </p>
+                          <form key="new" onSubmit={saveProfile} className="create-profile-form">
+                            <label>
+                              <span className="field-label">Profile name</span>
+                              <input name="name" required maxLength={200} disabled={busy} placeholder="e.g. NEET Prep" />
+                            </label>
+                            <label>
+                              <span className="field-label">Exam context</span>
+                              <input
+                                name="exam_context"
+                                required
+                                maxLength={100}
+                                placeholder="For example, NEET"
+                                disabled={busy}
+                              />
+                            </label>
+                            <button disabled={busy} className="button primary">
+                              {busy ? "Please wait..." : "Create profile"}
+                            </button>
+                          </form>
+                        </section>
                       )}
                     </div>
                   )}
@@ -626,19 +800,6 @@ export default function StudentPortal({ route }: { route: string[] }) {
                   {section === "account" && (
                     <div className="account-container">
                       <AccountDevices account={account} />
-                      <button
-                        type="button"
-                        className="button danger"
-                        disabled={busy}
-                        onClick={() =>
-                          void perform(async () => {
-                            await studentApi("auth/logout", "POST");
-                            window.location.replace("/login");
-                          })
-                        }
-                      >
-                        Log out
-                      </button>
                     </div>
                   )}
 

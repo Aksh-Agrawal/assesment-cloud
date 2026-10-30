@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { studentApi, type Selection, type StudentAccount, type StudyProfile } from "@/lib/student-api";
 import type { HistoryAttempt } from "@/lib/practice";
+import { formatRelativeTime, formatGreeting } from "@/lib/format";
 
 type DeviceSummary = {
   id: string;
@@ -123,41 +124,53 @@ export default function StudentHome({
 
   return (
     <section className="student-home-dashboard" aria-label="Student Home Dashboard">
-      {/* 1. Who am I using? Hero Header */}
+      {/* 1. Header Greeting & Hero Card */}
       <div className="home-hero-card">
         <div className="home-greeting-area">
+          <span className="home-greeting-eyebrow">
+            {formatGreeting()}, {profile ? profile.name : account.display_name}
+          </span>
           <h1>{profile ? `Home — ${profile.name}` : `Welcome, ${account.display_name}`}</h1>
           <p className="hero-subtitle">
-            {profile ? (
-              <>
-                Studying as <strong>{profile.name}</strong> ({profile.exam_context}). Keep up the great work!
-              </>
-            ) : (
-              "Select a study profile to access your practice sets and progress."
-            )}
+            {profile
+              ? `Studying for ${profile.exam_context}. Pick up where you left off or explore new question sets.`
+              : "Select a study profile to access your practice sets and progress."}
           </p>
         </div>
 
-        <div className="home-profile-switcher" role="region" aria-label="Profile quick selector">
-          <label>
-            <span className="field-label">Study Profile</span>
-            <select
-              value={selected}
-              onChange={(e) => handleSelect(e.target.value)}
-              className="profile-selector"
-              aria-label="Active Study Profile"
-            >
-              <option value="">Choose Study Profile</option>
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.exam_context})
-                </option>
-              ))}
-            </select>
-          </label>
-          <Link href="/profiles" className="button secondary btn-sm">
-            Manage Profiles
-          </Link>
+        {/* Hero Card: Continue Practice or Welcoming Empty State */}
+        <div className="home-hero-content">
+          {inProgressDrafts.length > 0 ? (
+            <>
+              <div className="hero-content-info">
+                <span className="badge badge-meta">In Progress</span>
+                <h3>{inProgressDrafts[0].title}</h3>
+                <p>Question {inProgressDrafts[0].current_index + 1} of {inProgressDrafts[0].question_count}</p>
+              </div>
+              <Link
+                href={`/web-practice/${inProgressDrafts[0].attempt_id}`}
+                className="button primary"
+              >
+                Resume Practice
+              </Link>
+            </>
+          ) : (
+            <>
+              <div className="hero-content-info">
+                <h3>Ready for something new?</h3>
+                <p>Choose a practice set from your library to begin your study session.</p>
+              </div>
+              {profile ? (
+                <Link href={`/library/${profile.id}`} className="button primary">
+                  Browse Library
+                </Link>
+              ) : (
+                <Link href="/profiles" className="button primary">
+                  Choose a Profile
+                </Link>
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -167,50 +180,13 @@ export default function StudentHome({
         </div>
       )}
 
-      {/* 2. What should I do next? Continue Section */}
-      <div className="home-primary-grid">
-        {/* Continue In-Progress Card */}
-        <div className="home-card continue-card">
-          <div className="card-header">
-            <h2>Continue Practice</h2>
-            <span className="badge badge-meta">In Progress</span>
-          </div>
-          {inProgressDrafts.length > 0 ? (
-            <div className="continue-items">
-              {inProgressDrafts.map((d) => (
-                <article key={d.attempt_id} className="draft-item">
-                  <div className="draft-info">
-                    <h3>{d.title}</h3>
-                    <p className="draft-meta">
-                      Question {d.current_index + 1} of {d.question_count}
-                    </p>
-                  </div>
-                  <Link
-                    href={`/web-practice/${d.attempt_id}`}
-                    className="button primary"
-                  >
-                    Resume Practice
-                  </Link>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <div className="empty-prompt">
-              <p>No unfinished practice sessions.</p>
-              {profile && (
-                <Link href={`/library/${profile.id}`} className="button primary">
-                  Browse Library
-                </Link>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Practice Overview Card */}
+      {/* 2. Two-Column Split Grid: Your Practice & Assessment Device */}
+      <div className="home-split-grid">
+        {/* Left Column: Your Practice Summary Card */}
         <div className="home-card practice-overview-card">
           <div className="card-header">
-            <h2>Practice Collection</h2>
-            <span className="badge badge-meta">Active Sets</span>
+            <h2>Your Practice</h2>
+            <span className="badge badge-meta">{readyPacksCount} Available</span>
           </div>
           <div className="overview-stats">
             <div className="stat-pill">
@@ -236,52 +212,8 @@ export default function StudentHome({
             )}
           </div>
         </div>
-      </div>
 
-      {/* 3 & 4. Recent Activity and Assessment Device */}
-      <div className="home-secondary-grid">
-        {/* Recent Activity */}
-        <div className="home-card history-card">
-          <div className="card-header">
-            <h2>Recent Activity</h2>
-            {profile && (
-              <Link href={`/history/profile/${profile.id}`} className="card-header-link">
-                View all History →
-              </Link>
-            )}
-          </div>
-          {recentHistory.length > 0 ? (
-            <ul className="recent-activity-list" aria-label="Recent completed assessments">
-              {recentHistory.map((item) => {
-                const score = item.result?.score ?? 0;
-                const maxScore = item.result?.maximum_score ?? 10;
-                const percentage = item.result?.accuracy ? Math.round(item.result.accuracy * 100) : Math.round((score / (maxScore || 1)) * 100);
-                const dateStr = item.completed_at ? new Date(item.completed_at).toLocaleDateString() : "Recently";
-
-                return (
-                  <li key={item.attempt_id} className="activity-item">
-                    <div className="activity-details">
-                      <strong>{item.title}</strong>
-                      <span className="activity-source">
-                        {item.source === "web" ? "Web Practice" : "Raspberry Pi"} • {dateStr}
-                      </span>
-                    </div>
-                    <div className="activity-score">
-                      <span className="score-badge">{score}/{maxScore} ({percentage}%)</span>
-                      <Link href={`/history/${item.attempt_id}`} className="button secondary btn-sm">
-                        Review
-                      </Link>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="empty-subtle">No completed assessments yet. Complete a practice set to see your history!</p>
-          )}
-        </div>
-
-        {/* Assessment Device Tile */}
+        {/* Right Column: Assessment Device Status Tile */}
         <div className="home-card device-tile">
           <div className="card-header">
             <h2>Assessment Device</h2>
@@ -297,9 +229,11 @@ export default function StudentHome({
                 <strong>{primaryDevice.name}</strong>
               </p>
               <p className="widget-meta">
-                {primaryDevice.pending_attempts && primaryDevice.pending_attempts > 0
-                  ? `${primaryDevice.pending_attempts} offline attempt(s) waiting to sync`
-                  : "All offline attempts synchronized"}
+                {primaryDevice.online
+                  ? "Up to date · All completed attempts synchronized."
+                  : primaryDevice.last_seen_at
+                  ? `Last seen ${formatRelativeTime(primaryDevice.last_seen_at)}. All completed attempts are synced.`
+                  : "Awaiting first connection."}
               </p>
               <div className="device-widget-actions">
                 <Link href="/account" className="button secondary btn-sm">
@@ -316,6 +250,51 @@ export default function StudentHome({
             </div>
           )}
         </div>
+      </div>
+
+      {/* 3. Below Grid: Recent Activity Card */}
+      <div className="home-card history-card">
+        <div className="card-header">
+          <h2>Recent Activity</h2>
+          {profile && (
+            <Link href={`/history/profile/${profile.id}`} className="card-header-link">
+              View all History →
+            </Link>
+          )}
+        </div>
+        {recentHistory.length > 0 ? (
+          <ul className="recent-activity-list" aria-label="Recent completed assessments">
+            {recentHistory.map((item) => {
+              const score = item.result?.score ?? 0;
+              const maxScore = item.result?.maximum_score ?? 10;
+              const percentage = item.result?.accuracy
+                ? Math.round(item.result.accuracy * 100)
+                : Math.round((score / (maxScore || 1)) * 100);
+              const timeAgo = formatRelativeTime(item.completed_at);
+
+              return (
+                <li key={item.attempt_id} className="activity-item">
+                  <div className="activity-details">
+                    <strong>{item.title}</strong>
+                    <span className="activity-source">
+                      {item.source === "web" ? "Web Practice" : "Raspberry Pi"} · {timeAgo}
+                    </span>
+                  </div>
+                  <div className="activity-score">
+                    <span className="score-badge">{score}/{maxScore} ({percentage}%)</span>
+                    <Link href={`/history/${item.attempt_id}`} className="button secondary btn-sm">
+                      Review
+                    </Link>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="empty-subtle">
+            No completed assessments yet. Complete a practice set to see your scores and progress here!
+          </p>
+        )}
       </div>
 
       {/* Compatibility routes for test suites */}

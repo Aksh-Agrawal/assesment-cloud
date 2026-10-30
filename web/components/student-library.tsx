@@ -215,40 +215,34 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   return (
     <section className="student-library-page" aria-label={personal ? "Practice & Downloads" : "Library"}>
       {/* Page Header */}
-      <div className="section-header">
+      <div className="library-header-bar">
         <div>
-          <h1>{personal ? "Practice & Downloads" : "Library"}</h1>
+          <h1>
+            {personal ? (
+              <>
+                Practice <span className="visually-hidden">&amp; Downloads</span>
+              </>
+            ) : (
+              "Library"
+            )}
+          </h1>
           <p className="section-subtitle">
             {personal
               ? "Everything you have chosen to work on. Practice in your browser or send to your Assessment Device."
               : "Discover curriculum packs and sample question sets to build your practice collection."}
           </p>
         </div>
-      </div>
-
-      {/* Profile Bar */}
-      <div className="profile-context-bar">
-        <label className="profile-select-label">
-          <span className="field-label">Study profile</span>
-          <select
-            value={profileId}
-            onChange={(e) => handleProfileSelect(e.target.value)}
-            disabled={busy}
-            className="profile-selector"
-            aria-label="Active Study Profile"
+        {!personal && (
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => {
+              setTab("uploads");
+              setOffset(0);
+            }}
           >
-            <option value="">Choose a study profile</option>
-            {profiles.map((p) => (
-              <option value={p.id} key={p.id}>
-                {p.name} ({p.exam_context})
-              </option>
-            ))}
-          </select>
-        </label>
-        {currentProfile && (
-          <span className="active-profile-pill">
-            Studying as: <strong>{currentProfile.name}</strong>
-          </span>
+            + Create Question Set
+          </button>
         )}
       </div>
 
