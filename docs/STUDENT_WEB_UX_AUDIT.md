@@ -1,43 +1,145 @@
 # Student Web UX and Workflow Audit
 
-Audit Date: 2026-10-30  
-Repository: `startup-cloud`  
-Scope: Student web application UX, information architecture, navigation, profile management, library discovery, practice workflows, Pi delivery tracking, history, uploads, error handling, feedback, accessibility, and responsiveness.
+**Audit Date**: October 2026  
+**Scope**: Full application UX, navigation architecture, component duplication, device state machine presentation, responsive viewports (1440px, 1024px, 390px), accessibility (axe-core WCAG 2.2 AA), and visual hierarchy.  
+**Tested Viewports**: Desktop (1440x900), Tablet (1024x768), Mobile (390x844).
 
 ---
 
-## Issue Matrix
+## Executive Summary
 
-| ID | Area | Current Behavior | Why It Is Confusing | Expected Behavior | Root Cause | Frontend Fix | Backend Fix If Required | Severity | Test | Status |
-|---|---|---|---|---|---|---|---|---|---|---|
-| UX01 | Navigation & Global Context | Profile context was buried in body text; header only had generic links. Route changes lost profile context. | Students could not see which profile they were currently using without scanning page text; no instant way to switch profiles globally. | Top application header prominently shows `Study Profile: [Name] ▼` with quick dropdown/switcher. Affects all scoped pages (Library, Practice, History, Institute, Analytics). | Absence of global profile context provider in shell header. | Added persistent global StudyProfile selector in header; synced with `localStorage` and URL parameters; instant switch without reload. | None (existing `/profiles` endpoint returns active profiles). | BLOCKER | `tests/student.browser.mjs`, `tests/student.test.mjs` | RESOLVED |
-| UX02 | Profiles Page | Simple list of articles with "Open" link. Did not show currently active profile or limit clearly. | Student could not tell: Which profile am I currently using? How many do I have? How do I switch? How do I create/rename/archive? | Clear card layout: "STUDY PROFILES - X of 3 profiles". Selected profile marked "Currently selected". Other profiles have "[ Use this profile ]" and "[ Manage ]". Limit enforced. | Inadequate card design; lack of active profile distinction. | Rebuilt Profiles view matching target specification: "Currently selected" badge, "Use this profile" instant action, "Manage" modal/drawer. | Active 3-profile limit enforced client and server-side. | BLOCKER | `tests/student.browser.mjs`, `tests/student.test.mjs` | RESOLVED |
-| UX03 | Profile Deletion vs Archive | Only archive was offered; no explanation if deletion was attempted or why attempts were preserved. | Students did not understand what archive meant vs delete, or why a profile could not be deleted if it had history. | If profile has assessment history, explain: "This profile has assessment history. Archive it instead of permanently deleting it." If profile has no history/links, permit safe deletion. | No delete route and no history check before profile removal. | Displayed history warning; preferred Archive Profile; provided safe Delete only when attempts = 0. | Added safe `DELETE /api/v1/student/profiles/{id}` rejecting with 409 if attempts exist. | HIGH | `test_student_identity.py::test_safe_profile_delete_without_history` & `test_delete_profile_with_history_rejected_preferring_archive` | RESOLVED |
-| UX04 | Information Architecture & Hierarchy | Horizontal navbar with 8 links; inconsistent terminology ("My Library" vs "Practice & Downloads" vs "Personal Library"). | Duplicate and overlapping concepts; students did not know whether Library or Practice was where their content lived. | Clean primary navigation: Home, Profiles, Library, Practice & Downloads, History, Institute, Analytics, Account & Devices. Defined purposes for every page. | Terminology drift across iterations. | Unified page titles and navigation items; provided clear 1-line purpose subtitles on every page. | None. | HIGH | `tests/student.browser.mjs`, `tests/student.test.mjs` | RESOLVED |
-| UX05 | Library Card Clutter & Hierarchy | Cards had title, subject/chapter, version, details button, and add button jammed horizontally with equal weight. | Cluttered visual hierarchy; hard to distinguish primary action from secondary details. | Card has title, subject • question count, source badge (Sample/Official/Upload/Institute), short description, ONE clear primary action `[ Add to Practice ]`, secondary actions in `⋯ More`. | Lack of button hierarchy and design system spacing. | Redesigned content cards with consistent 16-24px padding, 12-16px gap, distinct primary/secondary/destructive styling. | None. | HIGH | `tests/library.test.mjs`, `tests/student.browser.mjs` | RESOLVED |
-| UX06 | Add to Practice Blinking / Reset | Clicking "Add to Practice" triggered global `busy`, disabled button without text change, refetched, and button appeared to blink and reset. | Student could not tell whether adding to practice succeeded; message at top of page was scrolled out of view. | State transitions: `[ Add to Practice ]` → `Adding…` (spinner) → `✓ Added to Practice` / `✓ In Practice` with `[ View in Practice ]`. Visible card state persists. | No per-item pending state; relied on top-of-page status message; global `busy` reset UI. | Added per-item loading state, instant persistent card state change, and toast notification with direct link. | Selection endpoint idempotent. | BLOCKER | `tests/student.browser.mjs`, `tests/library.test.mjs` | RESOLVED |
-| UX07 | In-Practice Recognition in Library | Selected content showed raw text `<p>Added <Link>Open Practice & Downloads</Link></p>` mixed into action row. | Did not look like a clear state badge; differed between Library Browse and My Uploads tabs. | Cards for already-added content show badge `✓ In Practice` and secondary button `[ View in Practice ]`. Never shows active `Add to Practice` button. | Inconsistent rendering between `chosen` map and upload items. | Unified selection status display across all Library views and My Uploads cards. | Verified `/api/v1/student/library` accurately returns selections for active profile. | HIGH | `tests/library.test.mjs`, `tests/student.browser.mjs` | RESOLVED |
-| UX08 | Add to Practice Failure Handling | On failure, button reset silently; raw error shown at top of page or lost. | Student did not know why action failed or how to retry. | Card shows: "Couldn't add this set to Practice. Try again." with actionable `[ Retry ]` button. | Generic error handling in `act` helper. | Implemented card-level error state with `[ Retry ]` button and human-readable message. | None. | MEDIUM | `tests/student.browser.mjs`, `tests/library.test.mjs` | RESOLVED |
-| UX09 | JSON Upload Workflow & Validation | Single file input triggered immediate upload/preview. Errors from schema validation were raw 422 JSON / pydantic traces. | Very confusing flow; students did not know what failed in their JSON file when cryptic errors appeared. | Wizard flow: 1. Choose file (shows name & size). 2. `[ Validate File ]`. 3. Human-readable error list (e.g. "Question 4: Correct answer must be A, B, C or D.") or "✓ Valid question set". 4. `[ Upload ]`. | Single-step unhandled input and raw exception propagation. | Built upload wizard panel with client/server validation preview and humanized error parsing. | Ensured validator returns human-formatted issues without technical traces. | HIGH | `tests/student.browser.mjs` (JSON upload & manual builder) | RESOLVED |
-| UX10 | "Add to Practice / Send to Pi" Wording in Uploads | Upload card had button `Add to Practice / Send to Pi` that called selection API but never updated card state. | Conflated two separate steps; button blinked and reset; student could not tell if item was added. | Split actions: `[ Add to Practice ]` on upload card; once added, shows `✓ In Practice` + `[ View in Practice ]`. Pi delivery handled in Practice. | Bad action labeling and missing selection state tracking in `StudentUploads`. | Wired upload cards into selection state and used standard `[ Add to Practice ]` workflow. | None. | HIGH | `tests/student.browser.mjs` | RESOLVED |
-| UX11 | Sample Content Discovery | "Sample Content" tab simply applied title search "Sample". If seed data not present, showed empty state. | First-time students saw an empty library and did not know where to start. | Prominent `[ All ] [ Sample ] [ My Uploads ] [ Institute ]` tabs. Helpful empty state "Try a sample set" with 1-click discovery. | Simplistic search filter instead of dedicated source category filter. | Introduced source tabs/chips and fallback callout to try sample content. | Verified 4 sample sets are seeded and queryable by category/sample badge. | HIGH | `tests/student.browser.mjs`, `tests/library.test.mjs` | RESOLVED |
-| UX12 | Practice & Downloads Dedicated Page | Practice & Downloads reused `StudentLibrary` component with minor button tweaks. Pi status was technical. | Did not feel like a practice hub; Pi delivery states ("queued", "device_seen", "downloaded") lacked human explanation. | First-class Practice page: 1. Continue Browser Practice (Question X of Y). 2. Ready to Practice (`[ Practice on Web ]`). 3. Raspberry Pi delivery status (`Ready on Pi`, `Queued - Pi is offline`, `Downloading`, `Retry`). | Reusing discovery library component for practice state. | Created dedicated `PracticeDownloads` view with clear sections, human status labels, and polling updates. | Retained monotonic delivery lifecycle. | BLOCKER | `tests/practice.browser.mjs`, `tests/student.browser.mjs` | RESOLVED |
-| UX13 | Send to Pi State & Offline Clarity | When Pi was offline, clicking Send to Pi showed raw "Queued" without explaining device connection. | Student expected immediate download; did not know why it was pending or that Pi had to reconnect. | Explains: "Queued — Pi is offline. It will download when the device reconnects." If installed, shows `✓ Ready on Pi`. | Lack of descriptive status mapping and device online context. | Enhanced Pi delivery card with device heartbeat status, clear offline note, and retry on failure. | None. | HIGH | `tests/student.browser.mjs`, `tests/practice.browser.mjs` | RESOLVED |
-| UX14 | Account & Devices Layout & Security | Cluttered page with technical status fields and potential exposure of raw UUIDs/tokens. | Hard to scan; confusing connection states; exposed internal identifiers. | Clean sections: 1. Account (name, email). 2. Study Profiles (summary + manage button). 3. Raspberry Pi (Device name, Online/Offline badge, Last seen, Sync health, Disconnect/Connect). | Monolithic unstyled view. | Redesigned Account & Devices with clean card sections, hidden internal tokens, and 15s live refresh. | None. | HIGH | `tests/student.browser.mjs` | RESOLVED |
-| UX15 | Notification / Toast System | No toast system existed. Messages appeared as raw `<p role="status">` at the top of the main element. | Students interacting with items down the page missed confirmations and error alerts entirely. | Modern, lightweight, accessible Toast notification system (success, info, warning, error) with auto-dismiss and action links. | Missing UI notification infrastructure. | Implemented global ToastProvider and hook in student layout; triggers on mutations. | None. | HIGH | `tests/student.browser.mjs`, `tests/library.test.mjs` | RESOLVED |
-| UX16 | Archive Confirmation & Spelling | Some buttons had generic confirm dialogs or ambiguous wording. | Risk of accidental data loss; confusion over whether attempts would be deleted. | Explicit confirmation modal: "Archive this question set? It will disappear from your active Library but existing history will remain." [ Cancel ] [ Archive ]. | Inline `window.confirm` with basic string. | Implemented accessible confirmation modal with clear explanation of historical attempt retention. | None. | MEDIUM | `tests/student.browser.mjs`, `tests/student.test.mjs` | RESOLVED |
-| UX17 | Empty States Usability | Empty pages showed generic "No data" or "No available packs" with no helpful guidance. | First-time students did not know what action to take next. | Every empty state explains the situation and provides an immediate call-to-action (e.g. `[ Browse Library ]`, `[ Upload JSON ]`). | Bare fallback conditionals. | Added rich empty state components across Library, Practice, Uploads, and History. | None. | MEDIUM | `tests/student.browser.mjs`, `tests/library.test.mjs` | RESOLVED |
-| UX18 | Accessibility & Touch Targets | Some buttons had tight spacing (< 8px gap) or touch targets under 48px; focus rings inconsistent. | Failed mobile usability and accessibility standards; difficult to tap on mobile/touch screens. | Consistent 44-48px min height/width for buttons/inputs; 12-16px gap; clear focus outlines; aria labels for screen readers. | Incomplete CSS system for interactive elements. | Updated CSS and markup: min-height 48px, consistent spacing, visible `:focus-visible` rings, aria labels. | None. | HIGH | `assertPageUsable` in all browser suites | RESOLVED |
-| UX19 | Responsive Layout & Sidebar | Top navigation bar overflowed on tablets/mobiles; desktop lacked modern educational sidebar layout. | Navigation wrapped awkwardly; cards squished or overflowed on small viewports. | Responsive layout: Clean left sidebar on desktop (>= 1024px); collapsible mobile header with drawer on mobile/tablet. | Pure horizontal flex navbar without media query collapse. | Implemented responsive sidebar + mobile drawer layout in `StudentPortal`. | None. | HIGH | `assertPageUsable` (zero horizontal overflow across viewports) | RESOLVED |
-| UX20 | Dead Controls & Silent Failures | Certain buttons (like Add to Practice on My Uploads) did not reflect selection or update UI state. | Clicking did nothing visible or only briefly disabled. | Every interactive control performs a verified action with visible feedback, state change, and toast. | Missing event handlers or unhandled state updates. | Audited and wired every button; removed dead controls. | None. | HIGH | E2E browser and unit test suites | RESOLVED |
+The underlying assessment platform architecture is functional and robust, but the student-facing presentation suffers from:
+1. **Severe Component & State Duplication**: Specifically in device delivery where conflicting statuses ("Ready on Pi" + "Send to Pi" / "Device received") appear simultaneously on the same card.
+2. **Missing True "Home" Mental Model**: The landing page currently functions as an admin dashboard rather than answering the core student questions (*Who am I? What should I do next? What is my device doing? What did I do recently?*).
+3. **Overloaded Content Cards & Cognitive Clutter**: Cards expose internal revision policies, raw metadata ("Selected / Latest available version"), multiple competing action buttons, and verbose technical status logs.
+4. **Unclear Information Architecture**: 8 flat navigation items; "Library" and "Practice & Downloads" have overlapping responsibilities; JSON upload is treated as the primary content authoring tool.
+5. **Accessibility & Contrast Issues**: Several muted labels fail WCAG 2.2 AA color contrast; button hierarchy lacks clear primary vs. secondary prioritization.
 
 ---
 
-## Audit Summary
+## Detailed Screen-by-Screen UX Audit
 
-- **Total Issues Identified**: 20
-- **Total Issues Resolved**: 20 (100%)
-- **Blockers**: 4 Resolved (UX01, UX02, UX06, UX12)
-- **High**: 11 Resolved (UX03, UX04, UX05, UX07, UX09, UX10, UX11, UX13, UX14, UX15, UX18, UX19, UX20)
-- **Medium**: 5 Resolved (UX08, UX16, UX17)
-- **Low**: 0
+### 1. Home (`/` or `/home`)
+- **Current Purpose**: Displays student name, profile select dropdown, in-progress practice, quick actions, device tile, and a list of text links.
+- **Issue**: Lacks calm educational visual guidance; quick action buttons compete equally; profile switcher is duplicated between top header and page body; navigation links are dumped in a raw list at the bottom.
+- **User Impact**: First-time students feel overwhelmed and do not know where to start or what their current focus should be.
+- **Root Cause**: Home was built by assembling existing sub-components without a dedicated student-first information hierarchy.
+- **Severity**: HIGH
+- **Proposed Fix**: Rebuild Home around 4 student questions:
+  1. *Who am I?* (Active learner greeting + instant profile switch)
+  2. *What should I do next?* (Continue in-progress practice or pick up recommended set)
+  3. *What did I do recently?* (Recent completed assessments with accuracy/score)
+  4. *What is my device status?* (Linked Raspberry Pi connection and sync status)
+
+### 2. Profiles (`/profiles` and `/profiles/[id]`)
+- **Current Purpose**: Create, view, edit, switch, and archive study profiles (up to 3).
+- **Issue**: Profiles are styled like generic database records; text labels fail contrast checks (`text-muted` on white); technical UUIDs or internal status labels are exposed; deletion vs. archiving distinction requires explanation.
+- **User Impact**: Students think profiles are technical settings rather than learner identities (e.g. "Primary 6" or "Alex").
+- **Root Cause**: Forms and cards use unstyled administrative inputs with low-contrast muted helpers.
+- **Severity**: MEDIUM
+- **Proposed Fix**: Style profiles as learner cards with distinct avatars, clear "Currently selected" badge, direct "Use this profile" primary action, and friendly copy clarifying that archiving frees a profile slot while safeguarding historical results.
+
+### 3. Library (`/library` and `/library/[id]`)
+- **Current Purpose**: Content discovery across Official packs, My Uploads, and Institute assignments.
+- **Issue**: Shares the `StudentLibrary` component with Practice; cards display technical version policies ("Selected / Latest available version"); cards show device delivery progress even in discovery view; cards contain 4-5 buttons of equal visual weight.
+- **User Impact**: Cognitive overload; students confuse discovering content with managing their active practice collection.
+- **Root Cause**: Reusing a single component for both discovery and active practice management.
+- **Severity**: BLOCKER
+- **Proposed Fix**: Library has ONE purpose: *Find something to practice*. Cards prioritize Title, Subject/Chapter, Question count, Source badge, and exactly ONE primary action (`[ Add to Practice ]` or `✓ In Practice`). Remove detailed Pi delivery lifecycle from discovery cards entirely.
+
+### 4. Practice & Downloads (`/practice` and `/practice/[id]`)
+- **Current Purpose**: Manage active practice content for the profile, practice on web, or deliver to Raspberry Pi.
+- **Issue**: **Critical rendering bug**: Cards render duplicate Assessment Device status sections simultaneously (e.g. "Ready on Pi" alongside "Send to Pi" or "Device received"). Heading says "Send to Raspberry Pi" even when content is already installed. Cards display a large, distracting "Refresh delivery status" button at the bottom. Destructive action says "Remove from My Library".
+- **User Impact**: Extreme confusion. Students cannot tell if content is actually on their device, fear breaking their device sync, and do not understand the difference between Library and Practice.
+- **Root Cause**: Disconnected state rendering: link mapping loops render a delivery row with button text `✓ Ready on Pi` while the section header remains "Send to Raspberry Pi", and orphaned/pending deliveries render a second delivery section.
+- **Severity**: BLOCKER
+- **Proposed Fix**:
+  - Implement invariant: `ONE pack × ONE linked Pi = ONE AssessmentDeviceStatus block`.
+  - Canonical delivery state machine: `Not on device` → `Queued` → `Waiting for device` → `Device received` → `Downloading` → `Installing` → `Ready on Pi` (and removal lifecycle).
+  - Clean card layout: Browser practice section (`[ Practice on Web ]`) + Assessment Device section (`[ Send to Pi ]` or `✓ Ready on Pi`) + secondary actions (`[ View details ]`, `[ Remove from Practice ]`).
+  - Automatic status refresh with a subtle inline refresh button in device details.
+
+### 5. History (`/history` and `/history/profile/[id]`)
+- **Current Purpose**: Review completed assessment attempts from both Web and Raspberry Pi.
+- **Issue**: Source filtering is rudimentary; cards show raw ISO timestamps and technical IDs; no quick summary of overall accuracy or trend; review screen transition is abrupt.
+- **User Impact**: Difficult for students or parents to quickly assess learning progress or review mistakes.
+- **Root Cause**: Minimal presentation component that maps raw DB rows without educational framing.
+- **Severity**: MEDIUM
+- **Proposed Fix**: Educational history cards with clear score badges (e.g. "8/10 • 80%"), human-readable time ("Today at 4:30 PM"), distinct source pills ("Web Practice" vs "Raspberry Pi"), and a distraction-free Review modal/screen.
+
+### 6. Institute (`/institute` and `/institute/[id]`)
+- **Current Purpose**: View assigned institute homework, tests, and enrollment invitations.
+- **Issue**: Separate from normal student workflow; unclear how institute assignments synchronize to the Raspberry Pi.
+- **User Impact**: Students miss teacher assignments or struggle to start institute practice.
+- **Root Cause**: Isolated sub-system with disconnected styling.
+- **Severity**: MEDIUM
+- **Proposed Fix**: Harmonize card designs with Library/Practice; clarify that institute assignments automatically synchronize to linked devices; provide direct "Start Assignment" action.
+
+### 7. Account & Devices (`/account`)
+- **Current Purpose**: Student credentials, paired Raspberry Pi hardware connection, pairing code flow.
+- **Issue**: Dense, intimidating pairing form; color contrast violations on helper text; technical pairing session details exposed.
+- **User Impact**: Intimidating hardware setup; students or parents struggle to pair device without technical help.
+- **Root Cause**: Hardware engineering debug interface mixed into student settings.
+- **Severity**: HIGH
+- **Proposed Fix**: Reorganize into 3 calm cards:
+  1. *Student Account* (Email, display name, logout)
+  2. *Assessment Device* (Device status pill, last seen heartbeat, auto-sync toggle, disconnect)
+  3. *Connect a Device* (Step-by-step visual pairing code entry: 1. Turn on Pi, 2. Enter code)
+
+### 8. Browser Practice Assessment Flow (`/web-practice`)
+- **Current Purpose**: Focused question answering, confidence rating, review, and submission.
+- **Issue**: Standard application navigation is still partially present; timer/confidence rating can feel cramped on mobile; autosave error messages can be too technical.
+- **User Impact**: Distractions during assessment; mobile tap targets on option buttons can feel tight.
+- **Root Cause**: Embedded inside main layout without complete focused assessment isolation.
+- **Severity**: HIGH
+- **Proposed Fix**: Full-screen focused mode (minimal chrome), generous 48px+ option cards, clear progress indicator, review flag toggle, and smooth finish/results screen.
+
+### 9. Content Upload & Creation (`/library` -> My Uploads)
+- **Current Purpose**: Create custom questions or import existing question sets.
+- **Issue**: JSON file upload is presented as the primary path, requiring students to write structured JSON files. Schema errors produce technical validation messages.
+- **User Impact**: Ordinary students cannot create their own revision questions without coding skills.
+- **Root Cause**: Backend API is JSON-native, and frontend simply exposed the raw API schema.
+- **Severity**: HIGH
+- **Proposed Fix**:
+  - Primary path: **Manual Question Creator** (Title, Subject, Chapter, interactive Question 1..N builder with options A-D, correct key selector).
+  - Secondary path: **Advanced: Import JSON** (with template download, validation preview, and humanized error explanations).
+
+---
+
+## Architectural Duplications & Dead UI Identified
+
+1. **Duplicate Assessment Device UI**:
+   - `student-library.tsx`: Lines 545-563 (removal box) + Lines 578-636 (delivery box) + Lines 638-644 (orphaned delivery rows).
+   - Invariant violated: Multiple device boxes can render simultaneously on a single card.
+2. **Duplicate Profile Switching UI**:
+   - Header dropdown vs. Home hero dropdown vs. Profiles management list.
+3. **Dead / Stale UI Controls**:
+   - "Refresh delivery status" button below grid (redundant with automatic polling).
+   - "Selected / Latest available version" text (redundant metadata).
+   - "Browser • Ready" text badge next to "Practice on Web" button.
+4. **Duplicate State Models**:
+   - `chosenMap` vs `locallyAdded` vs `selection.deliveries` desynchronization during active mutations.
+
+---
+
+## WCAG 2.2 AA Automated & Manual Accessibility Findings
+
+1. **Color Contrast Failures**:
+   - `text-muted` (`#6b7280` on light gray backgrounds in profiles and account) produced contrast ratios $< 4.5:1$.
+   - Must use accessible foreground token `#374151` or `#1f2937`.
+2. **Touch Target Dimensions**:
+   - Several secondary link buttons (`.btn-sm`) had heights of $36\text{px}$, below the mobile minimum of $44\text{px}$–$48\text{px}$.
+3. **Screen Reader Announcements**:
+   - Asynchronous mutations (Add to Practice, Send to Pi, Save Profile) lacked `aria-live="polite"` feedback containers, relying on visually rendered toast elements without screen-reader focus.
+
+---
+
+## Conclusion & Action Plan
+
+This audit confirms that the refactor must address **architecture, component isolation, and information design** rather than mere styling. The prioritized roadmap:
+- **Phase 2**: Fix duplicate Assessment Device rendering by implementing `AssessmentDeviceStatus`.
+- **Phases 3-5**: Rebuild Information Architecture, global profile context, and student-first Home.
+- **Phases 6-9**: Redesign Library (discovery) and Practice (active management) with clear action hierarchy.
+- **Phases 10-21**: Asynchronous state resilience, terminology cleanup, manual question builder, loading/error states.
+- **Phases 22-26**: Consolidate `DESIGN.md` design system tokens, responsive polish, and accessible routing.
+- **Phases 27-37**: Dead UI cleanup, regression testing, and Playwright verification across all viewports.

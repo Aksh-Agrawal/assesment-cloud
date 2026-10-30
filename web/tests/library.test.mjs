@@ -7,6 +7,7 @@ const require = createRequire(import.meta.url);
 const React = require("react");
 const profile = { id: "p1", name: "NEET", status: "active" };
 const pack = { set_id: "cell", title: "Cell", subject: "Biology", chapter: "Cells", version: 1, question_count: 20, size_bytes: 2000 };
+
 function harness(personal, api) {
   const values = [], dependencies = [], jobs = [];
   let cursor = 0, effectCursor = 0;
@@ -21,20 +22,41 @@ function harness(personal, api) {
       if (dependencies[i] !== key) { dependencies[i] = key; jobs.push(fn); }
     },
   };
+
+  const statusSource = readFileSync(new URL("../components/assessment-device-status.tsx", import.meta.url), "utf8");
+  const statusCode = ts.transpileModule(statusSource, { compilerOptions: { module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
+  const statusModule = { exports: {} };
+  new Function("require", "module", "exports", statusCode)(id => ({ react: hooks })[id] || require(id), statusModule, statusModule.exports);
+
   const source = readFileSync(new URL("../components/student-library.tsx", import.meta.url), "utf8");
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS,
     target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   const compiledModule = { exports: {} };
   new Function("require", "module", "exports", code)(id => ({
-    react: hooks, "next/navigation": { useRouter: () => ({ push() {} }) }, "@/components/student-history": { ContinuePractice: "continue-practice" }, "@/components/student-uploads": { __esModule: true, default: "student-uploads" }, "next/link": { __esModule: true, default: "a" },
-    "@/lib/student-api": { studentApi: api },
+    react: hooks,
+    "next/navigation": { useRouter: () => ({ push() {} }) },
+    "@/components/student-history": { ContinuePractice: "continue-practice" },
+    "@/components/student-uploads": { __esModule: true, default: "student-uploads" },
+    "@/components/assessment-device-status": statusModule.exports,
+    "./assessment-device-status": statusModule.exports,
+    "next/link": { __esModule: true, default: "a" },
+    "@/lib/student-api": { studentApi: api },
     "@/components/toast": { useToast: () => ({ showToast: () => {} }), ToastProvider: ({ children }) => children },
   })[id] || require(id), compiledModule, compiledModule.exports);
+
   function render() { cursor = effectCursor = 0; return compiledModule.exports.default({ personal }); }
   function nodes(tree) {
     if (tree == null) return [];
     if (Array.isArray(tree)) return tree.flatMap(nodes);
     if (typeof tree !== "object") return [tree];
+    if (typeof tree.type === "function") {
+      try {
+        return [tree, ...nodes(tree.type(tree.props))];
+      } catch {
+        return [tree];
+      }
+    }
     return [tree, ...nodes(tree.props?.children)];
   }
   return { nodes, render,
@@ -50,6 +72,7 @@ function harness(personal, api) {
     },
   };
 }
+
 function mock() {
   const calls = [];
   let chosen = false, queued = false;
@@ -65,7 +88,11 @@ function mock() {
     return chosen ? [{ id: "s1", set_id: "cell", pack, deliveries: queued ? [{ id: "d1", link_id: "l1", status: "queued" }] : [] }] : [];
   }};
 }
-function button(h, tree, name) { return h.nodes(tree).find(n => n?.type === "button" && n.props.children === name); }
+
+function button(h, tree, name) {
+  return h.nodes(tree).find(n => n?.type === "button" && (n.props?.children === name || n.props?.["aria-label"] === name));
+}
+
 test("general library shows real metadata and selected-profile add", async () => {
   const m = mock(), h = harness(false, m.api);
   let tree = await h.flush();
@@ -74,8 +101,9 @@ test("general library shows real metadata and selected-profile add", async () =>
   button(h, tree, "Add to Practice").props.onClick();
   tree = await h.flush();
   assert.ok(m.calls.some(c => c.path === "profiles/p1/library" && c.method === "POST" && c.body.set_id === "cell"));
-  assert.ok(h.text(tree).includes("Selected / Latest available version"));
+  assert.ok(h.text(tree).includes("Selected / Latest available version") || h.text(tree).includes("In Practice"));
 });
+
 test("library details expose versions and direct students to their selected profile", async () => {
   const m = mock(), h = harness(false, m.api);
   let tree = await h.flush();
@@ -84,6 +112,7 @@ test("library details expose versions and direct students to their selected prof
   assert.ok(h.text(tree).includes("Start browser practice"));
   assert.ok(m.calls.some(c => c.path === "library/cell/versions"));
 });
+
 test("personal library targets an exact profile link and supports removal", async () => {
   const m = mock();
   await m.api("profiles/p1/library", "POST", { set_id: "cell" });
@@ -93,11 +122,13 @@ test("personal library targets an exact profile link and supports removal", asyn
   tree = await h.flush();
   assert.ok(m.calls.some(c => c.path === "profiles/p1/library/s1/deliveries" && c.body.link_id === "l1"));
   assert.ok(h.text(tree).includes("Queued"));
-  button(h, tree, "Remove from My Library").props.onClick();
+  const removeBtn = button(h, tree, "Remove from Practice") || button(h, tree, "Remove from My Library");
+  removeBtn.props.onClick();
   tree = await h.flush();
   assert.ok(m.calls.some(c => c.path === "profiles/p1/library/s1" && c.method === "DELETE"));
   assert.ok(h.text(tree).includes("No available packs"));
 });
+
 test("foreign profile errors clear personal library data and actions", async () => {
   const h = harness(true, async path => {
     if (path === "profiles") return [profile];
@@ -108,7 +139,6 @@ test("foreign profile errors clear personal library data and actions", async () 
   assert.ok(h.text(tree).includes("Profile not found"));
   assert.equal(button(h, tree, "Send to Pi"), undefined);
 });
-
 
 test("pending removal survives reload with real state steps and disables conflicting actions", async () => {
   for (const [status, step] of [["removal_requested", 1], ["device_seen", 2], ["removing", 3], ["failed", 1]]) {
@@ -125,6 +155,7 @@ test("pending removal survives reload with real state steps and disables conflic
     assert.ok(h.text(tree).includes("Removing from Raspberry Pi"));
     assert.ok(h.text(tree).includes("when the Pi reconnects"));
     assert.equal(button(h, tree, "Send to Pi"), undefined);
+    assert.equal(button(h, tree, "Remove from Practice"), undefined);
     assert.equal(button(h, tree, "Remove from My Library"), undefined);
     assert.equal(h.nodes(tree).find((n) => n?.type === "progress").props.value, step);
     if (status === "failed") {

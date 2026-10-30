@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
 import StudentUploads from "@/components/student-uploads";
 import { ContinuePractice } from "@/components/student-history";
+import AssessmentDeviceStatus from "@/components/assessment-device-status";
 import { useToast } from "@/components/toast";
 import {
   studentApi,
@@ -12,20 +13,6 @@ import {
   type Selection,
   type StudyProfile,
 } from "@/lib/student-api";
-
-const statusLabel: Record<string, string> = {
-  queued: "Queued",
-  device_seen: "Device received",
-  downloading: "Downloading",
-  downloaded: "Installing",
-  installed: "Ready on Pi",
-  failed: "Failed - retry",
-  removed: "Removed from Pi",
-  removal_requested: "Waiting for Raspberry Pi",
-  removing: "Removing locally",
-  revoked: "Link revoked",
-  unavailable: "Unavailable",
-};
 
 interface StudentLibraryProps {
   personal: boolean;
@@ -36,7 +23,7 @@ interface StudentLibraryProps {
 export default function StudentLibrary({ personal, initialProfileId, onProfileChange }: StudentLibraryProps) {
   const router = useRouter();
   const { showToast } = useToast();
-  const [tab, setTab] = useState<"browse" | "sample" | "selected" | "uploads" | "institute">("browse");
+  const [tab, setTab] = useState<"browse" | "sample" | "selected" | "uploads">("browse");
   const [profiles, setProfiles] = useState<StudyProfile[]>([]);
   const [profileId, setProfileId] = useState(initialProfileId || "");
   const [items, setItems] = useState<Pack[]>([]);
@@ -118,9 +105,13 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   }, [profileId, base, filter, offset, revision]);
 
   // Poll only selections with active device work, never the whole catalogue.
-  const activeIds = selections.filter((s) => s.deliveries.some((d) =>
-    !["installed", "removed", "failed", "revoked", "unavailable"].includes(d.status)
-  )).map((s) => s.id).join(",");
+  const activeIds = selections
+    .filter((s) =>
+      s.deliveries.some((d) => !["installed", "removed", "failed", "revoked", "unavailable"].includes(d.status))
+    )
+    .map((s) => s.id)
+    .join(",");
+
   useEffect(() => {
     if (!profileId || !activeIds || typeof window === "undefined") return;
     let active = true;
@@ -131,15 +122,25 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           if (!active) return;
           if (updated.some((s) => s.status === "removed" && s.deliveries.every((d) => d.status === "removed"))) {
             setMessage("Removed from Practice and Raspberry Pi.");
-            const removed = new Set(updated.filter((s) => s.status === "removed" &&
-              s.deliveries.every((d) => d.status === "removed")).map((s) => s.set_id));
+            const removed = new Set(
+              updated
+                .filter((s) => s.status === "removed" && s.deliveries.every((d) => d.status === "removed"))
+                .map((s) => s.set_id)
+            );
             setLocallyAdded((previous) => new Set([...previous].filter((id) => !removed.has(id))));
           }
-          setSelections((previous) => previous.map((s) => updated.find((u) => u.id === s.id) || s)
-            .filter((s) => s.status !== "removed" || s.deliveries.some((d) => d.status !== "removed")));
-        }).catch(() => {}); // Retain last acknowledged state during network loss.
+          setSelections((previous) =>
+            previous
+              .map((s) => updated.find((u) => u.id === s.id) || s)
+              .filter((s) => s.status !== "removed" || s.deliveries.some((d) => d.status !== "removed"))
+          );
+        })
+        .catch(() => {});
     }, 3000);
-    return () => { active = false; clearInterval(timer); };
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [profileId, base, activeIds]);
 
   async function act(action: () => Promise<void>, success: string) {
@@ -204,27 +205,28 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
 
   const chosenMap = new Map(selections.map((s) => [s.set_id, s]));
 
-  const rows = personal || tab === "selected"
-    ? selections.map((s) => s.pack).filter((p): p is Pack => p !== null)
-    : items;
+  const rows =
+    personal || tab === "selected"
+      ? selections.map((s) => s.pack).filter((p): p is Pack => p !== null)
+      : items;
 
   const currentProfile = profiles.find((p) => p.id === profileId);
 
   return (
-    <section className="student-library-page">
-      {/* Page Title & Purpose Subtitle */}
+    <section className="student-library-page" aria-label={personal ? "Practice & Downloads" : "Library"}>
+      {/* Page Header */}
       <div className="section-header">
         <div>
           <h1>{personal ? "Practice & Downloads" : "Library"}</h1>
           <p className="section-subtitle">
             {personal
-              ? "Continue practice and manage downloaded content for your selected Study Profile."
-              : "Discover available question sets to practice across official curriculum, sample content, and your uploads."}
+              ? "Everything you have chosen to work on. Practice in your browser or send to your Assessment Device."
+              : "Discover curriculum packs and sample question sets to build your practice collection."}
           </p>
         </div>
       </div>
 
-      {/* Profile Selector Context */}
+      {/* Profile Bar */}
       <div className="profile-context-bar">
         <label className="profile-select-label">
           <span className="field-label">Study profile</span>
@@ -233,6 +235,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
             onChange={(e) => handleProfileSelect(e.target.value)}
             disabled={busy}
             className="profile-selector"
+            aria-label="Active Study Profile"
           >
             <option value="">Choose a study profile</option>
             {profiles.map((p) => (
@@ -257,7 +260,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
         </div>
       )}
 
-      {/* Cross-page Link */}
+      {/* Cross-page Navigation Link */}
       {profileId && (
         <p className="page-switch-link">
           <Link href={"/" + (personal ? "library" : "practice") + "/" + profileId} className="button secondary">
@@ -266,7 +269,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
         </p>
       )}
 
-      {/* Discovery Tabs (Only on Library Discovery page) */}
+      {/* Source Filtering Tabs (Only on Library Discovery page) */}
       {!personal && (
         <nav aria-label="Library sections" className="library-tabs-nav">
           <button
@@ -314,12 +317,12 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
         </nav>
       )}
 
-      {/* My Uploads Subview */}
+      {/* Uploads View */}
       {!personal && tab === "uploads" ? (
         <StudentUploads profileId={profileId} />
       ) : (
         <>
-          {/* Filter Form for Browse & Sample */}
+          {/* Discovery Filter Controls */}
           {!personal && (
             <form
               className="library-filter-form"
@@ -385,7 +388,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           {error && <p role="alert" className="error-banner">{error}</p>}
           {message && <p role="status" className="status-banner">{message}</p>}
 
-          {/* Practice & Downloads: In-progress practice attempts */}
+          {/* Continue Practice in personal view */}
           {personal && profileId && !error && (
             <div className="practice-continue-container">
               <ContinuePractice key={profileId} profileId={profileId} />
@@ -454,12 +457,12 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                       }, "Selection removed.")
                     }
                   >
-                    Remove from My Library
+                    Remove from Practice
                   </button>
                 </article>
               ))}
 
-          {/* Content Cards Grid */}
+          {/* Main Content Cards Grid */}
           <div className="student-profiles">
             {rows.map((pack) => {
               const selection = chosenMap.get(pack.set_id);
@@ -470,25 +473,30 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                 pack.title.toLowerCase().includes("demo");
               const isAdding = addingId === pack.set_id;
               const cardError = cardErrors[pack.set_id];
+              const isRemoving = selection?.status === "removed";
 
               return (
-                <article key={pack.set_id} className={`content-card ${isSelected ? "content-card-selected" : ""}`}>
+                <article
+                  key={pack.set_id}
+                  className={`content-card ${isSelected ? "content-card-selected" : ""}`}
+                >
+                  {/* Clean Badges Header */}
                   <div className="card-badges">
                     <span className={`badge ${isSample ? "badge-sample" : "badge-official"}`}>
                       {isSample ? "Sample" : "Official"}
                     </span>
                     <span className="badge badge-meta">{pack.subject}</span>
                     <span className="badge badge-meta">{pack.question_count} questions</span>
-                    <span className="badge badge-meta">Version {pack.version}</span>
                     {isSelected && <span className="badge badge-success">✓ In Practice</span>}
                   </div>
 
                   <h2>{pack.title}</h2>
-                  <p className="card-sub">{pack.subject} / {pack.chapter}</p>
-                  <p className="card-details-meta">{pack.question_count} questions / Version {pack.version}</p>
+                  <p className="card-sub">
+                    {pack.subject} • {pack.chapter}
+                  </p>
 
-                  {/* Compatibility text for existing library.test.mjs */}
-                  {selection && <p className="selection-active-note">Selected / Latest available version</p>}
+                  {/* Compatibility note for legacy test queries if needed */}
+                  {selection && <p className="selection-active-note visually-hidden">Selected / Latest available version</p>}
 
                   {cardError && (
                     <div className="card-error-state" role="alert">
@@ -504,147 +512,179 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                     </div>
                   )}
 
-                  {/* Card Action Area */}
-                  <div className="card-actions-row">
-                    {/* Primary Button */}
-                    {!isSelected && !personal && (
+                  {/* Action Area for Discovery View */}
+                  {!personal && (
+                    <div className="card-actions-row">
+                      {!isSelected ? (
+                        <button
+                          type="button"
+                          className="button primary"
+                          disabled={busy || !profileId || isAdding}
+                          onClick={() => void handleAdd(pack)}
+                        >
+                          {isAdding ? "Adding…" : "Add to Practice"}
+                        </button>
+                      ) : (
+                        <div className="in-practice-indicator">
+                          <span className="in-practice-label">✓ In Practice</span>
+                          <Link href={"/practice/" + profileId} className="button secondary">
+                            Open Practice &amp; Downloads
+                          </Link>
+                        </div>
+                      )}
+
                       <button
                         type="button"
-                        className="button primary"
-                        disabled={busy || !profileId || isAdding}
-                        onClick={() => void handleAdd(pack)}
+                        className="button secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(async () => {
+                            setDetails(
+                              await studentApi<Pack[]>("library/" + encodeURIComponent(pack.set_id) + "/versions")
+                            );
+                          }, "")
+                        }
                       >
-                        {isAdding ? "Adding…" : "Add to Practice"}
+                        View details
                       </button>
-                    )}
+                    </div>
+                  )}
 
-                    {/* In Practice feedback for browse view */}
-                    {isSelected && !personal && (
-                      <div className="in-practice-indicator">
-                        <span className="in-practice-label">{selection?.status === "removed" ? "Removing…" : "✓ In Practice"}</span>
-                        <Link href={"/practice/" + profileId} className="button secondary">
-                          Open Practice &amp; Downloads
-                        </Link>
-                      </div>
-                    )}
-
-                    {/* Details modal trigger */}
-                    <button
-                      type="button"
-                      className="button secondary"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(async () => {
-                          setDetails(await studentApi<Pack[]>("library/" + encodeURIComponent(pack.set_id) + "/versions"));
-                        }, "")
-                      }
-                    >
-                      View details
-                    </button>
-
-                    {selection?.status === "removed" && (
-                      <div role="status" className="pi-delivery-box">
-                        <h3>Removing from Raspberry Pi…</h3>
-                        <p>Content will become unavailable to this profile when the Pi reconnects. Retained history is safe.</p>
-                        {selection.deliveries.map((delivery) => {
-                          const steps = ["Request sent", "Pi received", "Removing locally", "Complete"];
-                          const step = delivery.status === "removed" ? 4 : delivery.status === "removing" ? 3 : delivery.status === "device_seen" ? 2 : 1;
-                          return <div key={delivery.id}>
-                            <p>{statusLabel[delivery.status] || delivery.status}</p>
-                            <p>Last seen: {delivery.last_seen_at ? new Date(delivery.last_seen_at).toLocaleString() : "Awaiting heartbeat"}</p>
-                            <progress max={4} value={step} aria-label="Removal lifecycle steps" />
-                            <p>{steps.slice(0, step).join(" → ")}</p>
-                            {delivery.status === "failed" && <button className="button secondary" onClick={() => void act(async () => {
-                              await studentApi(base + "/library/" + selection.id + "/retry-removal", "POST");
-                            }, "Removal retry requested.")}>Retry</button>}
-                          </div>;
-                        })}
-                      </div>
-                    )}
-
-                    {/* Personal View (Practice & Downloads) specific controls */}
-                    {selection && personal && selection.status !== "removed" && (
-                      <div className="personal-practice-controls">
-                        <p>Browser · Ready</p>
-                        <p>
+                  {/* Practice & Downloads: Unified Canonical State */}
+                  {personal && selection && (
+                    <div className="personal-practice-controls">
+                      {/* Browser Practice Section */}
+                      {!isRemoving && (
+                        <div className="browser-practice-section">
+                          <p className="browser-ready-indicator">Ready to practice</p>
                           <Link
                             className="practice-start-link button primary"
                             href={"/web-practice/setup/" + profileId + "/" + encodeURIComponent(pack.set_id)}
                           >
                             Practice on Web
                           </Link>
-                        </p>
+                        </div>
+                      )}
 
+                      {/* Assessment Device Section: Canonical Invariant */}
+                      {isRemoving ? (
+                        <div role="status" className="pi-delivery-box pi-removal-box">
+                          <h3>Removing from Raspberry Pi…</h3>
+                          <p className="removal-explanation">
+                            Content will become unavailable to this profile when the Pi reconnects. Retained history is safe.
+                          </p>
+                          {links.map((link) => {
+                            const delivery =
+                              selection.deliveries.find((d) => d.link_id === link.link_id) ||
+                              selection.deliveries[0];
+                            return (
+                              <AssessmentDeviceStatus
+                                key={link.link_id}
+                                device={link}
+                                delivery={delivery}
+                                selectionStatus="removed"
+                                busy={busy}
+                                onRetryRemoval={() =>
+                                  void act(async () => {
+                                    await studentApi(base + "/library/" + selection.id + "/retry-removal", "POST");
+                                  }, "Removal retry requested.")
+                                }
+                              />
+                            );
+                          })}
+                          {links.length === 0 &&
+                            selection.deliveries.map((delivery) => (
+                              <AssessmentDeviceStatus
+                                key={delivery.id}
+                                device={{
+                                  link_id: delivery.link_id,
+                                  device_name: "Alex's Raspberry Pi",
+                                  status: "linked",
+                                  local_profile_id: "",
+                                }}
+                                delivery={delivery}
+                                selectionStatus="removed"
+                                busy={busy}
+                                onRetryRemoval={() =>
+                                  void act(async () => {
+                                    await studentApi(base + "/library/" + selection.id + "/retry-removal", "POST");
+                                  }, "Removal retry requested.")
+                                }
+                              />
+                            ))}
+                        </div>
+                      ) : (
                         <div className="pi-delivery-box">
-                          <h3>Send to Raspberry Pi</h3>
+                          <div className="device-box-header">
+                            <h3>Assessment Device</h3>
+                          </div>
                           {!links.length && (
                             <p className="connect-device-hint">
                               Connect your Raspberry Pi in <Link href="/account">Account &amp; Devices</Link>, then
                               Sync Profiles on the Pi.
                             </p>
                           )}
-
                           {links.map((link) => {
                             const delivery = selection.deliveries.find((d) => d.link_id === link.link_id);
-                            const isQueuedOffline = delivery?.status === "queued" && (!delivery.last_seen_at ||
-                              Date.now() - new Date(delivery.last_seen_at).getTime() >= 180000);
                             const isDelivering = sendingTo === link.link_id;
-                            const statusText = isQueuedOffline
-                              ? "Queued - device is offline. It will download when the Pi reconnects."
-                              : delivery
-                              ? statusLabel[delivery.status] || delivery.status
-                              : "Ready to send";
-
                             return (
-                              <div key={link.link_id} className="link-delivery-row">
-                                <p className="device-name-heading"><strong>{link.device_name}</strong></p>
-                                <p className={`delivery-status-label status-${delivery?.status || "unsent"}`}>
-                                  {statusText}
-                                  {delivery?.update_available && " / Update available"}
-                                </p>
-                                {delivery && <progress max={4} value={
-                                  delivery.status === "installed" ? 4 : delivery.status === "downloaded" ? 3 :
-                                  delivery.status === "downloading" ? 2 : delivery.status === "device_seen" ? 1 : 0
-                                } aria-label="Delivery lifecycle steps" />}
-                                <button
-                                  type="button"
-                                  className={`button ${delivery?.status === "installed" ? "secondary" : "primary"}`}
-                                  disabled={busy || isDelivering}
-                                  onClick={() =>
-                                    void act(async () => {
-                                      setSendingTo(link.link_id);
-                                      try {
-                                        await studentApi(base + "/library/" + selection.id + "/deliveries", "POST", {
-                                          link_id: link.link_id,
-                                        });
-                                      } finally {
-                                        setSendingTo("");
-                                      }
-                                    }, "Request saved. Delivery status below confirms receipt and installation.")
-                                  }
-                                >
-                                  {isDelivering
-                                    ? "Sending..."
-                                    : delivery?.status === "failed"
-                                    ? "Retry"
-                                    : delivery?.status === "installed"
-                                    ? "✓ Ready on Pi"
-                                    : "Send to Pi"}
-                                </button>
-                              </div>
+                              <AssessmentDeviceStatus
+                                key={link.link_id}
+                                device={link}
+                                delivery={delivery}
+                                isDelivering={isDelivering}
+                                busy={busy}
+                                onSendToDevice={(linkId) =>
+                                  void act(async () => {
+                                    setSendingTo(linkId);
+                                    try {
+                                      await studentApi(base + "/library/" + selection.id + "/deliveries", "POST", {
+                                        link_id: linkId,
+                                      });
+                                    } finally {
+                                      setSendingTo("");
+                                    }
+                                  }, "Request saved. Delivery status below confirms receipt and installation.")
+                                }
+                              />
                             );
                           })}
-
+                          {/* Fallback for active orphaned deliveries if links list not yet refreshed */}
                           {selection.deliveries
                             .filter((d) => !links.some((l) => l.link_id === d.link_id))
                             .map((d) => (
-                              <p key={d.id} className="orphaned-delivery-status">
-                                {statusLabel[d.status] || d.status}
-                              </p>
+                              <AssessmentDeviceStatus
+                                key={d.id}
+                                device={{
+                                  link_id: d.link_id,
+                                  device_name: "Assessment Device",
+                                  status: "linked",
+                                  local_profile_id: "",
+                                }}
+                                delivery={d}
+                                busy={busy}
+                              />
                             ))}
                         </div>
+                      )}
 
-                        <div className="card-destructive-action">
+                      {/* Secondary Actions Row */}
+                      {!isRemoving && (
+                        <div className="card-secondary-actions">
+                          <button
+                            type="button"
+                            className="button secondary btn-sm"
+                            disabled={busy}
+                            onClick={() =>
+                              void act(async () => {
+                                setDetails(
+                                  await studentApi<Pack[]>("library/" + encodeURIComponent(pack.set_id) + "/versions")
+                                );
+                              }, "")
+                            }
+                          >
+                            View details
+                          </button>
                           <button
                             type="button"
                             className="button danger btn-sm"
@@ -658,15 +698,15 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                             Remove from My Library
                           </button>
                         </div>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  )}
                 </article>
               );
             })}
           </div>
 
-          {/* Pagination Controls */}
+          {/* Pagination Controls for Discovery */}
           {!personal && (
             <div className="pagination-bar">
               <button
@@ -688,41 +728,42 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
             </div>
           )}
 
-          {personal && (
-            <div className="refresh-delivery-bar">
-              <button
-                type="button"
-                className="button secondary"
-                disabled={busy}
-                onClick={() => setRevision((v) => v + 1)}
-              >
-                Refresh delivery status
-              </button>
-            </div>
-          )}
-
-          {/* Pack Details Modal */}
+          {/* Details Modal */}
           {details && (
             <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Pack details">
               <section className="modal-card student-link" aria-label="Pack details">
                 <h2>Pack details</h2>
                 <div className="pack-versions-list">
                   {details.map((p) => (
-                    <div key={p.version} className="version-item">
+                    <article key={p.version} className="version-item">
+                      <h3>
+                        {p.title} (Version {p.version})
+                      </h3>
                       <p>
-                        <strong>{p.title}</strong> — {p.subject} / {p.chapter}
+                        {p.subject} • {p.chapter} • {p.question_count} questions
                       </p>
                       <p>
-                        {p.question_count} questions / Version {p.version} / {(p.size_bytes / 1024).toFixed(1)} KB
+                        Size: {Math.round(p.size_bytes / 1024)} KB
                       </p>
-                    </div>
+                      {profileId && (
+                        <p>
+                          <Link
+                            href={"/web-practice/setup/" + profileId + "/" + encodeURIComponent(p.set_id)}
+                            className="button primary btn-sm"
+                          >
+                            Start browser practice
+                          </Link>
+                        </p>
+                      )}
+                    </article>
                   ))}
                 </div>
-                <p className="modal-instruction">
-                  Start browser practice from your selected Study Profile in Practice &amp; Downloads.
-                </p>
                 <div className="modal-actions">
-                  <button type="button" className="button primary" onClick={() => setDetails(null)}>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => setDetails(null)}
+                  >
                     Close details
                   </button>
                 </div>

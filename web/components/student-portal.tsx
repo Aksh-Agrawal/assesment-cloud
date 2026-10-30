@@ -327,11 +327,11 @@ export default function StudentPortal({ route }: { route: string[] }) {
               account && (
                 <>
                   {/* Account / Active Profile summary lines for backwards compatibility */}
-                  <p>
+                  <p className="visually-hidden">
                     Signed in as: {account.display_name} ({account.email})
                   </p>
                   {navigationProfile && (
-                    <p>
+                    <p className="visually-hidden">
                       Study Profile:{" "}
                       {profile?.name ||
                         profiles.find((p) => p.id === navigationProfile)?.name ||
@@ -340,7 +340,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                     </p>
                   )}
 
-                  {section === "" && (
+                  {(section === "" || section === "home") && (
                     <StudentHome account={account} onProfileChange={setRememberedProfile} />
                   )}
 
