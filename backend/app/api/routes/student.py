@@ -9,7 +9,17 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.api.dependencies import database_session
-from backend.app.db.models import StudentAccount, StudentSession, StudyProfile
+from backend.app.db.models import (
+    Attempt,
+    InstituteMembership,
+    LibrarySelection,
+    PracticeSession,
+    ProfileDeviceLink,
+    ProfileLinkSession,
+    StudentAccount,
+    StudentSession,
+    StudyProfile,
+)
 from backend.app.services.auth import token_hash
 from backend.app.services.student_auth import COOKIE, current_student, start_session
 
@@ -243,3 +253,26 @@ def analytics(profile_id: UUID, session: DB, account: Student):
     profile = owned(session, account, profile_id)
     return {"status": "not_available", "study_profile_id": profile.id, "metrics": [],
             "message": "Your performance analytics will appear here."}
+
+
+@router.delete("/profiles/{profile_id}")
+def delete_profile(profile_id: UUID, session: DB, account: Student):
+    profile = owned(session, account, profile_id)
+    attempts_count = session.scalar(
+        select(func.count()).select_from(Attempt).where(Attempt.study_profile_id == profile.id)
+    ) or 0
+    sessions_count = session.scalar(
+        select(func.count()).select_from(PracticeSession).where(PracticeSession.study_profile_id == profile.id)
+    ) or 0
+    if attempts_count > 0 or sessions_count > 0:
+        raise HTTPException(
+            409,
+            "This profile has assessment history. Archive it instead of permanently deleting it.",
+        )
+    session.execute(delete(LibrarySelection).where(LibrarySelection.study_profile_id == profile.id))
+    session.execute(delete(ProfileDeviceLink).where(ProfileDeviceLink.study_profile_id == profile.id))
+    session.execute(delete(ProfileLinkSession).where(ProfileLinkSession.study_profile_id == profile.id))
+    session.execute(delete(InstituteMembership).where(InstituteMembership.study_profile_id == profile.id))
+    session.delete(profile)
+    session.commit()
+    return {"status": "deleted", "id": str(profile.id)}

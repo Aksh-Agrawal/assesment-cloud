@@ -27,7 +27,8 @@ function harness(personal, api) {
   const compiledModule = { exports: {} };
   new Function("require", "module", "exports", code)(id => ({
     react: hooks, "next/navigation": { useRouter: () => ({ push() {} }) }, "@/components/student-history": { ContinuePractice: "continue-practice" }, "@/components/student-uploads": { __esModule: true, default: "student-uploads" }, "next/link": { __esModule: true, default: "a" },
-    "@/lib/student-api": { studentApi: api },
+    "@/lib/student-api": { studentApi: api },
+    "@/components/toast": { useToast: () => ({ showToast: () => {} }), ToastProvider: ({ children }) => children },
   })[id] || require(id), compiledModule, compiledModule.exports);
   function render() { cursor = effectCursor = 0; return compiledModule.exports.default({ personal }); }
   function nodes(tree) {

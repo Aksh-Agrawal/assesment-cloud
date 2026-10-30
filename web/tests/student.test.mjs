@@ -25,6 +25,8 @@ function harness(route, api) {
     "@/components/student-institutes": { __esModule: true, default: "student-institutes" },
     react: hooks, "@/components/browser-practice": { __esModule: true, default: "browser-practice" },
     "@/components/student-history": { __esModule: true, default: "student-history" }, "@/components/student-library": { __esModule: true, default: "student-library" }, "@/components/student-home": { __esModule: true, default: "student-home" }, "@/components/account-devices": { __esModule: true, default: "account-devices" }, "@/components/profile-links": { __esModule: true, default: "profile-links" }, "next/link": { __esModule: true, default: "a" },
+    "@/components/toast": { showToast: () => {}, useToast: () => ({ showToast: () => {} }), ToastBanner: () => null, ToastProvider: ({ children }) => children },
+
     "next/navigation": { useRouter: () => ({ push: path => destinations.push(path) }) },
     "@/lib/api": { ApiError }, "@/lib/student-api": { studentApi: api },
   }).default;

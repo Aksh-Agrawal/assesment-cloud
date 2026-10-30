@@ -79,4 +79,4 @@ async function proxy(
     );
   }
 }
-export { proxy as GET, proxy as POST, proxy as DELETE, proxy as PATCH };
+export { proxy as GET, proxy as POST, proxy as DELETE, proxy as PATCH, proxy as PUT };

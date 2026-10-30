@@ -1,35 +1,55 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import React, { useEffect, useState } from "react";
 import StudentHome from "@/components/student-home";
 import AccountDevices from "@/components/account-devices";
 import StudentLibrary from "@/components/student-library";
 import BrowserPractice from "@/components/browser-practice";
 import StudentInstitutes from "@/components/student-institutes";
 import StudentHistory from "@/components/student-history";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { ToastBanner, showToast } from "@/components/toast";
 import { ApiError } from "@/lib/api";
 import { studentApi, type StudentAccount, type StudyProfile } from "@/lib/student-api";
+
 const navigation = [
-  ["", "Home"], ["profiles", "Profiles"], ["library", "Library"],
-  ["practice", "Practice & Downloads"], ["history", "History"],
-  ["institute", "Institute"], ["analytics", "Analytics"], ["account", "Account & Devices"],
+  ["", "Home"],
+  ["profiles", "Profiles"],
+  ["library", "Library"],
+  ["practice", "Practice & Downloads"],
+  ["history", "History"],
+  ["institute", "Institute"],
+  ["analytics", "Analytics"],
+  ["account", "Account & Devices"],
 ];
+
 export default function StudentPortal({ route }: { route: string[] }) {
   const router = useRouter();
   const section = route[0] || "";
   const profileId = section === "profiles" ? route[1] : undefined;
   const analyticsId = section === "analytics" ? route[1] : undefined;
   const authPage = section === "login" || section === "register";
+
   const [rememberedProfile, setRememberedProfile] = useState("");
-  const routeProfile = ["profiles", "library", "practice", "analytics", "institute"].includes(section) ? route[1] :
-    section === "history" && route[1] === "profile" ? route[2] : undefined;
+  const routeProfile = ["profiles", "library", "practice", "analytics", "institute"].includes(section)
+    ? route[1]
+    : section === "history" && route[1] === "profile"
+    ? route[2]
+    : undefined;
+
   const navigationProfile = routeProfile || rememberedProfile;
-  function studentPath(path: string) {
-    if (navigationProfile && ["library", "practice", "analytics", "institute"].includes(path)) return "/" + path + "/" + navigationProfile;
-    if (navigationProfile && path === "history") return "/history/profile/" + navigationProfile;
+
+  function studentPath(path: string, targetProfileId?: string) {
+    const prof = targetProfileId || navigationProfile;
+    if (prof && ["library", "practice", "analytics", "institute"].includes(path)) {
+      return "/" + path + "/" + prof;
+    }
+    if (prof && path === "history") {
+      return "/history/profile/" + prof;
+    }
     return "/" + path;
   }
+
   const [account, setAccount] = useState<StudentAccount | null>(null);
   const [profiles, setProfiles] = useState<StudyProfile[]>([]);
   const [profile, setProfile] = useState<StudyProfile | null>(null);
@@ -37,6 +57,42 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  async function refreshProfiles() {
+    try {
+      const available = await studentApi<StudyProfile[]>("profiles");
+      setProfiles(available);
+      const active = available.filter((p) => p.status === "active");
+      if (navigationProfile && !active.some((p) => p.id === navigationProfile)) {
+        if (active.length > 0) {
+          setRememberedProfile(active[0].id);
+          if (typeof localStorage !== "undefined") {
+            localStorage.setItem("study-profile", active[0].id);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleProfileSelect(newId: string) {
+    setRememberedProfile(newId);
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("study-profile", newId);
+    }
+    const target = profiles.find((p) => p.id === newId);
+    if (target) {
+      showToast(`Switched to ${target.name}.`, "success");
+    }
+    if (["library", "practice", "analytics", "institute"].includes(section)) {
+      router.push("/" + section + "/" + newId);
+    } else if (section === "history") {
+      router.push("/history/profile/" + newId);
+    }
+  }
+
   useEffect(() => {
     let active = true;
     async function load() {
@@ -44,21 +100,29 @@ export default function StudentPortal({ route }: { route: string[] }) {
         const me = await studentApi<StudentAccount>("me");
         if (!active) return;
         setAccount(me);
-        if (authPage) { window.location.replace("/profiles"); return; }
+        if (authPage) {
+          window.location.replace("/profiles");
+          return;
+        }
         const available = await studentApi<StudyProfile[]>("profiles");
         if (!active) return;
         setProfiles(available);
-        const preferred = routeProfile || localStorage.getItem("study-profile");
-        const selected = available.find(p => p.id === preferred && p.status === "active") || available.find(p => p.status === "active");
+        const preferred = routeProfile || (typeof localStorage !== "undefined" ? localStorage.getItem("study-profile") : null);
+        const selected =
+          available.find((p) => p.id === preferred && p.status === "active") ||
+          available.find((p) => p.status === "active");
         setRememberedProfile(selected?.id || "");
-        if (selected) localStorage.setItem("study-profile", selected.id);
+        if (selected && typeof localStorage !== "undefined") {
+          localStorage.setItem("study-profile", selected.id);
+        }
         if (section === "analytics") {
-          setProfile(null); setError("");
+          setProfile(null);
+          setError("");
           const list = await studentApi<StudyProfile[]>("profiles");
           if (active) setProfiles(list);
           if (analyticsId) {
             await studentApi("profiles/" + encodeURIComponent(analyticsId) + "/analytics");
-            if (active) setProfile(list.find(p => p.id === analyticsId) || null);
+            if (active) setProfile(list.find((p) => p.id === analyticsId) || null);
           }
         }
         if (section === "profiles") {
@@ -75,113 +139,525 @@ export default function StudentPortal({ route }: { route: string[] }) {
         if (!active) return;
         if (e instanceof ApiError && e.status === 401) {
           if (!authPage) window.location.replace("/login");
-        } else setError(e instanceof Error ? e.message : "Unable to load your account.");
-      } finally { if (active) setLoading(false); }
+        } else {
+          setError(e instanceof Error ? e.message : "Unable to load your account.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
     }
     void load();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [section, profileId, authPage, analyticsId, routeProfile]);
+
   async function perform(action: () => Promise<void>) {
-    setError(""); setMessage(""); setBusy(true);
-    try { await action(); }
-    catch (e) {
-      if (e instanceof ApiError && e.status === 401 && !authPage) window.location.replace("/login");
-      else setError(e instanceof Error ? e.message : "Unable to save. Please try again.");
-    } finally { setBusy(false); }
+    setError("");
+    setMessage("");
+    setBusy(true);
+    try {
+      await action();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401 && !authPage) {
+        window.location.replace("/login");
+      } else {
+        const msg = e instanceof Error ? e.message : "Unable to save. Please try again.";
+        setError(msg);
+        showToast(msg, "error");
+      }
+    } finally {
+      setBusy(false);
+    }
   }
+
   function authenticate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     void perform(async () => {
       await studentApi("auth/" + section, "POST", {
-        email: data.get("email"), password: data.get("password"),
+        email: data.get("email"),
+        password: data.get("password"),
         ...(section === "register" ? { display_name: data.get("display_name") } : {}),
       });
       window.location.replace("/profiles");
     });
   }
+
   function saveProfile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     void perform(async () => {
       const saved = await studentApi<StudyProfile>(
-        profile ? "profiles/" + profile.id : "profiles", profile ? "PATCH" : "POST",
+        profile ? "profiles/" + profile.id : "profiles",
+        profile ? "PATCH" : "POST",
         { name: data.get("name"), exam_context: data.get("exam_context") },
       );
-      setMessage(profile ? "Study Profile saved." : "Study Profile created.");
+      const msg = profile ? "Study Profile saved." : "Study Profile created.";
+      setMessage(msg);
+      showToast(msg, "success");
       if (profile) setProfile(saved);
       else router.push("/profiles/" + saved.id);
     });
   }
-  return <div className="student-site"><a className="skip-link" href="#student-content">Skip to content</a>
-    <header className="student-header"><Link href="/" className="brand">Assessment</Link>
-      <span>Your space to study</span><Link href="/teaching">Institute teaching</Link><Link href="/staff/login">Staff portal</Link>
-    </header>
-    {authPage ? <main id="student-content" className="student-main">
-      <h1>{section === "register" ? "Create your student account" : "Student login"}</h1>
-      <p>Keep your study profiles together, wherever you learn.</p>
-      {error && <p role="alert">{error}</p>}
-      <form onSubmit={authenticate}>
-        {section === "register" && <label>Display name<input name="display_name" required maxLength={200} autoComplete="name" /></label>}
-        <label>Email<input name="email" type="email" required maxLength={255} autoComplete="email" /></label>
-        <label>Password<input name="password" type="password" required minLength={section === "register" ? 12 : 1} maxLength={256} autoComplete={section === "register" ? "new-password" : "current-password"} /></label>
-        <button disabled={busy}>{busy ? "Please wait..." : section === "register" ? "Create account" : "Log in"}</button>
-      </form>
-      <Link href={section === "register" ? "/login" : "/register"}>{section === "register" ? "Already have an account? Log in" : "Create a student account"}</Link>
-    </main> : <>
-      <nav className="student-nav" aria-label="Student navigation">{navigation.map(([path, label]) =>
-        <Link key={path} href={studentPath(path)} aria-current={section === path ? "page" : undefined}>{label}</Link>)}</nav>
-      <main id="student-content" className="student-main">
-        {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-        {loading ? <p role="status">Loading your account...</p> : account && <>
-          <p>Signed in as: {account.display_name} ({account.email})</p>
-          {navigationProfile && <p>Study Profile: {profile?.name || profiles.find(p => p.id === navigationProfile)?.name || "Selected in page below"} <Link href="/profiles">Change</Link></p>}
-          {section === "" && <StudentHome account={account} onProfileChange={setRememberedProfile} />}
-          {section === "profiles" && !profileId && <>
-            <h1>Your Study Profiles</h1><p>{profiles.filter(p => p.status === "active").length} / 3 active Study Profiles</p>
-            <div className="student-profiles">{profiles.map(p => <article key={p.id}>
-              <h2>{p.name}</h2><p>{p.exam_context} / {p.status}</p><Link href={"/profiles/" + p.id}>Open</Link>
-            </article>)}</div>
-            {!profiles.length && <p>Create your first study profile.</p>}
-            <h2>{profiles.filter(p => p.status === "active").length < 3 ? "+ Create Profile" : "3 / 3 profiles — Profile limit reached"}</h2>
-          </>}
-          {section === "profiles" && (!profileId || profile) && <>
-            {profile && <><h1>{profile.name}</h1><p>{profile.exam_context} / {profile.status}</p></>}
-            {(profile ? profile.status !== "archived" : profiles.filter(p => p.status === "active").length < 3) && <form key={profile?.id || "new"} onSubmit={saveProfile}>
-              <label>Profile name<input name="name" required maxLength={200} defaultValue={profile?.name} /></label>
-              <label>Exam context<input name="exam_context" required maxLength={100} placeholder="For example, NEET" defaultValue={profile?.exam_context} /></label>
-              <button disabled={busy}>{busy ? "Saving..." : profile ? "Save profile" : "Create profile"}</button>
-            </form>}
-            {profile?.status === "active" && <button disabled={busy} onClick={() => {
-              if (window.confirm("Archive this study profile? Its history will be retained.")) void perform(async () => {
-                setProfile(await studentApi<StudyProfile>("profiles/" + profile.id + "/archive", "POST"));
-                setMessage("Study Profile archived. History is retained.");
-              });
-            }}>Archive profile</button>}
-            {profile?.status === "archived" && <button disabled={busy} onClick={() => void perform(async () => {
-              setProfile(await studentApi<StudyProfile>("profiles/" + profile.id + "/restore", "POST"));
-              setMessage("Study Profile restored.");
-            })}>Restore profile</button>}
-            {profile && <><p><Link href={"/practice/" + profile.id}>Practice & Downloads</Link></p><p><Link href={"/library/" + profile.id}>Browse Library</Link></p><p><Link href={"/history/profile/" + profile.id}>Study Profile History</Link></p><p><Link href="/account">Account &amp; Devices</Link> — profiles sync automatically to your connected Raspberry Pi.</p><p><Link href="/profiles">All profiles</Link></p></>}
-          </>}
-          {section === "analytics" && <><h1>Analytics</h1><p>Your performance analytics will appear here.</p>
-            <p>Your assessment history is being preserved for future analytics. Detailed metrics have not yet been enabled.</p>
-            <label>Study Profile<select value={analyticsId || ""} onChange={e => router.push("/analytics/" + e.target.value)}>
-              <option value="">Choose a study profile</option>{profiles.map(p => <option key={p.id} value={p.id}>{p.name} / {p.exam_context}</option>)}
-            </select></label>
-            {profile && profile.id === analyticsId && !error && <><p>Selected Study Profile: {profile.name} / {profile.exam_context}</p>
-              <Link href={"/history/profile/" + profile.id}>View History</Link></>}
-          </>}
-          {section === "library" && <StudentLibrary personal={false} initialProfileId={route[1]} />}
-          {section === "practice" && <StudentLibrary personal={true} initialProfileId={route[1]} />}
-          {section === "institute" && <StudentInstitutes key={route[1] || "institute"} initialProfileId={route[1]} />}
-          {section === "history" && <StudentHistory route={route.slice(1)} />}
-          {section === "web-practice" && <BrowserPractice route={route.slice(1)} />}
-          {section === "account" && <><AccountDevices account={account} />
-            <button disabled={busy} onClick={() => void perform(async () => { await studentApi("auth/logout", "POST"); window.location.replace("/login"); })}>Log out</button></>}
-          {section !== "web-practice" && !navigation.some(([path]) => path === section) && <h1>Page not found</h1>}
-        </>}
-      </main>
-    </>}
-  </div>;
+
+  const activeProfiles = profiles.filter((p) => p.status === "active");
+  const isLimitReached = activeProfiles.length >= 3;
+  const currentSelectedProfile =
+    profiles.find((p) => p.id === navigationProfile) ||
+    activeProfiles[0];
+
+  return (
+    <div className="student-site">
+      <a className="skip-link" href="#student-content">
+        Skip to content
+      </a>
+
+      {/* Top Header */}
+      <header className="student-header">
+        <div className="header-brand-group">
+          {!authPage && (
+            <button
+              type="button"
+              className="mobile-nav-toggle"
+              aria-label="Toggle navigation menu"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            >
+              ☰
+            </button>
+          )}
+          <Link href="/" className="brand">
+            Assessment
+          </Link>
+          <span className="brand-tagline">Your space to study</span>
+        </div>
+
+        {/* Global Study Profile Dropdown in Header */}
+        {!authPage && section !== "" && account && activeProfiles.length > 0 && (
+          <div className="header-profile-selector" aria-label="Active study profile switcher">
+            <span className="profile-badge-label">Study Profile:</span>
+            <select
+              value={currentSelectedProfile?.id || ""}
+              onChange={(e) => handleProfileSelect(e.target.value)}
+              className="header-profile-dropdown"
+              aria-label="Select active study profile"
+            >
+              {activeProfiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.exam_context})
+                </option>
+              ))}
+            </select>
+            <Link href="/profiles" className="header-change-profile-link">
+              Change
+            </Link>
+          </div>
+        )}
+
+        <div className="header-external-links">
+          <Link href="/teaching">Institute teaching</Link>
+          <Link href="/staff/login">Staff portal</Link>
+        </div>
+      </header>
+
+      {authPage ? (
+        <main id="student-content" className="student-main auth-container">
+          <div className="auth-card">
+            <h1>{section === "register" ? "Create your student account" : "Student login"}</h1>
+            <p className="auth-subtitle">Keep your study profiles together, wherever you learn.</p>
+            {error && <p role="alert" className="error-banner">{error}</p>}
+            <form onSubmit={authenticate} className="auth-form">
+              {section === "register" && (
+                <label>
+                  <span className="field-label">Display name</span>
+                  <input name="display_name" required maxLength={200} autoComplete="name" />
+                </label>
+              )}
+              <label>
+                <span className="field-label">Email</span>
+                <input name="email" type="email" required maxLength={255} autoComplete="email" />
+              </label>
+              <label>
+                <span className="field-label">Password</span>
+                <input
+                  name="password"
+                  type="password"
+                  required
+                  minLength={section === "register" ? 12 : 1}
+                  maxLength={256}
+                  autoComplete={section === "register" ? "new-password" : "current-password"}
+                />
+              </label>
+              <button disabled={busy} className="button primary full-width">
+                {busy ? "Please wait..." : section === "register" ? "Create account" : "Log in"}
+              </button>
+            </form>
+            <p className="auth-switch-link">
+              <Link href={section === "register" ? "/login" : "/register"}>
+                {section === "register" ? "Already have an account? Log in" : "Create a student account"}
+              </Link>
+            </p>
+          </div>
+        </main>
+      ) : (
+        <div className="student-app-layout">
+          {/* Navigation */}
+          <nav className={`student-nav ${mobileMenuOpen ? "student-nav-open" : ""}`} aria-label="Student navigation">
+            {navigation.map(([path, label]) => (
+              <Link
+                key={path}
+                href={studentPath(path)}
+                aria-current={section === path ? "page" : undefined}
+                className={`nav-item ${section === path ? "nav-item-active" : ""}`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
+
+          {/* Main Content Area */}
+          <main id="student-content" className="student-main">
+            {error && <p role="alert" className="error-banner">{error}</p>}
+            {message && <p role="status" className="status-banner">{message}</p>}
+
+            {loading ? (
+              <p role="status">Loading your account...</p>
+            ) : (
+              account && (
+                <>
+                  {/* Account / Active Profile summary lines for backwards compatibility */}
+                  <p>
+                    Signed in as: {account.display_name} ({account.email})
+                  </p>
+                  {navigationProfile && (
+                    <p>
+                      Study Profile:{" "}
+                      {profile?.name ||
+                        profiles.find((p) => p.id === navigationProfile)?.name ||
+                        "Selected in page below"}{" "}
+                      <Link href="/profiles">Change</Link>
+                    </p>
+                  )}
+
+                  {section === "" && (
+                    <StudentHome account={account} onProfileChange={setRememberedProfile} />
+                  )}
+
+                  {section === "profiles" && !profileId && (
+                    <div className="profiles-page-container">
+                      <h1>Your Study Profiles</h1>
+                      <p>{activeProfiles.length} / 3 active Study Profiles</p>
+                      <p className="active-count-label">
+                        <strong>{activeProfiles.length} of 3 profiles</strong> active
+                      </p>
+
+                      <div className="student-profiles">
+                        {profiles.map((p) => {
+                          const isSelected = p.id === navigationProfile;
+                          return (
+                            <article key={p.id} className={`profile-card ${isSelected ? "profile-card-active" : ""}`}>
+                              <h2>{p.name}</h2>
+                              <p>{p.exam_context} / {p.status}</p>
+                              {isSelected ? (
+                                <p className="badge badge-success">Currently selected</p>
+                              ) : (
+                                <p className="text-muted">Available</p>
+                              )}
+                              <div className="profile-card-actions">
+                                {!isSelected && p.status === "active" && (
+                                  <button
+                                    type="button"
+                                    className="button primary"
+                                    disabled={busy}
+                                    onClick={() => handleProfileSelect(p.id)}
+                                  >
+                                    Use this profile
+                                  </button>
+                                )}
+                                <Link href={"/profiles/" + p.id} className="button secondary">
+                                  Manage
+                                </Link>
+                                <Link href={"/profiles/" + p.id} className="open-profile-compat">
+                                  Open
+                                </Link>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+
+                      {!profiles.length && <p>Create your first study profile.</p>}
+
+                      <h2>
+                        {activeProfiles.length < 3 ? "+ Create Profile" : "3 / 3 profiles — Profile limit reached"}
+                      </h2>
+
+                      {activeProfiles.length < 3 && (
+                        <form key="new" onSubmit={saveProfile} className="create-profile-form">
+                          <label>
+                            Profile name
+                            <input name="name" required maxLength={200} disabled={busy} />
+                          </label>
+                          <label>
+                            Exam context
+                            <input
+                              name="exam_context"
+                              required
+                              maxLength={100}
+                              placeholder="For example, NEET"
+                              disabled={busy}
+                            />
+                          </label>
+                          <button disabled={busy} className="button primary">
+                            {busy ? "Please wait..." : "Create profile"}
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
+
+                  {section === "profiles" && (!profileId || profile) && profile && (
+                    <div className="profile-detail-container">
+                      <h1>{profile.name}</h1>
+                      <p>{profile.exam_context} / {profile.status}</p>
+                      {profile.id === navigationProfile && (
+                        <p className="badge badge-success">Currently selected</p>
+                      )}
+
+                      {profile.status !== "archived" && (
+                        <form key={profile.id} onSubmit={saveProfile} className="edit-profile-form">
+                          <label>
+                            Profile name
+                            <input
+                              name="name"
+                              required
+                              maxLength={200}
+                              defaultValue={profile.name}
+                              disabled={busy}
+                            />
+                          </label>
+                          <label>
+                            Exam context
+                            <input
+                              name="exam_context"
+                              required
+                              maxLength={100}
+                              placeholder="For example, NEET"
+                              defaultValue={profile.exam_context}
+                              disabled={busy}
+                            />
+                          </label>
+                          <button disabled={busy} className="button primary">
+                            {busy ? "Saving..." : "Save profile"}
+                          </button>
+                        </form>
+                      )}
+
+                      <div className="profile-management-actions">
+                        {profile.id !== navigationProfile && profile.status === "active" && (
+                          <button
+                            type="button"
+                            className="button primary"
+                            disabled={busy}
+                            onClick={() => handleProfileSelect(profile.id)}
+                          >
+                            Use this profile
+                          </button>
+                        )}
+
+                        {profile.status === "active" && (
+                          <button
+                            type="button"
+                            className="button secondary"
+                            disabled={busy}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  "Archive this study profile? Its history will be retained, and you will free up an active profile slot.",
+                                )
+                              ) {
+                                void perform(async () => {
+                                  setProfile(
+                                    await studentApi<StudyProfile>("profiles/" + profile.id + "/archive", "POST"),
+                                  );
+                                  setMessage("Study Profile archived. History is retained.");
+                                  showToast("Study Profile archived. History is retained.", "info");
+                                  await refreshProfiles();
+                                });
+                              }
+                            }}
+                          >
+                            Archive profile
+                          </button>
+                        )}
+
+                        {profile.status === "archived" && (
+                          <button
+                            type="button"
+                            className="button primary"
+                            disabled={busy || isLimitReached}
+                            onClick={() => {
+                              void perform(async () => {
+                                setProfile(
+                                  await studentApi<StudyProfile>("profiles/" + profile.id + "/restore", "POST"),
+                                );
+                                setMessage("Study Profile restored.");
+                                showToast("Study Profile restored.", "success");
+                                await refreshProfiles();
+                              });
+                            }}
+                          >
+                            Restore profile
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          className="button danger"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                "Permanently delete this profile? Note: if this profile has assessment history, it cannot be deleted and must be archived instead.",
+                              )
+                            ) {
+                              void perform(async () => {
+                                try {
+                                  await studentApi("profiles/" + profile.id, "DELETE");
+                                  setMessage("Study Profile permanently deleted.");
+                                  showToast("Study Profile permanently deleted.", "info");
+                                  await refreshProfiles();
+                                  router.push("/profiles");
+                                } catch (e) {
+                                  const msg = e instanceof Error ? e.message : "Unable to delete profile.";
+                                  setError(msg);
+                                  showToast(msg, "error");
+                                }
+                              });
+                            }
+                          }}
+                        >
+                          Delete profile
+                        </button>
+                      </div>
+
+                      <div className="profile-detail-links">
+                        <p>
+                          <Link href={"/practice/" + profile.id}>Practice &amp; Downloads</Link>
+                        </p>
+                        <p>
+                          <Link href={"/library/" + profile.id}>Browse Library</Link>
+                        </p>
+                        <p>
+                          <Link href={"/history/profile/" + profile.id}>Study Profile History</Link>
+                        </p>
+                        <p>
+                          <Link href="/account">Account &amp; Devices</Link> — profiles sync automatically to your
+                          connected Raspberry Pi.
+                        </p>
+                        <p>
+                          <Link href="/profiles">All profiles</Link>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {section === "analytics" && (
+                    <div className="analytics-section">
+                      <h1>Analytics</h1>
+                      <p>Your performance analytics will appear here.</p>
+                      <p>
+                        Your assessment history is being preserved for future analytics. Detailed metrics have
+                        not yet been enabled.
+                      </p>
+                      <label>
+                        Study Profile
+                        <select
+                          value={analyticsId || ""}
+                          onChange={(e) => router.push("/analytics/" + e.target.value)}
+                        >
+                          <option value="">Choose a study profile</option>
+                          {profiles.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} / {p.exam_context}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {profile && profile.id === analyticsId && !error && (
+                        <div className="analytics-profile-detail">
+                          <p>
+                            Selected Study Profile: {profile.name} / {profile.exam_context}
+                          </p>
+                          <Link href={"/history/profile/" + profile.id}>View History</Link>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {section === "library" && (
+                    <StudentLibrary
+                      personal={false}
+                      initialProfileId={route[1] || navigationProfile}
+                      onProfileChange={handleProfileSelect}
+                    />
+                  )}
+
+                  {section === "practice" && (
+                    <StudentLibrary
+                      personal={true}
+                      initialProfileId={route[1] || navigationProfile}
+                      onProfileChange={handleProfileSelect}
+                    />
+                  )}
+
+                  {section === "institute" && (
+                    <StudentInstitutes
+                      key={route[1] || "institute"}
+                      initialProfileId={route[1] || navigationProfile}
+                    />
+                  )}
+
+                  {section === "history" && <StudentHistory route={route.slice(1)} />}
+
+                  {section === "web-practice" && <BrowserPractice route={route.slice(1)} />}
+
+                  {section === "account" && (
+                    <div className="account-container">
+                      <AccountDevices account={account} />
+                      <button
+                        type="button"
+                        className="button danger"
+                        disabled={busy}
+                        onClick={() =>
+                          void perform(async () => {
+                            await studentApi("auth/logout", "POST");
+                            window.location.replace("/login");
+                          })
+                        }
+                      >
+                        Log out
+                      </button>
+                    </div>
+                  )}
+
+                  {section !== "web-practice" && !navigation.some(([path]) => path === section) && (
+                    <div className="not-found-state">
+                      <h1>Page not found</h1>
+                      <p>The requested page could not be found.</p>
+                      <Link href="/" className="button primary">
+                        Return to Home
+                      </Link>
+                    </div>
+                  )}
+                </>
+              )
+            )}
+          </main>
+        </div>
+      )}
+      <ToastBanner />
+    </div>
+  );
 }

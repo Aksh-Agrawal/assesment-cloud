@@ -407,3 +407,130 @@ code {
 .skip-link { position: absolute; left: 1rem; top: -80px; background: white; padding: 1rem; z-index: 100; }
 .skip-link:focus { top: 1rem; }
 .student-site textarea { min-height: 96px; width: 100%; box-sizing: border-box; background: white; color: #183a30; border: 1px solid #9bad9f; padding: .8rem; }
+
+/* Toast Notification System */
+.toast-container {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 9999;
+  max-width: 440px;
+  width: calc(100vw - 48px);
+  pointer-events: none;
+}
+.toast-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  font-weight: 500;
+  margin-top: 10px;
+  pointer-events: auto;
+  animation: toast-slide-in 0.25s ease-out;
+}
+@keyframes toast-slide-in {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.toast-success { background: #1b694a; color: white; border: 1px solid #144f38; }
+.toast-error { background: #9e342d; color: white; border: 1px solid #7d2923; }
+.toast-warning { background: #946c00; color: white; border: 1px solid #755500; }
+.toast-info { background: #1c4b78; color: white; border: 1px solid #143859; }
+.toast-content { display: flex; align-items: center; gap: 10px; flex: 1; }
+.toast-icon { font-size: 18px; font-weight: bold; }
+.toast-message { margin: 0; line-height: 1.4; color: inherit; }
+.toast-action-btn {
+  background: rgba(255, 255, 255, 0.2);
+  color: white;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+}
+.toast-close-btn {
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 20px;
+  cursor: pointer;
+  padding: 4px 8px;
+  min-height: 48px;
+  min-width: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.toast-close-btn:hover { color: white; }
+
+/* Accessible Modals */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 35, 28, 0.6);
+  backdrop-filter: blur(2px);
+  display: grid;
+  place-items: center;
+  z-index: 9000;
+  padding: 20px;
+}
+.modal-card {
+  background: white;
+  border-radius: 12px;
+  padding: 28px;
+  max-width: 520px;
+  width: 100%;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--line);
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+  flex-wrap: wrap;
+}
+
+/* Badges */
+.badge-sample { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
+.badge-official { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+.badge-custom { background: #f3e8ff; color: #7e22ce; border: 1px solid #e9d5ff; }
+.badge-institute { background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; }
+.badge-status { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+
+/* Pack & Content Cards */
+.content-card, .pack-card, .profile-card {
+  background: white;
+  border: 1px solid #ccd9cf;
+  border-radius: 10px;
+  padding: 20px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.content-card:hover, .pack-card:hover, .profile-card:hover {
+  border-color: #8da495;
+  box-shadow: 0 4px 12px rgba(24, 58, 48, 0.06);
+}
+.profile-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Mobile Nav Drawer */
+@media (max-width: 850px) {
+  .student-header {
+    flex-wrap: wrap;
+  }
+  .student-nav {
+    display: flex;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    white-space: nowrap;
+    padding: 0.8rem 1rem;
+  }
+}
+

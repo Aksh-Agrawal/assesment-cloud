@@ -196,3 +196,55 @@ def test_staff_session_is_not_a_student_session(client):
     }, headers=ORIGIN).status_code == 200
     assert client.get(BASE + "/me").status_code == 401
     assert client.get(BASE + "/profiles").status_code == 401
+
+
+def test_safe_profile_delete_without_history(client):
+    register(client)
+    profile = create(client, "Temp Profile")
+    p_id = profile["id"]
+    # Deleting profile without history succeeds
+    res = client.delete(f"{BASE}/profiles/{p_id}", headers=ORIGIN)
+    assert res.status_code == 200
+    assert res.json()["status"] == "deleted"
+    # Profile no longer in list
+    profiles = client.get(f"{BASE}/profiles").json()
+    assert not any(p["id"] == p_id for p in profiles)
+
+
+def test_delete_profile_with_history_rejected_preferring_archive(client):
+    register(client)
+    profile = create(client, "History Profile")
+    p_id = profile["id"]
+    import uuid
+    from datetime import datetime, timezone
+    with client.app.state.session_factory() as session:
+        att = Attempt(
+            study_profile_id=UUID(p_id),
+            source="web",
+            ownership_state="owned",
+            device_attempt_id=uuid.uuid4(),
+            payload_version=1,
+            profile_id="profile-test",
+            question_set_id="cell",
+            question_set_version=1,
+            marking_correct=4.0,
+            marking_wrong=-1.0,
+            marking_skip=0.0,
+            started_at=datetime.now(timezone.utc),
+            completed_at=datetime.now(timezone.utc),
+            duration_ms=60000,
+            score=4.0,
+            payload_hash="test-hash",
+            created_at=datetime.now(timezone.utc),
+        )
+        session.add(att)
+        session.commit()
+    res = client.delete(f"{BASE}/profiles/{p_id}", headers=ORIGIN)
+    assert res.status_code == 409
+    assert "This profile has assessment history. Archive it instead of permanently deleting it." in res.json()["detail"]
+    archive_res = client.post(f"{BASE}/profiles/{p_id}/archive", headers=ORIGIN)
+    assert archive_res.status_code == 200
+    assert archive_res.json()["status"] == "archived"
+    with client.app.state.session_factory() as session:
+        session.execute(delete(Attempt).where(Attempt.study_profile_id == UUID(p_id)))
+        session.commit()

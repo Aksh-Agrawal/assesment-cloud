@@ -182,3 +182,22 @@ python -m backend.tools.inventory > /secure/phase8-inventory-after.json
 
 Stop on schema drift, count mismatch, privacy failure, missing bytes, duplicate UUIDs,
 /ready failure or failed restore. Follow ROLLBACK.md; do not reset data or stamp revisions.
+
+## Production migration repair — 30 October 2026
+
+Production was at 20261029_04 while readiness expected 20261030_01.
+The Docker command starts Uvicorn only; privileged migrations are an operator
+step because assessment_backend cannot perform DDL on postgres-owned tables.
+Inspected the linear Alembic history and single head, production revision,
+existing delivery constraint, RLS and policies. Rehearsed upgrades locally on
+SQLite and disposable PostgreSQL databases: migration-repair and restricted-role
+permission suites passed (6 tests). Applied the pending delivery-status constraint
+change and its RLS/revoke/grant statements through the privileged Supabase
+migration connector; existing three backend policies were retained. Updated
+Alembic revision in the same migration to 20261030_01.
+
+Verified production revision 20261030_01, delivery RLS enabled, three backend
+policies, SELECT/INSERT/UPDATE allowed, DELETE denied, anon SELECT denied.
+https://startup-cloud.onrender.com/ready returned HTTP 200 with database=ok and
+migration=current. No production database reset or recreation occurred.
+Local PostgreSQL test servers were stopped after verification.

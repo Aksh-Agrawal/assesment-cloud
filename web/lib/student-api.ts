@@ -1,16 +1,82 @@
 import { ApiError } from "./api";
+
 export type StudyProfile = {
-  id: string; account_id: string; name: string; exam_context: string; status: string;
+  id: string;
+  account_id: string;
+  name: string;
+  exam_context: string;
+  status: string;
+  created_at?: string;
+  updated_at?: string;
 };
-export type StudentAccount = { id: string; email: string; display_name: string };
+
+export type StudentAccount = {
+  id: string;
+  email: string;
+  display_name: string;
+  status?: string;
+};
+
+export type Pack = {
+  set_id: string;
+  version: number;
+  title: string;
+  subject: string;
+  chapter: string;
+  question_count: number;
+  size_bytes: number;
+  selection_id?: string | null;
+  availability?: string;
+  platforms?: string[];
+  web_practice?: string;
+  is_sample?: boolean;
+};
+
+export type Delivery = {
+  id: string;
+  link_id: string;
+  status: string;
+  update_available?: boolean;
+  updated_at?: string;
+};
+
+export type Selection = {
+  id: string;
+  set_id: string;
+  pack: Pack | null;
+  deliveries: Delivery[];
+  study_profile_id?: string;
+  version_policy?: string;
+  status?: string;
+};
+
+export type DeviceLink = {
+  link_id: string;
+  status: string;
+  device_name: string;
+  local_profile_id: string;
+};
+
 export async function studentApi<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch('/api/student/' + path, {
-    method, credentials: "same-origin", cache: "no-store",
+    method,
+    credentials: "same-origin",
+    cache: "no-store",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const value = await response.json();
-  if (!response.ok) throw new ApiError(response.status,
-    typeof value.detail === "string" ? value.detail : value.detail?.errors ? value.detail.message + ": " + value.detail.errors.map((e: {path: string; message: string}) => e.path + " " + e.message).join("; ") : value.detail?.message || "Please check your details and try again.");
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      typeof value.detail === "string"
+        ? value.detail
+        : value.detail?.errors
+        ? value.detail.message +
+          ": " +
+          value.detail.errors.map((e: { path: string; message: string }) => e.path + " " + e.message).join("; ")
+        : value.detail?.message || "Please check your details and try again.",
+    );
+  }
   return value as T;
 }
