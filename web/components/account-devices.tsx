@@ -16,6 +16,8 @@ type Device = {
   last_heartbeat_at: string | null;
   sync_health: string | null;
   online: boolean;
+  auto_sync_enabled?: boolean | null;
+  pending_changes?: number;
 };
 
 export default function AccountDevices({ account }: { account: StudentAccount }) {
@@ -215,7 +217,9 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                   <h3>Sync status</h3>
                   <p>Pending attempts: {d.pending_attempts ?? "Not reported"}</p>
                   <p>Last heartbeat: {d.last_heartbeat_at ? new Date(d.last_heartbeat_at).toLocaleString() : "Not reported"}</p>
-                  <p className="sync-health-pill">
+                  <p>{d.pending_changes ? d.pending_changes + " changes pending" : "Up to date"}</p>
+                    <p>Automatic Sync: {d.auto_sync_enabled == null ? "Not reported" : d.auto_sync_enabled ? "On" : "Off"}</p>
+                    <p className="sync-health-pill">
                     {d.sync_health === "OK"
                       ? "Device reports healthy"
                       : d.sync_health

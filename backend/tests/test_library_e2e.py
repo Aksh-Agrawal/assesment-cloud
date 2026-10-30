@@ -110,11 +110,6 @@ def test_real_student_library_to_offline_pi_and_update(tmp_path: Path):
                 assert AssessmentApplication(repo).resume_attempt("p1").set_version == 1
                 assert repo.get_attempt_question_order(attempt.id) == order
                 assert repo.visible_question_sets("p2") == ()
-                assert web.delete("/api/v1/student/profiles/" + profile["id"] + "/library/" +
-                                  selected["id"]).status_code == 200
-                assert refresh_library(repo, content, "p1", result["link_id"]) == ()
-                assert repo.visible_question_sets("p1") == ()
-                assert repo.get_question_set("biology-cell-practice-01", 1) is not None
                 resumed = AssessmentApplication(repo)
                 assert resumed.resume_attempt("p1").set_version == 1
                 resumed.go_to_question(0)
@@ -125,6 +120,11 @@ def test_real_student_library_to_offline_pi_and_update(tmp_path: Path):
                         resumed.next_question()
                 resumed.request_submit()
                 resumed.submit()
+                assert web.delete("/api/v1/student/profiles/" + profile["id"] + "/library/" +
+                                  selected["id"]).status_code == 200
+                assert refresh_library(repo, content, "p1", result["link_id"]) == ()
+                assert repo.visible_question_sets("p1") == ()
+                assert repo.get_question_set("biology-cell-practice-01", 1) is not None
                 payload = build_upload_payload(repo, attempt.id)
                 with SyncApiClient(server.base_url, auth_token=store.load_safe().token) as sync:
                     assert sync.upload_attempt(payload, attempt.id).status_code == 201

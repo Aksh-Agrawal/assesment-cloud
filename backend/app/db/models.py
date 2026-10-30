@@ -44,6 +44,7 @@ class Device(Base):
     pending_attempt_count: Mapped[int | None] = mapped_column(Integer)
     free_storage_bytes: Mapped[int | None] = mapped_column(BigInteger)
     diagnostic_summary: Mapped[str | None] = mapped_column(String(32))
+    auto_sync_enabled: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class PairingSession(Base):
@@ -353,14 +354,21 @@ class ProfileContentDelivery(Base):
     __tablename__ = "profile_content_deliveries"
     __table_args__ = (
         UniqueConstraint("selection_id", "link_id", name="uq_selection_delivery_link"),
-        CheckConstraint("status IN ('queued', 'device_seen', 'downloading', 'downloaded', 'installed', 'failed', 'removed')",
+        CheckConstraint("status IN ('queued', 'device_seen', 'downloading', 'downloaded', 'installed', 'failed', 'removed', 'removal_requested', 'removing')",
                         name="ck_profile_delivery_status"),
+        CheckConstraint("operation IN ('install', 'remove')", name="ck_delivery_operation"),
+        CheckConstraint("revision > 0", name="ck_delivery_revision"),
         Index("ix_profile_delivery_link", "link_id"),
     )
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
     selection_id: Mapped[UUID] = mapped_column(ForeignKey("library_selections.id", ondelete="RESTRICT"))
     link_id: Mapped[UUID] = mapped_column(ForeignKey("profile_device_links.id", ondelete="RESTRICT"))
-    status: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(32))
+    operation: Mapped[str] = mapped_column(String(16), default="install", server_default="install")
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    device_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     acknowledged_pack_id: Mapped[int | None] = mapped_column(ForeignKey("question_packs.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

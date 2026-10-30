@@ -133,16 +133,28 @@ async def create(request: Request, session: DB, account: Student):
 
 @router.get("")
 def list_uploads(session: DB, account: Student):
-    rows = session.scalars(
-        select(QuestionSet).where(
-            QuestionSet.owner_account_id == account.id, QuestionSet.archived.is_(False)
-        )
-    ).all()
-    return [
-        {**pack_view(p), "visibility": "private"}
-        for r in rows
-        if (p := latest(session, r.set_id, account.id)) is not None
-    ]
+    from backend.app.db.models import LibrarySelection, ProfileContentDelivery
+    from backend.app.services.library import selection_view
+    rows = session.scalars(select(QuestionSet).where(QuestionSet.owner_account_id == account.id)).all()
+    result = []
+    for row in rows:
+        selections = session.scalars(select(LibrarySelection).where(
+            LibrarySelection.student_account_id == account.id, LibrarySelection.set_id == row.set_id)).all()
+        pending = any(session.scalar(select(ProfileContentDelivery.id).where(
+            ProfileContentDelivery.selection_id == selection.id,
+            ProfileContentDelivery.operation == "remove", ProfileContentDelivery.status != "removed").limit(1))
+            for selection in selections)
+        if row.archived and not pending:
+            continue
+        pack = latest(session, row.set_id, account.id)
+        if pack is None:
+            pack = session.scalar(select(QuestionPack).where(QuestionPack.set_id == row.set_id)
+                                  .order_by(QuestionPack.version.desc()).limit(1))
+        if pack:
+            result.append({**pack_view(pack), "visibility": "private", "removing": row.archived,
+                           "operations": [selection_view(session, selection) for selection in selections]})
+    return result
+
 
 
 @router.get("/{set_id}")
@@ -178,8 +190,10 @@ async def edit(set_id: str, request: Request, session: DB, account: Student):
 
 
 @router.delete("/{set_id}")
-def archive(set_id: str, session: DB, account: Student):
+def archive(set_id: str, request: Request, session: DB, account: Student):
     row = owned_set(session, account, set_id)
     row.archived = True
+    from backend.app.services.device_operations import archive_selections
+    archive_selections(session, account.id, set_id, request.app.state.clock())
     session.commit()
     return {"status": "archived", "message": "History and immutable versions retained."}

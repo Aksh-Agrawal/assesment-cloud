@@ -158,7 +158,7 @@ def test_phase3_upgrade_preserves_links_and_guards_library_downgrade(tmp_path, d
     from sqlalchemy.engine import make_url
     from sqlalchemy.orm import Session
 
-    from backend.app.db.models import Device, ProfileDeviceLink, StudentAccount, StudyProfile
+    from backend.app.db.models import ProfileDeviceLink, StudentAccount, StudyProfile
 
     url = f"sqlite:///{(tmp_path / 'phase3.db').as_posix()}"
     if dialect == "postgres":
@@ -178,9 +178,15 @@ def test_phase3_upgrade_preserves_links_and_guards_library_downgrade(tmp_path, d
     with Session(engine) as session:
         session.add(StudentAccount(id=account_id, email="phase3@test", display_name="Phase 3",
             status="active", created_at=now, updated_at=now))
-        device = Device(device_id=uuid4(), display_name="Phase 3 Pi", status="active", created_at=now)
-        session.add(device)
-        session.flush()
+        from types import SimpleNamespace
+
+        from sqlalchemy import MetaData, Table
+        # Seed the historical schema through reflection, not the newer ORM columns.
+        historical_devices = Table("devices", MetaData(), autoload_with=engine)
+        identity = uuid4() if dialect == "postgres" else uuid4().hex
+        device = SimpleNamespace(id=session.execute(historical_devices.insert().values(
+            device_id=identity, display_name="Phase 3 Pi", status="active", created_at=now
+        )).inserted_primary_key[0])
         session.add(StudyProfile(id=profile_id, account_id=account_id, name="NEET", exam_context="NEET",
             status="active", created_at=now, updated_at=now))
         session.flush()
@@ -205,7 +211,7 @@ def test_phase3_upgrade_preserves_links_and_guards_library_downgrade(tmp_path, d
         session.query(ProfileDeviceLink).delete()
         session.query(StudyProfile).delete()
         session.query(StudentAccount).delete()
-        session.query(Device).delete()
+        session.execute(historical_devices.delete())
         session.commit()
     command.upgrade(config, "head")
     engine.dispose()

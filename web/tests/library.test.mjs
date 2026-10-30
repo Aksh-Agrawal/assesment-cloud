@@ -108,3 +108,29 @@ test("foreign profile errors clear personal library data and actions", async () 
   assert.ok(h.text(tree).includes("Profile not found"));
   assert.equal(button(h, tree, "Send to Pi"), undefined);
 });
+
+
+test("pending removal survives reload with real state steps and disables conflicting actions", async () => {
+  for (const [status, step] of [["removal_requested", 1], ["device_seen", 2], ["removing", 3], ["failed", 1]]) {
+    const calls = [];
+    const h = harness(true, async (path, method) => {
+      calls.push({ path, method });
+      if (path === "profiles") return [profile];
+      if (path.startsWith("library?")) return { items: [], next_offset: null };
+      if (path.endsWith("/links")) return [{ link_id: "l1", status: "linked", device_name: "Pi" }];
+      return [{ id: "s1", set_id: "cell", status: "removed", pack,
+        deliveries: [{ id: "d1", link_id: "l1", status, operation: "remove" }] }];
+    });
+    const tree = await h.flush();
+    assert.ok(h.text(tree).includes("Removing from Raspberry Pi"));
+    assert.ok(h.text(tree).includes("when the Pi reconnects"));
+    assert.equal(button(h, tree, "Send to Pi"), undefined);
+    assert.equal(button(h, tree, "Remove from My Library"), undefined);
+    assert.equal(h.nodes(tree).find((n) => n?.type === "progress").props.value, step);
+    if (status === "failed") {
+      button(h, tree, "Retry").props.onClick();
+      await h.flush();
+      assert.ok(calls.some((c) => c.path.endsWith("/retry-removal") && c.method === "POST"));
+    }
+  }
+});

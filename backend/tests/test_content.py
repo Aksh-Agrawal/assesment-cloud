@@ -109,3 +109,13 @@ def test_catalog_exposes_multiple_exact_versions(client, auth_headers) -> None:
 def test_storage_path_rejects_traversal_and_absolute_paths(tmp_path, unsafe) -> None:
     with pytest.raises(ValueError):
         resolve_storage_path(tmp_path, unsafe)
+
+
+@pytest.mark.parametrize("subject", ["Mathematics", "Physics", "English", "Computer Science"])
+def test_custom_subject_publish_and_device_catalog(client, auth_headers, subject):
+    data = json.loads(sample_bytes())
+    data["set"]["subject"] = subject
+    publish(client, json.dumps(data).encode())
+    response = client.get("/api/v1/content/catalog", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json()["packs"][0]["subject"] == subject

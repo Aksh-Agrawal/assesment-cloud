@@ -283,8 +283,7 @@ def main():
 
             sample = json.loads(Path("content/sample_biology.json").read_bytes())
             sample["set"]["id"] = set_id
-            # Subjects follow the device contract's Biology/Chemistry enumeration.
-            # A unique chapter scopes cleanup without changing that contract.
+            # A unique chapter scopes cleanup while preserving the sample subject.
             sample["set"]["chapter"] = "smoke-" + run
 
             def publish(version):

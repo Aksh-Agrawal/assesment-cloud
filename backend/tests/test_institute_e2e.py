@@ -189,7 +189,7 @@ def test_institute_group_to_offline_pi_result_and_membership_removal(tmp_path):
                 assert outcome.permanent_failures == 1
                 assert repo.get_attempt_sync_state(late.id).error_kind == "permanent"
                 assert build_upload_payload(repo, late.id) == late_payload
-                assert UIController(repo).sync_label == "Sync attention required"
+                assert UIController(repo).sync_label == "Failed"
                 assert repo.sync_diagnostic_summary()["attention_required"] == 1
                 assert len(web.get(BASE + "/profiles/" + p["id"] + "/history").json()["items"]) == 3
                 assert web_result["institute_assignment_id"] == a["id"]

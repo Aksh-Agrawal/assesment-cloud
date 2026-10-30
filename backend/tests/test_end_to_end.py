@@ -48,7 +48,7 @@ class LocalUvicorn:
 
     def start(self) -> None:
         self.thread.start()
-        for _ in range(100):
+        for _ in range(500):
             if self.server.started:
                 return
             time.sleep(0.02)

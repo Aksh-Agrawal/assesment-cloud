@@ -16,6 +16,7 @@ class Heartbeat(BaseModel):
     installed_pack_count: int = Field(ge=0)
     pending_attempt_count: int = Field(ge=0)
     free_storage_bytes: int = Field(ge=0, le=2**63 - 1)
+    auto_sync_enabled: bool | None = None
     diagnostic_summary: Literal["OK", "DEGRADED", "ACTION_REQUIRED", "ERROR"]
 
 

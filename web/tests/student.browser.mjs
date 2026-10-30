@@ -131,7 +131,7 @@ try {
   const bytes = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/packs/" + deliveredPack.set_id + "/" + deliveredPack.version + "?local_profile_id=cloud-" + profileUrl.split("/").at(-1) + "", { headers: deviceHeaders });
   assert.equal(bytes.status, 200);
   assert.equal((await bytes.arrayBuffer()).byteLength, deliveredPack.size_bytes);
-  for (const [status, label] of [["device_seen", "Device received"], ["downloading", "Downloading"], ["downloaded", "Downloaded - awaiting installation"], ["installed", "Ready on Pi"]]) {
+  for (const [status, label] of [["device_seen", "Device received"], ["downloading", "Downloading"], ["downloaded", "Installing"], ["installed", "Ready on Pi"]]) {
     const acknowledgement = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/status", {
       method: "POST", headers: { ...deviceHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, set_id: deliveredPack.set_id, version: deliveredPack.version, status }),
@@ -142,6 +142,28 @@ try {
   }
   await page.screenshot({ path: join(temporary, "my-library.png"), fullPage: true });
   await page.getByRole("button", { name: "Remove from My Library", exact: true }).click();
+  await page.getByRole("heading", { name: "Removing from Raspberry Pi…", exact: true }).waitFor();
+  // Browser refresh must retain the persistent request while the device is offline.
+  await page.reload();
+  await page.getByRole("heading", { name: "Removing from Raspberry Pi…", exact: true }).waitFor();
+  const operationBase = apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id;
+  const pending = await fetch(operationBase + "/operations?local_profile_id=" + claimedLink.local_profile_id,
+    { headers: deviceHeaders });
+  assert.equal(pending.status, 200);
+  const operation = (await pending.json()).removals[0];
+  for (const [status, label] of [["device_seen", "Device received"], ["removing", "Removing locally"]]) {
+    const ack = await fetch(operationBase + "/operations/" + operation.id + "/status", {
+      method: "POST", headers: { ...deviceHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, revision: operation.revision, status }),
+    });
+    assert.equal(ack.status, 200);
+    await page.getByText(label, { exact: true }).waitFor();
+  }
+  const removed = await fetch(operationBase + "/operations/" + operation.id + "/status", {
+    method: "POST", headers: { ...deviceHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, revision: operation.revision, status: "removed" }),
+  });
+  assert.equal(removed.status, 200);
   await page.getByText("No available packs in your personal library.", { exact: true }).waitFor();
   await page.goto(webOrigin+"/library/"+profileUrl.split("/").at(-1));
   await page.getByRole("button",{name:"My Uploads",exact:true}).click();

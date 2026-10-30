@@ -33,6 +33,9 @@ export type Pack = {
 };
 
 export type Delivery = {
+  operation?: "install" | "remove";
+  revision?: number;
+  last_seen_at?: string | null;
   id: string;
   link_id: string;
   status: string;

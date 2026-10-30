@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from backend.app.api.dependencies import AuthenticatedDevice, authenticate_device
 from backend.app.api.routes.admin import User, required
@@ -159,7 +159,13 @@ def selected_content(profile_id: UUID, session: DB, account: Student):
         )
         .order_by(LibrarySelection.created_at)
     )
-    return [selection_view(session, row) for row in rows]
+    active = list(rows)
+    from backend.app.services.device_operations import pending_removal
+    removed = session.scalars(select(LibrarySelection).where(
+        LibrarySelection.study_profile_id == profile_id, LibrarySelection.student_account_id == account.id,
+        LibrarySelection.status == "removed"))
+    active.extend(row for row in removed if pending_removal(session, row.id))
+    return [selection_view(session, row) for row in active]
 
 
 @router.post(PREFIX, status_code=201)
@@ -190,6 +196,9 @@ def add(profile_id: UUID, body: SelectInput, request: Request, session: DB, acco
         )
         session.add(row)
     else:
+        from backend.app.services.device_operations import pending_removal
+        if pending_removal(session, row.id):
+            raise HTTPException(409, "Removal is still waiting for the Pi")
         row.status, row.updated_at = "active", now
     session.commit()
     return selection_view(session, row)
@@ -199,14 +208,11 @@ def add(profile_id: UUID, body: SelectInput, request: Request, session: DB, acco
 def remove(profile_id: UUID, selection_id: UUID, request: Request, session: DB, account: Student):
     owned(session, account, profile_id)
     row = selection_for(session, account, profile_id, selection_id)
-    row.status, row.updated_at = "removed", request.app.state.clock()
-    session.execute(
-        update(ProfileContentDelivery)
-        .where(ProfileContentDelivery.selection_id == row.id)
-        .values(status="removed", updated_at=row.updated_at)
-    )
+    from backend.app.services.device_operations import request_removal
+    request_removal(session, row, request.app.state.clock())
     session.commit()
-    return {"status": "removed"}
+    return selection_view(session, row)
+
 
 
 class SendInput(BaseModel):
@@ -257,6 +263,10 @@ def send(
         session.add(delivery)
     elif delivery.status in {"failed", "removed"}:
         delivery.status, delivery.updated_at = "queued", now
+        delivery.operation = "install"
+        delivery.revision += 1
+        delivery.error_code = None
+        delivery.completed_at = delivery.device_seen_at = None
         delivery.acknowledged_pack_id = None
     session.commit()
     return selection_view(session, row)
@@ -335,7 +345,7 @@ def acknowledge(
     delivery, pack = delivery_for_pack(session, link, body.set_id, body.version)
     # Serialize retry/late acknowledgements and reject an older version's progress.
     session.refresh(delivery, with_for_update=True)
-    if delivery.status == "removed":
+    if delivery.operation != "install" or delivery.status == "removed":
         raise HTTPException(409, "Selection was removed. Refresh the Library.")
     current = latest(session, body.set_id, link.student_account_id)
     if current is None or current.id != pack.id:
@@ -349,5 +359,92 @@ def acknowledge(
     ):
         delivery.status, delivery.updated_at = body.status, request.app.state.clock()
         delivery.acknowledged_pack_id = pack.id
+        if body.status == "device_seen":
+            delivery.device_seen_at = request.app.state.clock()
+        if body.status == "installed":
+            delivery.completed_at = request.app.state.clock()
     session.commit()
     return {"status": delivery.status}
+
+
+@router.get("/api/v1/profile-content/{link_id}/operations")
+def pending_operations(link_id: UUID, local_profile_id: str, session: DB, device: DeviceActor):
+    import hashlib
+    import json
+
+    link = device_link(session, device, link_id, local_profile_id)
+    rows = session.execute(select(ProfileContentDelivery, LibrarySelection).join(
+        LibrarySelection, LibrarySelection.id == ProfileContentDelivery.selection_id).where(
+        ProfileContentDelivery.link_id == link.id,
+        LibrarySelection.student_account_id == link.student_account_id,
+        LibrarySelection.study_profile_id == link.study_profile_id)).all()
+    removals = [{"id": str(d.id), "revision": d.revision, "set_id": s.set_id,
+                 "status": d.status} for d, s in rows if d.operation == "remove" and d.status != "removed"]
+    packs = session.scalars(latest_packs(link.student_account_id).where(
+        QuestionPack.set_id.in_([s.set_id for d, s in rows if s.status == "active" and d.operation == "install"]))).all()
+    current_ids = {p.set_id: p.id for p in packs}
+    token = hashlib.sha256(json.dumps(sorted((p.set_id, p.version, p.sha256) for p in packs)).encode()).hexdigest()
+    return {"snapshot_token": token, "removals": removals,
+            "installations": [{"set_id": s.set_id, "status": d.status if d.acknowledged_pack_id == current_ids.get(s.set_id) else "queued",
+                               "acknowledged_pack_id": d.acknowledged_pack_id}
+                              for d, s in rows if s.status == "active" and d.operation == "install"]}
+
+
+class RemovalProgress(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    local_profile_id: str = Field(min_length=1, max_length=255)
+    revision: int = Field(ge=1)
+    status: Literal["device_seen", "removing", "removed", "failed"]
+    error_code: Literal["LOCAL_RECONCILIATION_FAILED"] | None = None
+
+
+@router.post("/api/v1/profile-content/{link_id}/operations/{operation_id}/status")
+def removal_progress(link_id: UUID, operation_id: UUID, body: RemovalProgress,
+                     request: Request, session: DB, device: DeviceActor):
+    link = device_link(session, device, link_id, body.local_profile_id)
+    delivery = session.scalar(select(ProfileContentDelivery).where(
+        ProfileContentDelivery.id == operation_id, ProfileContentDelivery.link_id == link.id).with_for_update())
+    if delivery is None:
+        raise HTTPException(404, "Operation not found")
+    if delivery.operation != "remove" or delivery.revision != body.revision:
+        raise HTTPException(409, "Operation has changed")
+    order = {"removal_requested": 0, "device_seen": 1, "removing": 2, "removed": 3}
+    if delivery.status != "removed" and (body.status == "failed" or delivery.status == "failed"
+            or order.get(body.status, -1) >= order.get(delivery.status, -1)):
+        delivery.status = body.status
+        delivery.updated_at = request.app.state.clock()
+        delivery.error_code = body.error_code if body.status == "failed" else None
+        if body.status == "device_seen":
+            delivery.device_seen_at = delivery.updated_at
+        if body.status == "removed":
+            delivery.completed_at = delivery.updated_at
+    session.commit()
+    return {"status": delivery.status}
+
+
+@router.get(PREFIX + "/operations")
+def operation_status(profile_id: UUID, session: DB, account: Student,
+                     ids: str = Query(max_length=4000)):
+    owned(session, account, profile_id)
+    try:
+        requested = {UUID(value) for value in ids.split(",") if value}
+    except ValueError:
+        raise HTTPException(422, "Invalid selection IDs") from None
+    if len(requested) > 100:
+        raise HTTPException(422, "Too many selection IDs")
+    rows = session.scalars(select(LibrarySelection).where(
+        LibrarySelection.id.in_(requested), LibrarySelection.study_profile_id == profile_id,
+        LibrarySelection.student_account_id == account.id))
+    return [selection_view(session, row) for row in rows]
+
+
+@router.post(PREFIX + "/{selection_id}/retry-removal")
+def retry_removal(profile_id: UUID, selection_id: UUID, request: Request, session: DB, account: Student):
+    owned(session, account, profile_id)
+    row = selection_for(session, account, profile_id, selection_id)
+    for d in session.scalars(select(ProfileContentDelivery).where(
+            ProfileContentDelivery.selection_id == row.id, ProfileContentDelivery.operation == "remove",
+            ProfileContentDelivery.status == "failed").with_for_update()):
+        d.status, d.error_code, d.updated_at = "removal_requested", None, request.app.state.clock()
+    session.commit()
+    return selection_view(session, row)

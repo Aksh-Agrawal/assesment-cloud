@@ -173,6 +173,11 @@ def test_workflow_restricted_role_permissions(tmp_path):
                 assert c.execute(text("UPDATE profile_content_deliveries SET status=:state, "
                                       "acknowledged_pack_id=:pack WHERE id=:id RETURNING status"),
                                  {"id": delivery_id, "state": stage, "pack": pack_id}).scalar() == stage
+            c.execute(text("UPDATE profile_content_deliveries SET operation='remove',revision=revision+1 "
+                           "WHERE id=:id"), {"id": delivery_id})
+            for stage in ("removal_requested", "device_seen", "removing", "failed", "removed"):
+                assert c.execute(text("UPDATE profile_content_deliveries SET status=:state WHERE id=:id "
+                                      "RETURNING status"), {"id": delivery_id, "state": stage}).scalar() == stage
             with pytest.raises(DBAPIError):
                 with c.begin_nested():
                     c.execute(text("DELETE FROM profile_content_deliveries WHERE id=:id"), {"id": delivery_id})

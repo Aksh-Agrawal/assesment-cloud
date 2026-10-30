@@ -88,6 +88,7 @@ def eligible_deliveries(link):
         .where(
             ProfileContentDelivery.link_id == link.id,
             ProfileContentDelivery.status != "removed",
+            ProfileContentDelivery.operation == "install",
             LibrarySelection.status == "active",
             LibrarySelection.study_profile_id == link.study_profile_id,
             LibrarySelection.student_account_id == link.student_account_id,
@@ -109,8 +110,10 @@ def delivery_for_pack(session, link, set_id, version):
 
 def selection_view(session, row):
     pack = latest(session, row.set_id, row.student_account_id)
+    if pack is None:
+        pack = session.scalar(select(QuestionPack).where(QuestionPack.set_id == row.set_id).order_by(QuestionPack.version.desc()).limit(1))
     deliveries = []
-    from backend.app.db.models import ProfileDeviceLink
+    from backend.app.db.models import Device, ProfileDeviceLink
 
     for delivery, link in session.execute(
         select(ProfileContentDelivery, ProfileDeviceLink)
@@ -122,8 +125,8 @@ def selection_view(session, row):
         )
     ):
         state = (
-            "removed"
-            if row.status == "removed"
+            delivery.status
+            if delivery.operation == "remove"
             else "revoked"
             if link.status != "active"
             else "unavailable"
@@ -133,8 +136,12 @@ def selection_view(session, row):
             and delivery.acknowledged_pack_id != pack.id
             else delivery.status
         )
-        deliveries.append({"id": delivery.id, "link_id": link.id, "status": state,
-                           "updated_at": delivery.updated_at,
+        device = session.get(Device, link.device_id)
+        deliveries.append({"last_seen_at": device.last_heartbeat_at if device else None,
+                           "id": delivery.id, "link_id": link.id, "status": state,
+                           "updated_at": delivery.updated_at, "operation": delivery.operation,
+                           "revision": delivery.revision, "error_code": delivery.error_code,
+                           "device_seen_at": delivery.device_seen_at, "completed_at": delivery.completed_at,
                            "update_available": bool(pack and delivery.acknowledged_pack_id
                                                     and delivery.acknowledged_pack_id != pack.id)})
     return {

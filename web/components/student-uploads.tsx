@@ -30,6 +30,8 @@ export type Pack = {
 };
 
 export type Upload = {
+  removing?: boolean;
+  operations?: Selection[];
   set_id: string;
   title: string;
   question_count: number;
@@ -223,6 +225,30 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
     }
   }
 
+  const removalGroups = rows.filter((r) => r.removing).flatMap((r) => r.operations || [])
+    .filter((s) => s.deliveries.some((d) => !["removed", "failed"].includes(d.status)))
+    .map((s) => ({ id: s.id, profile: s.study_profile_id }));
+  const removalKey = JSON.stringify(removalGroups);
+  useEffect(() => {
+    const groups = JSON.parse(removalKey) as { id: string; profile: string }[];
+    if (!groups.length || typeof window === "undefined") return;
+    let active = true;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      void Promise.all([...new Set(groups.map((g) => g.profile))].map((profile) =>
+        studentApi<Selection[]>("profiles/" + profile + "/library/operations?ids=" +
+          groups.filter((g) => g.profile === profile).map((g) => g.id).join(","))
+      )).then((results) => {
+        if (!active) return;
+        const updated = results.flat();
+        setRows((previous) => previous.map((r) => ({ ...r, operations: r.operations?.map((s) =>
+          updated.find((u) => u.id === s.id) || s) })).filter((r) => !r.removing ||
+          r.operations?.some((s) => s.deliveries.some((d) => d.status !== "removed"))));
+      }).catch(() => {});
+    }, 3000);
+    return () => { active = false; clearInterval(timer); };
+  }, [removalKey]);
+
   async function handleAddToPractice(setId: string) {
     if (!profileId) {
       setError("Please choose a study profile before adding content to Practice.");
@@ -250,7 +276,7 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
       await studentApi(`uploads/${target.set_id}`, "DELETE");
       setArchiveTarget(null);
       await loadData();
-    }, "Question set archived. Completed history will be retained.");
+    }, "Archive requested. Device removal progress is retained until acknowledgement.");
   }
 
   return (
@@ -509,6 +535,13 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
                     {inPractice && <span className="badge badge-success">✓ In Practice</span>}
                   </div>
                   <h3>{r.title}</h3>
+                  {r.removing && <div role="status">
+                    <strong>Removing from Raspberry Pi…</strong>
+                    <p>Waiting for device acknowledgement. Your completed history is retained.</p>
+                    {r.operations?.flatMap((selection) => selection.deliveries).map((delivery) =>
+                      <p key={delivery.id}>{delivery.status === "removed" ? "Removed from Pi" : delivery.status === "failed" ? "Removal failed — retry in Practice & Downloads" : delivery.status === "removing" ? "Removing locally" : "Waiting for Raspberry Pi"}</p>)}
+                    <Link href={"/practice/" + profileId}>View removal progress</Link>
+                  </div>}
                   <p className="card-desc">Private question set created by your account.</p>
 
                   <div className="card-actions">
@@ -516,7 +549,7 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
                       <button
                         type="button"
                         className="button primary"
-                        disabled={busy || !profileId || addingId === r.set_id}
+                        disabled={busy || r.removing || !profileId || addingId === r.set_id}
                         onClick={() => void handleAddToPractice(r.set_id)}
                       >
                         {addingId === r.set_id ? "Adding…" : "Add to Practice"}
@@ -538,7 +571,7 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
                     <button
                       type="button"
                       className="button secondary"
-                      disabled={busy}
+                      disabled={busy || r.removing}
                       onClick={() =>
                         void performAction(async () => {
                           const detail = await studentApi<Pack>(`uploads/${r.set_id}`);
@@ -554,7 +587,7 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
                     <button
                       type="button"
                       className="button danger"
-                      disabled={busy}
+                      disabled={busy || r.removing}
                       onClick={() => setArchiveTarget(r)}
                     >
                       Archive

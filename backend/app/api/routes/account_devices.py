@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from backend.app.api.dependencies import AuthenticatedDevice, authenticate_device
 from backend.app.api.routes.student import DB, NewProfile, Student, create_profile, profile_view
@@ -14,6 +14,7 @@ from backend.app.db.models import (
     Device,
     DeviceCredential,
     PairingSession,
+    ProfileContentDelivery,
     ProfileDeviceLink,
     StudentAccount,
     StudyProfile,
@@ -164,8 +165,8 @@ def devices(request: Request, session: DB, account: Student):
             "status": d.status,
             "connection_state": connection_state(d),
             "online": bool(
-                d.last_seen_at
-                and (request.app.state.clock() - _aware(d.last_seen_at)).total_seconds() < 180
+                d.last_heartbeat_at
+                and (request.app.state.clock() - _aware(d.last_heartbeat_at)).total_seconds() < 180
             ),
             "last_seen_at": d.last_seen_at,
             "software_version": d.software_version,
@@ -173,6 +174,11 @@ def devices(request: Request, session: DB, account: Student):
             "pending_attempts": d.pending_attempt_count,
             "last_heartbeat_at": d.last_heartbeat_at,
             "sync_health": d.diagnostic_summary,
+            "auto_sync_enabled": d.auto_sync_enabled,
+            "pending_changes": session.scalar(select(func.count()).select_from(ProfileContentDelivery)
+                .join(ProfileDeviceLink, ProfileDeviceLink.id == ProfileContentDelivery.link_id)
+                .where(ProfileDeviceLink.device_id == d.id, ProfileDeviceLink.student_account_id == account.id,
+                       ProfileContentDelivery.status.not_in(("installed", "removed")))),
         }
         for d in session.scalars(
             select(Device)

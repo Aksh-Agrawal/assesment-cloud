@@ -57,6 +57,8 @@ def test_real_student_device_link_restart_and_owned_sync(tmp_path: Path):
                 linked = client.claim(code["code"], PROFILE_ID)
             with Repository(path) as repo:
                 repo.apply_profile_link(PROFILE_ID, linked)
+                repo.cache_profile_library(PROFILE_ID, linked["link_id"],
+                    [{"set_id": "biology-cell-practice-01", "version": 1}])
                 assert repo.get_profile("other").ownership_state == "legacy_unclaimed"
             # Reopen the real SQLite repository before running the existing full assessment flow.
             with Repository(path) as repo:

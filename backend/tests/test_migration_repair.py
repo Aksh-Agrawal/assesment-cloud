@@ -17,7 +17,7 @@ def test_revision_graph_and_readiness_agree():
     script = ScriptDirectory.from_config(Config("backend/alembic.ini"))
     revisions = list(script.walk_revisions())
     assert len({r.revision for r in revisions}) == len(revisions)
-    assert script.get_heads() == [ALEMBIC_HEAD] == ["20261030_01"]
+    assert script.get_heads() == [ALEMBIC_HEAD] == ["94bde2efcab6"]
     assert script.get_revision("20261029_04").down_revision == "20261029_03"
 
 
@@ -152,7 +152,7 @@ def test_pending_upgrade_preserves_existing_data(tmp_path: Path, dialect, start)
         with engine.connect() as connection:
             assert (
                 connection.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
-                == "20261030_01"
+                == "94bde2efcab6"
             )
             inspector = sa.inspect(connection)
             assert inspector.has_table("account_device_links")
