@@ -144,6 +144,9 @@ def test_new_account_device_samples_private_upload_offline_resume_history(tmp_pa
                         == "INSTALLED"
                     )
                     assert repo.visible_question_sets(data["profiles"][1]["local_profile_id"]) == ()
+                delivery_state = web.get(base + "/profiles/" + pid + "/library").json()
+                received = next(s for s in delivery_state if s["set_id"] == set_id)
+                assert received["deliveries"][0]["status"] == "installed"
                 # Assessment has no HTTP client. Reopen to prove offline resume.
                 with Repository(path) as repo:
                     app = AssessmentApplication(repo)

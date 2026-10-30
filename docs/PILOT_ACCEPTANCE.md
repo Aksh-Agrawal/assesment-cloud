@@ -1,4 +1,78 @@
-# Phase 8 pilot acceptance evidence � 29 October 2026
+## Production migration repair — 29 October 2026
+
+Root cause: deployed workflow backend expects `20261029_04`; production remained at
+`20261029_03`. `/ready` reads the single Alembic revision and compares it with
+`ALEMBIC_HEAD = "20261029_04"`. The Docker entrypoint starts Uvicorn without migrations.
+Database connectivity and liveness were healthy. No readiness code change was needed.
+
+Initial Git state: clean, master, commit `7bdcfba83e3d3683ae7ec8e0e1f34e7948a89e61`,
+matching origin/master. All twelve migration files were inspected: one linear chain,
+one head, no duplicates, wrong parents or missing links. Hosted and local OpenAPI matched
+exactly (107 paths). This verifies the API contract, not the deployed container hash.
+
+Only pending migration: `20261029_04_student_workflow.py`, parent `20261029_03`.
+Additive changes: account_device_links with restrictive ownership foreign keys, UUID key,
+state/timestamps and two active-only uniqueness indexes; question_sets.owner_account_id
+(nullable restrictive FK) and archived (false default). No demo seeding or resource-type
+change. Existing profiles, attempts, packs and ownership are not reassigned or deleted.
+
+Local tests: six passed. Fresh -> head and 20261029_03 -> head on SQLite/PostgreSQL,
+repeat/no-op, exact seeded data preservation, graph/readiness agreement and restricted-role
+RLS/grants tests. Evidence: artifacts/migration-repair-local.txt. No backup was required,
+created or attempted, per the user's explicit instruction for this repair.
+
+Production target verified: Supabase project `zauazasjyylluogrxkjw`, assessment-cloud,
+ap-south-1. Runtime assessment_backend lacks CREATE/table ownership; it was not elevated.
+The user enabled Supabase; its postgres operator applied Alembic-generated SQL once:
+
+```sh
+python -m alembic -c backend/alembic.ini upgrade 20261029_03:20261029_04 --sql
+```
+
+Supabase migration: `20261029091611`, `alembic_20261029_04_student_workflow`.
+This executed the actual migration DDL and Alembic-generated conditional version update
+in the same transaction. No stamp or independent version-table edit was used.
+SQL SHA-256: `F37B64AE2060E6DC7233004B8CEB5B8C0B1A81EB46D8C236D6E61A27DB703707`.
+
+RLS: enabled on new table; PUBLIC has no grants; anon/authenticated blocked.
+assessment_backend: SELECT/INSERT/UPDATE only, with separate operation-specific policies;
+DELETE/TRUNCATE/REFERENCES/TRIGGER denied. Account updated_at UPDATE grant supports serialized
+profile creation. No new sequence exists. Existing ownership SELECT/INSERT and archive/title
+UPDATE permissions verified. Runtime remains NOSUPERUSER/NOBYPASSRLS.
+
+Production after: Alembic current and heads both `20261029_04 (head)`.
+Backend https://startup-cloud.onrender.com/health: 200, status ok.
+Backend https://startup-cloud.onrender.com/ready: 200, status ready, database ok, migration current.
+Frontend https://startup-cloud-1.onrender.com/health and /ready return catch-all HTML and are
+not backend readiness evidence.
+
+All 32 pre-existing application tables retained identical counts and row fingerprints
+immediately after migration, before intentional hosted validation fixtures. Only aggregate
+counts/checksums were recorded; no row backup was made. New nullable/default columns were
+excluded from old-row fingerprint comparison.
+
+Hosted API checks passed: registration/login/me; profiles 1/2/3 and clean fourth rejection;
+Account & Devices; Pi code request, student preview/confirm, credential claim and automatic
+profile sync; heartbeat/catalogue; private upload preview/save, owner catalogue/selections;
+browser practice/save/submit/history; private Pi download with size/hash/schema validation,
+offline practice/resume and idempotent attempt upload; institute/work and analytics placeholder;
+foreign profile/upload/history/device ownership rejection; existing admin login/content read,
+new validation content upload/validate/publish/read and device-specific assignment/download.
+No global demo seed or public library publication was made. Explicitly labeled validation
+accounts/profiles/devices/content/results remain retained. No physical Pi changes occurred.
+
+Browser check: PASS. Hosted profile-limit UI, manual MCQ preview/private save, Account &
+Devices, Practice & Downloads, History, Institute and Analytics loaded without nonempty
+application errors. Earlier test-fixture issues (required explanation, heading encoding,
+empty Next.js alert region) were corrected without changing application/validator logic.
+
+No migration source fix, application deployment, commit, push, data reset, truncate, drop or
+production schema recreation was performed. This resolves migration readiness, not physical
+Pi acceptance. Earlier evidence below is historical and superseded where stated above.
+
+---
+
+# Phase 8 pilot acceptance evidence — 29 October 2026
 
 Final gate: NOT READY FOR PILOT SIGN-OFF. Physical and actual hosted application
 acceptance are mandatory. Local test success must never be reported as physical evidence.

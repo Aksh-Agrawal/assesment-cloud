@@ -129,10 +129,14 @@ def selection_view(session, row):
             else "unavailable"
             if pack is None
             else "queued"
-            if delivery.status == "downloaded" and delivery.acknowledged_pack_id != pack.id
+            if delivery.status in {"device_seen", "downloading", "downloaded", "installed"}
+            and delivery.acknowledged_pack_id != pack.id
             else delivery.status
         )
-        deliveries.append({"id": delivery.id, "link_id": link.id, "status": state})
+        deliveries.append({"id": delivery.id, "link_id": link.id, "status": state,
+                           "updated_at": delivery.updated_at,
+                           "update_available": bool(pack and delivery.acknowledged_pack_id
+                                                    and delivery.acknowledged_pack_id != pack.id)})
     return {
         "id": row.id,
         "study_profile_id": row.study_profile_id,

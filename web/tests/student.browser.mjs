@@ -27,6 +27,23 @@ async function ready(url) {
   }
   throw new Error("Server did not become ready: " + url);
 }
+async function assertPageUsable(page) {
+  const failures = await page.evaluate(() => {
+    const visible = el => !!el.getClientRects().length;
+    const problems = [];
+    for (const el of document.querySelectorAll('main input, main select, main textarea')) {
+      if (visible(el) && el.type !== 'hidden' && !el.labels?.length && !el.getAttribute('aria-label')) problems.push('Unlabelled form control');
+    }
+    for (const el of document.querySelectorAll('main button')) {
+      if (!visible(el)) continue;
+      if (!(el.textContent.trim() || el.getAttribute('aria-label'))) problems.push('Unlabelled button');
+      if (el.getBoundingClientRect().height < 48) problems.push('Button below 48px');
+    }
+    if (document.documentElement.scrollWidth > window.innerWidth) problems.push('Page overflows viewport');
+    return problems;
+  });
+  assert.deepEqual(failures, [], page.url());
+}
 try {
   await ready(apiOrigin + "/health"); await ready(webOrigin + "/login");
   browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge" });
@@ -47,6 +64,7 @@ try {
   await page.getByRole("button", { name: "Create profile", exact: true }).click();
   await page.waitForURL(/\/profiles\/[a-f0-9-]+$/);
   const profileUrl = page.url();
+  await assertPageUsable(page);
   const intentResponse = await fetch(apiOrigin + "/api/v1/pairing/request", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({device_id:crypto.randomUUID(),device_name:"Assessment Pi"})});
   assert.equal(intentResponse.status,201);
   const intent=await intentResponse.json();
@@ -56,6 +74,7 @@ try {
   await page.getByRole("dialog",{name:"Confirm device connection"}).waitFor();
   await page.getByRole("button",{name:"Connect",exact:true}).click();
   await page.getByRole("button",{name:"Disconnect Device",exact:true}).waitFor();
+  await assertPageUsable(page);
   const claim=await fetch(apiOrigin+"/api/v1/pairing/"+intent.session_id+"/claim",{method:"POST",headers:{"X-Pairing-Claim":intent.claim_secret}});
   assert.equal(claim.status,200);
   const credential=(await claim.json()).credential;
@@ -68,12 +87,15 @@ try {
     "from fastapi.testclient import TestClient",
     "from backend.app.main import create_app",
     "from backend.app.config import Settings",
+    "from backend.tools.seed_demo_library import seed",
     "from backend.app.db.models import AdminUser",
     "from backend.app.services.auth import password_hash",
     "app=create_app(Settings.from_environment())",
     "with TestClient(app) as c:",
     " with app.state.session_factory() as s:",
     "  s.add(AdminUser(email='browser-staff@test',role='admin',password_hash=password_hash('browser-staff-password'))); s.commit()",
+    " with app.state.session_factory() as s:",
+    "  seed(s, app.state.storage)",
     " c.headers['Origin']=os.environ['WEB_ORIGIN']",
     " assert c.post('/api/v1/admin/auth/login',json={'email':'browser-staff@test','password':'browser-staff-password'}).status_code==200",
     " row=c.post('/api/v1/admin/content/upload',content=Path('content/sample_biology.json').read_bytes()).json()",
@@ -86,8 +108,12 @@ try {
   assert.equal(publication.status, 0, publication.stderr);
   await page.getByRole("link", { name: "Library", exact: true }).click();
   await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+  await assertPageUsable(page);
+  await page.getByRole("button", {name: "Sample Content", exact: true}).click();
+  for (let n = 1; n <= 4; n++) await page.getByRole("heading", {name: `Sample Set ${n} - Sample / Demo Content`, exact: true}).waitFor();
   await page.getByLabel("Search title").fill("Cell");
   await page.getByRole("button", { name: "Filter library", exact: true }).click();
+  await page.getByRole("heading", { name: /^Cell Practice 1/ }).waitFor();
   await page.getByRole("button", { name: "View details", exact: true }).click();
   await page.getByRole("region", { name: "Pack details", exact: true }).waitFor();
   await page.getByRole("button", { name: "Close details", exact: true }).click();
@@ -95,8 +121,9 @@ try {
   await page.getByText("Added to Practice.", { exact: true }).waitFor();
   await page.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
   await page.getByRole("heading", { name: "Practice & Downloads", exact: true }).waitFor();
+  await assertPageUsable(page);
   await page.getByRole("button", { name: "Send to Pi", exact: true }).click();
-  await page.getByText("Queued", { exact: true }).waitFor();
+  await page.getByText(/^Queued/).waitFor();
   const deviceHeaders = { Authorization: "Bearer " + credential };
   const catalogResponse = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/catalog?local_profile_id=cloud-" + profileUrl.split("/").at(-1) + "", { headers: deviceHeaders });
   assert.equal(catalogResponse.status, 200);
@@ -104,29 +131,34 @@ try {
   const bytes = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/packs/" + deliveredPack.set_id + "/" + deliveredPack.version + "?local_profile_id=cloud-" + profileUrl.split("/").at(-1) + "", { headers: deviceHeaders });
   assert.equal(bytes.status, 200);
   assert.equal((await bytes.arrayBuffer()).byteLength, deliveredPack.size_bytes);
-  const acknowledgement = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/status", {
-    method: "POST", headers: { ...deviceHeaders, "Content-Type": "application/json" },
-    body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, set_id: deliveredPack.set_id, version: deliveredPack.version, status: "downloaded" }),
-  });
-  assert.equal(acknowledgement.status, 200);
-  await page.getByRole("button", { name: "Refresh delivery status", exact: true }).click();
-  await page.getByText("Downloaded", { exact: true }).waitFor();
+  for (const [status, label] of [["device_seen", "Device received"], ["downloading", "Downloading"], ["downloaded", "Downloaded - awaiting installation"], ["installed", "Ready on Pi"]]) {
+    const acknowledgement = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/status", {
+      method: "POST", headers: { ...deviceHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, set_id: deliveredPack.set_id, version: deliveredPack.version, status }),
+    });
+    assert.equal(acknowledgement.status, 200);
+    // No manual refresh: the product must observe device progress itself.
+    await page.getByText(label, { exact: true }).waitFor();
+  }
   await page.screenshot({ path: join(temporary, "my-library.png"), fullPage: true });
   await page.getByRole("button", { name: "Remove from My Library", exact: true }).click();
   await page.getByText("No available packs in your personal library.", { exact: true }).waitFor();
   await page.goto(webOrigin+"/library/"+profileUrl.split("/").at(-1));
   await page.getByRole("button",{name:"My Uploads",exact:true}).click();
   await page.getByRole("button",{name:"Create Question Set",exact:true}).click();
+  await page.getByRole("button", {name: "Add Question", exact: true}).click();
+  await page.getByRole("button", {name: "Remove Question", exact: true}).last().click();
   await page.getByLabel("title",{exact:true}).fill("My Manual Revision");
   await page.getByLabel("chapter",{exact:true}).fill("Cells");
   await page.getByLabel("Question text",{exact:true}).fill("Which option is A?");
   for(const key of ["A","B","C","D"]) await page.getByLabel(key,{exact:true}).fill("Option "+key);
   await page.getByLabel("Explanation",{exact:true}).fill("A is the first option.");
+  await assertPageUsable(page);
   await page.getByRole("button",{name:"Preview",exact:true}).click();
   await page.getByRole("button",{name:"Save private question set",exact:true}).click();
   await page.getByText("Private question set saved.",{exact:true}).waitFor();
   await page.getByRole("heading",{name:"My Manual Revision",exact:true}).waitFor();
-  await page.getByLabel("Upload Question Set — JSON",{exact:true}).setInputFiles(join(root,"content","sample_set_2.json"));
+  await page.getByLabel(/Upload Question Set.*JSON/).setInputFiles(join(root,"content","sample_set_2.json"));
   await page.getByRole("button",{name:"Save private question set",exact:true}).click();
   await page.getByRole("heading",{name:"Sample Set 2 - Sample / Demo Content",exact:true}).waitFor();
   await page.screenshot({path:join(temporary,"private-uploads.png"),fullPage:true});
@@ -148,6 +180,11 @@ try {
   assert.equal(third.status(),201);
   const fourth=await context.request.post(webOrigin+"/api/student/profiles",{headers:{Origin:webOrigin},data:{name:"Fourth",exam_context:"x"}});
   assert.equal(fourth.status(),409);
+  await page.goto(webOrigin + "/");
+  await page.getByRole("combobox").selectOption(jee.id);
+  await page.getByRole("heading", {name: /Home.*JEE/}).waitFor();
+  assert.equal(await page.getByRole("link", {name:"Library",exact:true}).first().getAttribute("href"), "/library/" + jee.id);
+  await page.goto(webOrigin + "/analytics/" + neetId);
   await page.reload();await page.getByLabel(/Study Profile/).selectOption(jee.id);
   await page.getByText("Selected Study Profile: JEE / JEE",{exact:true}).waitFor();
   assert.equal(await page.getByRole("link",{name:"View History",exact:true}).getAttribute("href"),"/history/profile/"+jee.id);
@@ -168,7 +205,22 @@ try {
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Archive profile", exact: true }).click();
   await page.getByText("NEET / archived", { exact: true }).waitFor();
-  await page.screenshot({ path: join(temporary, "profile.png"), fullPage: true });
+  await page.getByRole("button", {name: "Restore profile", exact: true}).click();
+  await page.getByRole("button", {name: "Archive profile", exact: true}).waitFor();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", {name: "Archive profile", exact: true}).click();
+  await page.getByRole("button", {name: "Restore profile", exact: true}).waitFor();
+  await page.getByRole("link", {name: "Profiles", exact: true}).click();
+  await page.getByLabel("Profile name").fill("Replacement");
+  await page.getByLabel("Exam context").fill("Practice");
+  await page.getByRole("button", {name: "Create profile", exact: true}).click();
+  await page.getByRole("heading", {name: "Replacement", exact: true}).waitFor();
+  await page.setViewportSize({width: 390, height: 844});
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await assertPageUsable(page);
+  await page.screenshot({ path: join(temporary, "profile-mobile.png"), fullPage: true });
+  await page.setViewportSize({width: 1280, height: 800});
   const b = await browser.newContext();
   const other = await b.newPage();
   await other.goto(webOrigin + "/register");

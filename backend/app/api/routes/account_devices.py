@@ -109,6 +109,13 @@ def sync_links(session, account, device_id, now):
             StudyProfile.account_id == account.id, StudyProfile.status == "active"
         )
     ).all()
+    active_ids = [profile.id for profile in profiles]
+    session.execute(update(ProfileDeviceLink).where(
+        ProfileDeviceLink.device_id == device_id,
+        ProfileDeviceLink.student_account_id == account.id,
+        ProfileDeviceLink.status == "active",
+        ProfileDeviceLink.study_profile_id.not_in(active_ids),
+    ).values(status="revoked", revoked_at=now, updated_at=now))
     result = []
     for profile in profiles:
         # Cloud-derived local IDs never attach or reinterpret legacy anonymous data.
@@ -138,11 +145,24 @@ def sync_links(session, account, device_id, now):
 
 @router.get("/api/v1/student/devices")
 def devices(request: Request, session: DB, account: Student):
+    def connection_state(device):
+        if device.status != "active":
+            return "revoked"
+        credential = session.scalar(select(DeviceCredential.id).where(
+            DeviceCredential.device_id == device.id, DeviceCredential.status == "active").limit(1))
+        if credential is not None:
+            return "connected"
+        approved = session.scalar(select(PairingSession.id).where(
+            PairingSession.device_id == device.id, PairingSession.status == "approved",
+            PairingSession.expires_at > request.app.state.clock()).limit(1))
+        return "pairing" if approved is not None else "verification_required"
+
     return [
         {
             "id": str(d.device_id),
             "name": d.display_name or "Assessment Pi",
             "status": d.status,
+            "connection_state": connection_state(d),
             "online": bool(
                 d.last_seen_at
                 and (request.app.state.clock() - _aware(d.last_seen_at)).total_seconds() < 180
@@ -150,6 +170,9 @@ def devices(request: Request, session: DB, account: Student):
             "last_seen_at": d.last_seen_at,
             "software_version": d.software_version,
             "downloaded_sets": d.installed_pack_count,
+            "pending_attempts": d.pending_attempt_count,
+            "last_heartbeat_at": d.last_heartbeat_at,
+            "sync_health": d.diagnostic_summary,
         }
         for d in session.scalars(
             select(Device)
@@ -206,7 +229,8 @@ def device_account(request: Request, session: DB, device: DeviceActor):
     _, account = device_owner(session, device)
     profiles = sync_links(session, account, device.database_id, request.app.state.clock())
     count = len(
-        session.scalars(select(StudyProfile.id).where(StudyProfile.account_id == account.id)).all()
+        session.scalars(select(StudyProfile.id).where(
+            StudyProfile.account_id == account.id, StudyProfile.status == "active")).all()
     )
     session.commit()
     return {

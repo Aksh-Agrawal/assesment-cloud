@@ -59,13 +59,18 @@ def pack():
 def test_limit_and_archived_policy(client):
     register(client)
     profiles = [create(client, name) for name in ("NEET", "JEE", "UPSC")]
-    for archived in (False, True):
-        if archived:
-            client.post(BASE + "/profiles/" + profiles[0]["id"] + "/archive", headers=ORIGIN)
-        response = client.post(
-            BASE + "/profiles", headers=ORIGIN, json={"name": "fourth", "exam_context": "test"}
-        )
-        assert response.status_code == 409, response.text
+    response = client.post(BASE + "/profiles", headers=ORIGIN,
+                           json={"name": "fourth", "exam_context": "test"})
+    assert response.status_code == 409
+    archived = BASE + "/profiles/" + profiles[0]["id"]
+    assert client.post(archived + "/archive", headers=ORIGIN).status_code == 200
+    replacement = create(client, "Replacement")
+    assert replacement["status"] == "active"
+    assert client.post(archived + "/restore", headers=ORIGIN).status_code == 409
+    assert client.post(BASE + "/profiles/" + replacement["id"] + "/archive", headers=ORIGIN).status_code == 200
+    restored = client.post(archived + "/restore", headers=ORIGIN)
+    assert restored.status_code == 200 and restored.json()["id"] == profiles[0]["id"]
+    assert len(client.get(BASE + "/profiles").json()) == 4
 
 
 def test_concurrent_profile_creation_never_exceeds_three(client):

@@ -44,7 +44,9 @@ export default function StudentHistory({ route }: { route: string[] }) {
     let active = true;
     if (!attemptId) studentApi<StudyProfile[]>("profiles").then(rows => {
       if (!active) return;
-      setProfiles(rows); setProfileId(initialProfileId || rows[0]?.id || "");
+      setProfiles(rows);
+      const saved = typeof localStorage === "undefined" ? null : localStorage.getItem("study-profile");
+      setProfileId(initialProfileId || rows.find(p => p.id === saved)?.id || rows.find(p => p.status === "active")?.id || rows[0]?.id || "");
     }).catch(e => { if (active) setError(e instanceof Error ? e.message : "Unable to load profiles."); });
     return () => { active = false; };
   }, [attemptId, initialProfileId]);

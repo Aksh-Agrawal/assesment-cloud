@@ -353,7 +353,8 @@ class ProfileContentDelivery(Base):
     __tablename__ = "profile_content_deliveries"
     __table_args__ = (
         UniqueConstraint("selection_id", "link_id", name="uq_selection_delivery_link"),
-        CheckConstraint("status IN ('queued', 'downloaded', 'failed', 'removed')"),
+        CheckConstraint("status IN ('queued', 'device_seen', 'downloading', 'downloaded', 'installed', 'failed', 'removed')",
+                        name="ck_profile_delivery_status"),
         Index("ix_profile_delivery_link", "link_id"),
     )
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)

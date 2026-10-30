@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { studentApi, type StudyProfile } from "@/lib/student-api";
 type Membership = { id: string; institute_name: string; study_profile_id: string; status: string };
 type Work = { assignment_id: string; institute_name: string; title: string; instructions: string; due_at: string | null; set_id: string; version: number; attempts: string[] };
 type Preview = { institute_name: string; profile_name: string; request: string };
 export default function StudentInstitutes({ initialProfileId }: { initialProfileId?: string } = {}) {
+  const router = useRouter();
   const [members, setMembers] = useState<Membership[]>([]);
   const [profiles, setProfiles] = useState<StudyProfile[]>([]);
   const [profileId, setProfileId] = useState(initialProfileId || "");
@@ -18,7 +20,7 @@ export default function StudentInstitutes({ initialProfileId }: { initialProfile
   useEffect(() => {
     let active = true;
     Promise.all([studentApi<Membership[]>("institutes"), studentApi<StudyProfile[]>("profiles")])
-      .then(([m, p]) => { if (active) { setMembers(m); setProfiles(p); setProfileId(old => old || p[0]?.id || ""); } })
+      .then(([m, p]) => { if (active) { setMembers(m); setProfiles(p); const saved = typeof localStorage === "undefined" ? null : localStorage.getItem("study-profile"); setProfileId(old => old || p.find(row => row.id === saved)?.id || p.find(row => row.status === "active")?.id || ""); } })
       .catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [revision]);
@@ -59,7 +61,7 @@ export default function StudentInstitutes({ initialProfileId }: { initialProfile
           await studentApi("institutes/" + m.id, "DELETE"); setRevision(v => v + 1);
         });
       }}>Leave institute</button>}</article>)}
-    <h2>Institute Work</h2><label>Institute study profile<select value={profileId} onChange={e => { setProfileId(e.target.value); setWork([]); }}>
+    <h2>Institute Work</h2><label>Institute study profile<select value={profileId} onChange={e => { setProfileId(e.target.value); setWork([]); router.push("/institute/" + e.target.value); }}>
       <option value="">Choose profile</option>{profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     {!work.length && <p>No available institute assignments for this profile.</p>}
     {work.map(w => <article key={w.assignment_id} className="student-link"><h3>{w.title}</h3><p>{w.institute_name} / Version {w.version}</p>

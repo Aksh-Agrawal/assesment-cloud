@@ -397,4 +397,13 @@ code {
 .practice-result table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
 .practice-result th, .practice-result td { border-bottom: 1px solid #ccd9cf; padding: .6rem; text-align: left; }
 .student-main [role=alert] { overflow-wrap: anywhere; }
+.student-site :focus-visible { outline: 3px solid #174f99; outline-offset: 4px; }
+.student-site a, .student-site button, .student-site input, .student-site select { min-height: 48px; }
+.student-nav a { display: inline-flex; align-items: center; }
+.student-site input, .student-site select { width: 100%; min-width: 0; box-sizing: border-box; }
+.student-main { overflow-wrap: anywhere; }
 @media(max-width:600px) { .student-header { flex-wrap: wrap; gap: .6rem; } .student-main h1 { font-size: 1.8rem; } }
+
+.skip-link { position: absolute; left: 1rem; top: -80px; background: white; padding: 1rem; z-index: 100; }
+.skip-link:focus { top: 1rem; }
+.student-site textarea { min-height: 96px; width: 100%; box-sizing: border-box; background: white; color: #183a30; border: 1px solid #9bad9f; padding: .8rem; }

@@ -38,12 +38,12 @@ function harness(route, api) {
   return {
     destinations, render, nodes,
     text: tree => nodes(tree).filter(x => typeof x === "string").join(" "),
-    async load() { render(); effect(); await new Promise(resolve => setTimeout(resolve, 0)); return render(); },
+    async load() { render(); const oldStorage = globalThis.localStorage; globalThis.localStorage = { getItem() { return null; }, setItem() {} }; effect(); await new Promise(resolve => setTimeout(resolve, 0)); globalThis.localStorage = oldStorage; return render(); },
   };
 }
 const me = { id: "a", email: "a@test", display_name: "Student" };
 test("student home and shell expose student navigation", async () => {
-  const h = harness([], async path => { assert.equal(path, "me"); return me; });
+  const h = harness([], async path => path === "me" ? me : []);
   const text = h.text(await h.load());
   for (const label of ["Profiles", "Library", "History", "Analytics", "Account & Devices"]) assert.ok(text.includes(label));
   assert.doesNotMatch(text, /Global results|Publishing|Release management/);
@@ -66,7 +66,7 @@ test("profile list selects a profile and creation posts no owner ID", async () =
   assert.deepEqual(h.destinations, ["/profiles/new"]);
 });
 test("selected profile loads detail with edit and archive", async () => {
-  const h = harness(["profiles", "p1"], async path => path === "me" ? me :
+  const h = harness(["profiles", "p1"], async path => path === "me" ? me : path === "profiles" ? [] :
     { id: "p1", name: "NEET", exam_context: "NEET", status: "active" });
   const text = h.text(await h.load());
   assert.ok(text.includes("Save profile"));

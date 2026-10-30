@@ -173,9 +173,10 @@ def create_profile(body: NewProfile, request: Request, session: DB, account: Stu
     session.execute(update(StudentAccount).where(StudentAccount.id == account.id)
                     .values(updated_at=request.app.state.clock()))
     count = session.scalar(select(func.count()).select_from(StudyProfile)
-                           .where(StudyProfile.account_id == account.id))
+                           .where(StudyProfile.account_id == account.id,
+                                  StudyProfile.status == "active"))
     if count >= 3:
-        raise HTTPException(409, "Profile limit reached: 3 / 3 profiles (archived profiles count).")
+        raise HTTPException(409, "Profile limit reached: 3 / 3 active Study Profiles.")
     now = request.app.state.clock()
     profile = StudyProfile(
         id=uuid4(),
@@ -215,6 +216,23 @@ def archive(profile_id: UUID, request: Request, session: DB, account: Student):
     profile = owned(session, account, profile_id)
     if profile.status != "archived":
         profile.status = "archived"
+        profile.updated_at = request.app.state.clock()
+        session.commit()
+    return profile_view(profile)
+
+
+@router.post("/profiles/{profile_id}/restore")
+def restore(profile_id: UUID, request: Request, session: DB, account: Student):
+    # Share the same account-row lock as creation, including device requests.
+    session.execute(update(StudentAccount).where(StudentAccount.id == account.id)
+                    .values(updated_at=request.app.state.clock()))
+    profile = owned(session, account, profile_id)
+    if profile.status == "archived":
+        count = session.scalar(select(func.count()).select_from(StudyProfile).where(
+            StudyProfile.account_id == account.id, StudyProfile.status == "active"))
+        if count >= 3:
+            raise HTTPException(409, "Profile limit reached: archive an active Study Profile first.")
+        profile.status = "active"
         profile.updated_at = request.app.state.clock()
         session.commit()
     return profile_view(profile)

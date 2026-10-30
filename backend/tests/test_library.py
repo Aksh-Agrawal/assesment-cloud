@@ -225,3 +225,33 @@ def test_foreign_link_target_and_revoked_link_fail_closed(client, auth_headers):
                          headers=ORIGIN).status_code == 200
     assert client.get("/api/v1/profile-content/" + linked_a["link_id"] + "/catalog",
         params={"local_profile_id": "a-local"}, headers=auth_headers).status_code == 403
+
+
+def test_delivery_stages_persist_and_late_or_old_version_acks_cannot_regress(client, auth_headers):
+    publish(client)
+    register(client)
+    profile = create(client)
+    mapping = link(client, profile)
+    selection = select_pack(client, profile)
+    base = BASE + "/profiles/" + profile["id"] + "/library"
+    send_path = base + "/" + selection["id"] + "/deliveries"
+    body = {"link_id": mapping["link_id"]}
+    assert client.post(send_path, headers=ORIGIN, json=body).status_code == 201
+    endpoint = "/api/v1/profile-content/" + mapping["link_id"] + "/status"
+    ack = {"local_profile_id": "p1", "set_id": selection["set_id"], "version": 1}
+    def status():
+        return client.get(base).json()[0]["deliveries"][0]
+    assert status()["status"] == "queued"
+    for stage in ("device_seen", "downloading", "downloaded", "installed"):
+        response = client.post(endpoint, headers=auth_headers, json={**ack, "status": stage})
+        assert response.status_code == 200, response.text
+        assert status()["status"] == stage
+    for late in ("device_seen", "downloading", "failed"):
+        assert client.post(endpoint, headers=auth_headers, json={**ack, "status": late}).json()["status"] == "installed"
+    assert client.post(send_path, headers=ORIGIN, json=body).json()["deliveries"][0]["status"] == "installed"
+    assert client.post(endpoint, headers=auth_headers, json={**ack, "local_profile_id": "foreign", "status": "installed"}).status_code == 403
+    publish(client, version=2)
+    assert status()["status"] == "queued" and status()["update_available"]
+    assert client.post(endpoint, headers=auth_headers, json={**ack, "status": "installed"}).status_code == 409
+    assert client.post(endpoint, headers=auth_headers, json={**ack, "version": 2, "status": "device_seen"}).status_code == 200
+    assert status()["status"] == "device_seen"

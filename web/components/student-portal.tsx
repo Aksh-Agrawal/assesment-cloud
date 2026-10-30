@@ -21,8 +21,10 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const profileId = section === "profiles" ? route[1] : undefined;
   const analyticsId = section === "analytics" ? route[1] : undefined;
   const authPage = section === "login" || section === "register";
-  const navigationProfile = ["profiles", "library", "practice", "analytics", "institute"].includes(section) ? route[1] :
+  const [rememberedProfile, setRememberedProfile] = useState("");
+  const routeProfile = ["profiles", "library", "practice", "analytics", "institute"].includes(section) ? route[1] :
     section === "history" && route[1] === "profile" ? route[2] : undefined;
+  const navigationProfile = routeProfile || rememberedProfile;
   function studentPath(path: string) {
     if (navigationProfile && ["library", "practice", "analytics", "institute"].includes(path)) return "/" + path + "/" + navigationProfile;
     if (navigationProfile && path === "history") return "/history/profile/" + navigationProfile;
@@ -31,6 +33,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const [account, setAccount] = useState<StudentAccount | null>(null);
   const [profiles, setProfiles] = useState<StudyProfile[]>([]);
   const [profile, setProfile] = useState<StudyProfile | null>(null);
+  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -42,6 +45,13 @@ export default function StudentPortal({ route }: { route: string[] }) {
         if (!active) return;
         setAccount(me);
         if (authPage) { window.location.replace("/profiles"); return; }
+        const available = await studentApi<StudyProfile[]>("profiles");
+        if (!active) return;
+        setProfiles(available);
+        const preferred = routeProfile || localStorage.getItem("study-profile");
+        const selected = available.find(p => p.id === preferred && p.status === "active") || available.find(p => p.status === "active");
+        setRememberedProfile(selected?.id || "");
+        if (selected) localStorage.setItem("study-profile", selected.id);
         if (section === "analytics") {
           setProfile(null); setError("");
           const list = await studentApi<StudyProfile[]>("profiles");
@@ -70,9 +80,9 @@ export default function StudentPortal({ route }: { route: string[] }) {
     }
     void load();
     return () => { active = false; };
-  }, [section, profileId, authPage, analyticsId]);
+  }, [section, profileId, authPage, analyticsId, routeProfile]);
   async function perform(action: () => Promise<void>) {
-    setError(""); setBusy(true);
+    setError(""); setMessage(""); setBusy(true);
     try { await action(); }
     catch (e) {
       if (e instanceof ApiError && e.status === 401 && !authPage) window.location.replace("/login");
@@ -98,15 +108,16 @@ export default function StudentPortal({ route }: { route: string[] }) {
         profile ? "profiles/" + profile.id : "profiles", profile ? "PATCH" : "POST",
         { name: data.get("name"), exam_context: data.get("exam_context") },
       );
+      setMessage(profile ? "Study Profile saved." : "Study Profile created.");
       if (profile) setProfile(saved);
       else router.push("/profiles/" + saved.id);
     });
   }
-  return <div className="student-site">
+  return <div className="student-site"><a className="skip-link" href="#student-content">Skip to content</a>
     <header className="student-header"><Link href="/" className="brand">Assessment</Link>
       <span>Your space to study</span><Link href="/teaching">Institute teaching</Link><Link href="/staff/login">Staff portal</Link>
     </header>
-    {authPage ? <main className="student-main">
+    {authPage ? <main id="student-content" className="student-main">
       <h1>{section === "register" ? "Create your student account" : "Student login"}</h1>
       <p>Keep your study profiles together, wherever you learn.</p>
       {error && <p role="alert">{error}</p>}
@@ -120,21 +131,23 @@ export default function StudentPortal({ route }: { route: string[] }) {
     </main> : <>
       <nav className="student-nav" aria-label="Student navigation">{navigation.map(([path, label]) =>
         <Link key={path} href={studentPath(path)} aria-current={section === path ? "page" : undefined}>{label}</Link>)}</nav>
-      <main className="student-main">
-        {error && <p role="alert">{error}</p>}
+      <main id="student-content" className="student-main">
+        {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
         {loading ? <p role="status">Loading your account...</p> : account && <>
-          {section === "" && <StudentHome account={account} />}
+          <p>Signed in as: {account.display_name} ({account.email})</p>
+          {navigationProfile && <p>Study Profile: {profile?.name || profiles.find(p => p.id === navigationProfile)?.name || "Selected in page below"} <Link href="/profiles">Change</Link></p>}
+          {section === "" && <StudentHome account={account} onProfileChange={setRememberedProfile} />}
           {section === "profiles" && !profileId && <>
-            <h1>Your Study Profiles</h1>
+            <h1>Your Study Profiles</h1><p>{profiles.filter(p => p.status === "active").length} / 3 active Study Profiles</p>
             <div className="student-profiles">{profiles.map(p => <article key={p.id}>
               <h2>{p.name}</h2><p>{p.exam_context} / {p.status}</p><Link href={"/profiles/" + p.id}>Open</Link>
             </article>)}</div>
             {!profiles.length && <p>Create your first study profile.</p>}
-            <h2>{profiles.length < 3 ? "+ Create Profile" : "3 / 3 profiles — Profile limit reached"}</h2>
+            <h2>{profiles.filter(p => p.status === "active").length < 3 ? "+ Create Profile" : "3 / 3 profiles — Profile limit reached"}</h2>
           </>}
           {section === "profiles" && (!profileId || profile) && <>
             {profile && <><h1>{profile.name}</h1><p>{profile.exam_context} / {profile.status}</p></>}
-            {(profile ? profile.status !== "archived" : profiles.length < 3) && <form key={profile?.id || "new"} onSubmit={saveProfile}>
+            {(profile ? profile.status !== "archived" : profiles.filter(p => p.status === "active").length < 3) && <form key={profile?.id || "new"} onSubmit={saveProfile}>
               <label>Profile name<input name="name" required maxLength={200} defaultValue={profile?.name} /></label>
               <label>Exam context<input name="exam_context" required maxLength={100} placeholder="For example, NEET" defaultValue={profile?.exam_context} /></label>
               <button disabled={busy}>{busy ? "Saving..." : profile ? "Save profile" : "Create profile"}</button>
@@ -142,8 +155,13 @@ export default function StudentPortal({ route }: { route: string[] }) {
             {profile?.status === "active" && <button disabled={busy} onClick={() => {
               if (window.confirm("Archive this study profile? Its history will be retained.")) void perform(async () => {
                 setProfile(await studentApi<StudyProfile>("profiles/" + profile.id + "/archive", "POST"));
+                setMessage("Study Profile archived. History is retained.");
               });
             }}>Archive profile</button>}
+            {profile?.status === "archived" && <button disabled={busy} onClick={() => void perform(async () => {
+              setProfile(await studentApi<StudyProfile>("profiles/" + profile.id + "/restore", "POST"));
+              setMessage("Study Profile restored.");
+            })}>Restore profile</button>}
             {profile && <><p><Link href={"/practice/" + profile.id}>Practice & Downloads</Link></p><p><Link href={"/library/" + profile.id}>Browse Library</Link></p><p><Link href={"/history/profile/" + profile.id}>Study Profile History</Link></p><p><Link href="/account">Account &amp; Devices</Link> — profiles sync automatically to your connected Raspberry Pi.</p><p><Link href="/profiles">All profiles</Link></p></>}
           </>}
           {section === "analytics" && <><h1>Analytics</h1><p>Your performance analytics will appear here.</p>

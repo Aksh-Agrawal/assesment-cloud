@@ -35,7 +35,7 @@ function harness(file, props, api) {
     useEffect(fn, deps) { const i = effectCursor++, key = JSON.stringify(deps);
       if (deps === undefined || !(i in dependencies) || dependencies[i] !== key) { dependencies[i] = key; jobs.push(fn); } },
   };
-  const Component = compile(file, { react: hooks, "next/link": { __esModule: true, default: "a" },
+  const Component = compile(file, { react: hooks, "next/navigation": { useRouter: () => ({ push() {} }) }, "next/link": { __esModule: true, default: "a" },
     "next/navigation": { useRouter: () => router }, "@/lib/student-api": { studentApi: api }, "@/lib/api": { api },
     "@/lib/api": { api, ApiError: class extends Error {} }, "@/lib/practice": { ...domain, practiceClock: () => 1000 },
   }).default;
@@ -99,7 +99,7 @@ test("accept membership uses only reviewed enrollment code", async()=>{
 
 test("institute work stays separate and targets assignment-aware existing runner",async()=>{
   const h=harness("../components/student-institutes.tsx",{},async(path)=>{
-    if(path==="profiles")return[{id:"p1",name:"NEET"}];
+    if(path==="profiles")return[{id:"p1",name:"NEET",status:"active"}];
     if(path==="institutes")return[{id:"m1",institute_name:"Academy",study_profile_id:"p1",status:"active"}];
     return[{assignment_id:"a1",institute_name:"Academy",title:"Mock Test",set_id:"cell",version:1,attempts:[],instructions:"Answer all"}];
   });

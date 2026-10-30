@@ -242,7 +242,7 @@ def send(
     delivery = session.scalar(
         select(ProfileContentDelivery).where(
             ProfileContentDelivery.selection_id == row.id, ProfileContentDelivery.link_id == link.id
-        )
+        ).with_for_update()
     )
     now = request.app.state.clock()
     if delivery is None:
@@ -255,8 +255,9 @@ def send(
             updated_at=now,
         )
         session.add(delivery)
-    else:
+    elif delivery.status in {"failed", "removed"}:
         delivery.status, delivery.updated_at = "queued", now
+        delivery.acknowledged_pack_id = None
     session.commit()
     return selection_view(session, row)
 
@@ -323,7 +324,7 @@ class Acknowledge(BaseModel):
     local_profile_id: str = Field(min_length=1, max_length=255)
     set_id: str = Field(min_length=1, max_length=100)
     version: int = Field(ge=1)
-    status: Literal["downloaded", "failed"]
+    status: Literal["device_seen", "downloading", "downloaded", "installed", "failed"]
 
 
 @router.post("/api/v1/profile-content/{link_id}/status")
@@ -332,8 +333,21 @@ def acknowledge(
 ):
     link = device_link(session, device, link_id, body.local_profile_id)
     delivery, pack = delivery_for_pack(session, link, body.set_id, body.version)
-    delivery.status, delivery.updated_at = body.status, request.app.state.clock()
-    if body.status == "downloaded":
+    # Serialize retry/late acknowledgements and reject an older version's progress.
+    session.refresh(delivery, with_for_update=True)
+    if delivery.status == "removed":
+        raise HTTPException(409, "Selection was removed. Refresh the Library.")
+    current = latest(session, body.set_id, link.student_account_id)
+    if current is None or current.id != pack.id:
+        raise HTTPException(409, "Content has changed. Refresh the Library and try again.")
+    order = {"queued": 0, "device_seen": 1, "downloading": 2, "downloaded": 3, "installed": 4}
+    previous = delivery.status if delivery.acknowledged_pack_id == pack.id else "queued"
+    # A late failure/receipt cannot replace a durable installation acknowledgement.
+    if previous != "installed" and (
+        body.status == "failed" or previous == "failed"
+        or order.get(body.status, -1) >= order.get(previous, -1)
+    ):
+        delivery.status, delivery.updated_at = body.status, request.app.state.clock()
         delivery.acknowledged_pack_id = pack.id
     session.commit()
-    return {"status": body.status}
+    return {"status": delivery.status}
