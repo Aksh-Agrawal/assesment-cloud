@@ -7,3 +7,5 @@ sqlalchemy>=2.0,<3
 uvicorn>=0.34,<1
 jsonschema>=4.23,<5
 cryptography>=44,<49
+python-multipart>=0.0.18
+pymupdf>=2.1.0

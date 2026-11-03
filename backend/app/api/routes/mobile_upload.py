@@ -1,0 +1,702 @@
+"""QR-based mobile question upload sessions, status polling, and canonical publishing."""
+
+import json
+import secrets
+from collections import defaultdict
+from datetime import timedelta
+from typing import Annotated, Any
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
+
+from backend.app.api.dependencies import AuthenticatedDevice, authenticate_device
+from backend.app.api.routes.student import DB
+from backend.app.api.routes.uploads import save_pack
+from backend.app.db.models import (
+    AccountDeviceLink,
+    Device,
+    LibrarySelection,
+    MobileUploadSession,
+    ProfileContentDelivery,
+    ProfileDeviceLink,
+    QuestionPack,
+    QuestionSet,
+    SavedLibraryItem,
+    StudentAccount,
+    StudyProfile,
+)
+from backend.app.services.auth import token_hash
+from backend.app.services.library import pack_view
+from backend.app.services.pairing import _aware
+from backend.app.services.pdf_parser import (
+    PdfParseError,
+    ScannedPdfError,
+    parse_pdf_questions,
+)
+from shared.validator import PackValidationError, validate_pack_bytes
+
+router = APIRouter(tags=["mobile upload"])
+DeviceActor = Annotated[AuthenticatedDevice, Depends(authenticate_device)]
+
+# In-memory sliding rate-limiter for session creation and upload validation
+_RATE_LIMITS: dict[str, list[float]] = defaultdict(list)
+MAX_FILE_BYTES = 20 * 1024 * 1024  # 20 MB max file size
+
+
+def _check_rate_limit(key: str, max_calls: int, window_seconds: float, now_ts: float):
+    calls = _RATE_LIMITS[key]
+    cutoff = now_ts - window_seconds
+    _RATE_LIMITS[key] = [t for t in calls if t > cutoff]
+    if len(_RATE_LIMITS[key]) >= max_calls:
+        raise HTTPException(429, "Too many requests. Please wait a moment.")
+    _RATE_LIMITS[key].append(now_ts)
+
+
+class CreateSessionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    local_profile_id: str = Field(min_length=1, max_length=255)
+
+
+class CandidateOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(min_length=1, max_length=1)
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class QuestionInput(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str | None = None
+    question_text: str = Field(min_length=1, max_length=4000)
+    options: list[CandidateOption] = Field(min_length=4, max_length=4)
+    correct_key: str = Field(pattern=r"^[A-Da-d]$")
+    explanation: str | None = Field(default="", max_length=4000)
+
+
+class PublishInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=200)
+    subject: str = Field(min_length=1, max_length=64)
+    chapter: str = Field(min_length=1, max_length=200)
+    questions: list[QuestionInput] = Field(min_length=1, max_length=500)
+    add_to_practice: bool = True
+
+
+class ManualQuestionsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=200)
+    subject: str = Field(default="General Practice", max_length=64)
+    chapter: str = Field(default="Quick Add Practice", max_length=200)
+    questions: list[QuestionInput] = Field(min_length=1, max_length=500)
+
+
+class ResolveCodeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=1, max_length=32)
+
+
+# ==============================================================================
+# Device-facing Endpoints (Authenticated with Pi DeviceCredential)
+# ==============================================================================
+
+
+@router.post("/api/v1/mobile-upload-sessions", status_code=201)
+def create_session(
+    body: CreateSessionInput,
+    request: Request,
+    session: DB,
+    device: DeviceActor,
+):
+    now = request.app.state.clock()
+    now_ts = now.timestamp()
+    _check_rate_limit(f"device_session:{device.database_id}", max_calls=10, window_seconds=60, now_ts=now_ts)
+
+    dev_row = session.get(Device, device.database_id)
+    if dev_row is None or dev_row.status != "active":
+        raise HTTPException(403, {"code": "DEVICE_NOT_ACTIVE", "message": "Device not active"})
+
+    owner = session.scalar(
+        select(AccountDeviceLink).where(
+            AccountDeviceLink.device_id == device.database_id,
+            AccountDeviceLink.status == "active",
+        )
+    )
+    if owner is None:
+        raise HTTPException(
+            403,
+            {"code": "DEVICE_NOT_LINKED", "message": "Connect this device to your student account first"},
+        )
+
+    link = session.scalar(
+        select(ProfileDeviceLink).where(
+            ProfileDeviceLink.device_id == device.database_id,
+            ProfileDeviceLink.local_profile_id == body.local_profile_id,
+            ProfileDeviceLink.student_account_id == owner.account_id,
+            ProfileDeviceLink.status == "active",
+        )
+    )
+    if link is None:
+        raise HTTPException(
+            404,
+            {"code": "PROFILE_LINK_NOT_FOUND", "message": "Active profile link not found for device"},
+        )
+
+    profile = session.scalar(
+        select(StudyProfile).where(
+            StudyProfile.id == link.study_profile_id,
+            StudyProfile.account_id == owner.account_id,
+            StudyProfile.status == "active",
+        )
+    )
+    if profile is None:
+        raise HTTPException(404, {"code": "PROFILE_NOT_ACTIVE", "message": "Study profile is not active"})
+
+    # Supersede older pending sessions for this device and profile
+    session.execute(
+        update(MobileUploadSession)
+        .where(
+            MobileUploadSession.device_id == device.database_id,
+            MobileUploadSession.study_profile_id == profile.id,
+            MobileUploadSession.status.in_(
+                ["creating", "waiting_for_phone", "phone_connected", "uploading", "processing", "needs_review"]
+            ),
+        )
+        .values(status="cancelled", completed_at=now)
+    )
+
+    raw_token = secrets.token_urlsafe(32)
+    t_hash = token_hash(request, "mobile-upload:" + raw_token)
+
+    short_code_raw = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+    short_code = f"{short_code_raw[:4]}-{short_code_raw[4:]}"
+    c_hash = token_hash(request, "mobile-code:" + short_code_raw)
+
+    expires_at = now + timedelta(seconds=600)  # 10 minutes
+
+    row = MobileUploadSession(
+        id=uuid4(),
+        token_hash=t_hash,
+        short_code_hash=c_hash,
+        student_account_id=owner.account_id,
+        study_profile_id=profile.id,
+        device_id=device.database_id,
+        link_id=link.id,
+        status="waiting_for_phone",
+        created_at=now,
+        expires_at=expires_at,
+    )
+    session.add(row)
+    session.commit()
+
+    web_origin = request.app.state.settings.web_origin.rstrip("/")
+    upload_url = f"{web_origin}/quick-add/{raw_token}"
+
+    return {
+        "session_id": str(row.id),
+        "token": raw_token,
+        "upload_url": upload_url,
+        "short_code": short_code,
+        "expires_at": _aware(row.expires_at),
+        "status": row.status.upper(),
+        "profile_name": profile.name,
+    }
+
+
+@router.get("/api/v1/mobile-upload-sessions/{session_id}/status")
+def session_status(
+    session_id: UUID,
+    request: Request,
+    session: DB,
+    device: DeviceActor,
+):
+    row = session.get(MobileUploadSession, session_id)
+    if row is None or row.device_id != device.database_id:
+        raise HTTPException(404, {"code": "SESSION_NOT_FOUND", "message": "Session not found"})
+
+    now = request.app.state.clock()
+    if _aware(row.expires_at) <= now and row.status in [
+        "creating",
+        "waiting_for_phone",
+        "phone_connected",
+        "uploading",
+        "processing",
+        "needs_review",
+    ]:
+        row.status = "expired"
+        session.commit()
+
+    # If syncing to device, check if installed
+    if row.status == "syncing_to_device" and row.result_set_id:
+        delivery = session.scalar(
+            select(ProfileContentDelivery)
+            .join(LibrarySelection, LibrarySelection.id == ProfileContentDelivery.selection_id)
+            .where(
+                LibrarySelection.set_id == row.result_set_id,
+                ProfileContentDelivery.link_id == row.link_id,
+                ProfileContentDelivery.status == "installed",
+            )
+        )
+        if delivery is not None:
+            row.status = "ready"
+            session.commit()
+
+    pack_title = None
+    question_count = None
+    if row.result_set_id:
+        p = session.scalar(
+            select(QuestionPack)
+            .where(QuestionPack.set_id == row.result_set_id)
+            .order_by(QuestionPack.version.desc())
+            .limit(1)
+        )
+        if p:
+            pack_title = p.title
+            question_count = p.question_count
+
+    return {
+        "session_id": str(row.id),
+        "status": row.status.upper(),
+        "expires_at": _aware(row.expires_at),
+        "result_set_id": row.result_set_id,
+        "pack_title": pack_title,
+        "question_count": question_count,
+        "error_code": row.error_code,
+        "error_message": row.error_message,
+    }
+
+
+@router.post("/api/v1/mobile-upload-sessions/{session_id}/cancel")
+def cancel_session(
+    session_id: UUID,
+    request: Request,
+    session: DB,
+    device: DeviceActor,
+):
+    row = session.get(MobileUploadSession, session_id)
+    if row is None or row.device_id != device.database_id:
+        raise HTTPException(404, {"code": "SESSION_NOT_FOUND", "message": "Session not found"})
+
+    if row.status not in ["completed", "syncing_to_device", "ready"]:
+        row.status = "cancelled"
+        row.completed_at = request.app.state.clock()
+        session.commit()
+
+    return {"status": row.status.upper()}
+
+
+# ==============================================================================
+# Mobile Browser Endpoints (Capability Token Authorization)
+# ==============================================================================
+
+
+def _get_active_session_by_token(request: Request, session: DB, token: str) -> MobileUploadSession:
+    t_hash = token_hash(request, "mobile-upload:" + token)
+    row = session.scalar(select(MobileUploadSession).where(MobileUploadSession.token_hash == t_hash))
+    if row is None:
+        raise HTTPException(404, {"code": "INVALID_TOKEN", "message": "Invalid or unknown upload session."})
+
+    now = request.app.state.clock()
+    if _aware(row.expires_at) <= now:
+        if row.status not in ["completed", "syncing_to_device", "ready"]:
+            row.status = "expired"
+            session.commit()
+        raise HTTPException(410, {"code": "SESSION_EXPIRED", "message": "This upload link has expired. Generate a new QR from your Assessment Device."})
+
+    if row.status == "cancelled":
+        raise HTTPException(410, {"code": "SESSION_CANCELLED", "message": "This session was cancelled on the device."})
+
+    return row
+
+
+@router.get("/api/v1/mobile-upload/{token}")
+def get_mobile_context(token: str, request: Request, session: DB):
+    _check_rate_limit(f"token_val:{token[:16]}", max_calls=30, window_seconds=60, now_ts=request.app.state.clock().timestamp())
+    row = _get_active_session_by_token(request, session, token)
+    now = request.app.state.clock()
+
+    if row.status == "waiting_for_phone":
+        row.status = "phone_connected"
+        row.phone_connected_at = now
+        session.commit()
+
+    account = session.get(StudentAccount, row.student_account_id)
+    profile = session.get(StudyProfile, row.study_profile_id)
+
+    default_meta = row.metadata_suggestion or {
+        "title": f"{profile.name} Practice" if profile else "Quick Add Questions",
+        "subject": "General Practice",
+        "chapter": "Imported Questions",
+    }
+
+    return {
+        "status": row.status.upper(),
+        "student_name": account.display_name if account else "Student",
+        "profile_name": profile.name if profile else "Study Profile",
+        "exam_context": profile.exam_context if profile else "",
+        "expires_at": _aware(row.expires_at),
+        "candidate_questions": row.candidate_questions or [],
+        "metadata_suggestion": default_meta,
+        "result_set_id": row.result_set_id,
+        "error_code": row.error_code,
+        "error_message": row.error_message,
+    }
+
+
+@router.post("/api/v1/mobile-upload/{token}/upload")
+async def upload_file(
+    token: str,
+    request: Request,
+    session: DB,
+    file: UploadFile = File(...),
+):
+    row = _get_active_session_by_token(request, session, token)
+    now = request.app.state.clock()
+
+    if row.status in ["syncing_to_device", "ready", "completed"]:
+        raise HTTPException(409, {"code": "ALREADY_COMPLETED", "message": "Questions already added."})
+
+    content_bytes = await file.read()
+    if len(content_bytes) > MAX_FILE_BYTES:
+        raise HTTPException(413, {"code": "FILE_TOO_LARGE", "message": "Uploaded file exceeds 20 MB limit."})
+
+    filename = file.filename or "upload"
+    # Basic server-side MIME / signature validation
+    is_pdf = content_bytes.startswith(b"%PDF-") or filename.lower().endswith(".pdf")
+    is_json = filename.lower().endswith(".json")
+
+    if not is_pdf and not is_json:
+        raise HTTPException(
+            415,
+            {"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Upload a PDF document or a JSON question set."},
+        )
+
+    # Store file in storage backend under temporary mobile namespace
+    safe_name = f"import-{row.id.hex[:12]}-{filename.replace('/', '_').replace('\\', '_')}"
+    storage_key = f"mobile-imports-{row.id.hex[:12]}.bin"
+    try:
+        request.app.state.storage.put(storage_key, content_bytes)
+    except Exception:
+        pass  # Storage failure will not block in-memory processing if ephemeral
+
+    row.status = "processing"
+    row.uploaded_at = now
+    row.processing_started_at = now
+    row.source_filename = filename
+    row.source_file_path = storage_key
+    session.commit()
+
+    profile = session.get(StudyProfile, row.study_profile_id)
+
+    if is_pdf:
+        try:
+            parsed = parse_pdf_questions(content_bytes, fallback_title=filename)
+        except ScannedPdfError as err:
+            row.status = "failed"
+            row.error_code = "SCANNED_PDF_NO_OCR"
+            row.error_message = str(err)
+            session.commit()
+            raise HTTPException(422, {"code": "SCANNED_PDF_NO_OCR", "message": str(err)}) from None
+        except PdfParseError as err:
+            row.status = "failed"
+            row.error_code = "PDF_PARSE_FAILED"
+            row.error_message = str(err)
+            session.commit()
+            raise HTTPException(422, {"code": "PDF_PARSE_FAILED", "message": str(err)}) from None
+
+        candidates = parsed["candidate_questions"]
+        if not candidates:
+            row.status = "failed"
+            row.error_code = "ZERO_QUESTIONS_DETECTED"
+            row.error_message = "No multiple-choice questions with 4 options could be detected in this PDF."
+            session.commit()
+            raise HTTPException(
+                422,
+                {"code": "ZERO_QUESTIONS_DETECTED", "message": row.error_message},
+            )
+
+        row.candidate_questions = candidates
+        row.metadata_suggestion = parsed["metadata"]
+        row.status = "needs_review"
+        session.commit()
+
+        return {
+            "status": "NEEDS_REVIEW",
+            "candidate_questions": candidates,
+            "metadata_suggestion": parsed["metadata"],
+            "warnings": parsed["warnings"],
+        }
+
+    else:
+        # JSON upload
+        try:
+            parsed_data = json.loads(content_bytes.decode("utf-8"))
+        except Exception:
+            raise HTTPException(422, {"code": "INVALID_JSON", "message": "Invalid JSON syntax."})
+
+        # Check if it matches canonical pack structure
+        if "set" in parsed_data and "questions" in parsed_data:
+            cands = []
+            for idx, q in enumerate(parsed_data["questions"]):
+                cands.append(
+                    {
+                        "id": q.get("id") or f"q-{idx + 1}",
+                        "position": idx + 1,
+                        "question_text": q["question_text"],
+                        "options": q["options"],
+                        "correct_key": q.get("correct_key", "A"),
+                        "explanation": q.get("explanation", ""),
+                        "needs_answer": q.get("correct_key") not in ("A", "B", "C", "D"),
+                        "confidence": "high",
+                    }
+                )
+            meta = {
+                "title": parsed_data["set"].get("title", filename),
+                "subject": parsed_data["set"].get("subject", "General Practice"),
+                "chapter": parsed_data["set"].get("chapter", "Imported Questions"),
+                "question_count": len(cands),
+            }
+        else:
+            raise HTTPException(422, {"code": "INVALID_PACK_FORMAT", "message": "JSON must contain 'set' and 'questions'."})
+
+        row.candidate_questions = cands
+        row.metadata_suggestion = meta
+        row.status = "needs_review"
+        session.commit()
+
+        return {
+            "status": "NEEDS_REVIEW",
+            "candidate_questions": cands,
+            "metadata_suggestion": meta,
+            "warnings": [],
+        }
+
+
+@router.post("/api/v1/mobile-upload/{token}/manual")
+def submit_manual_questions(
+    token: str,
+    body: ManualQuestionsInput,
+    request: Request,
+    session: DB,
+):
+    row = _get_active_session_by_token(request, session, token)
+    if row.status in ["syncing_to_device", "ready", "completed"]:
+        raise HTTPException(409, {"code": "ALREADY_COMPLETED", "message": "Questions already added."})
+
+    cands = []
+    for idx, q in enumerate(body.questions):
+        cands.append(
+            {
+                "id": q.id or f"q-{idx + 1}-{uuid4().hex[:6]}",
+                "position": idx + 1,
+                "question_text": q.question_text.strip(),
+                "options": [{"key": opt.key.upper(), "text": opt.text.strip()} for opt in q.options],
+                "correct_key": q.correct_key.upper(),
+                "explanation": q.explanation.strip() if q.explanation else "",
+                "needs_answer": False,
+                "confidence": "high",
+            }
+        )
+
+    meta = {
+        "title": body.title.strip(),
+        "subject": body.subject.strip(),
+        "chapter": body.chapter.strip(),
+        "question_count": len(cands),
+    }
+
+    row.candidate_questions = cands
+    row.metadata_suggestion = meta
+    row.status = "needs_review"
+    session.commit()
+
+    return {"status": "NEEDS_REVIEW", "candidate_questions": cands, "metadata_suggestion": meta}
+
+
+@router.post("/api/v1/mobile-upload/{token}/publish")
+def publish_reviewed_questions(
+    token: str,
+    body: PublishInput,
+    request: Request,
+    session: DB,
+):
+    row = _get_active_session_by_token(request, session, token)
+    now = request.app.state.clock()
+
+    # Idempotency check: if already completed, return existing set
+    if row.status in ["syncing_to_device", "ready", "completed"] and row.result_set_id:
+        p = session.scalar(
+            select(QuestionPack).where(QuestionPack.set_id == row.result_set_id).order_by(QuestionPack.version.desc()).limit(1)
+        )
+        if p:
+            return {
+                "status": row.status.upper(),
+                "set_id": p.set_id,
+                "title": p.title,
+                "question_count": p.question_count,
+                "already_published": True,
+            }
+
+    # Verify answers for all candidate questions
+    for idx, q in enumerate(body.questions):
+        if not q.correct_key or q.correct_key.upper() not in ("A", "B", "C", "D"):
+            raise HTTPException(
+                422,
+                {"code": "MISSING_CORRECT_ANSWER", "message": f"Question {idx + 1} requires a valid correct answer (A, B, C, or D)."},
+            )
+
+    set_id = "student-" + uuid4().hex
+    raw_pack_content = {
+        "schema_version": 1,
+        "set": {
+            "id": set_id,
+            "version": 1,
+            "title": body.title.strip(),
+            "subject": body.subject.strip(),
+            "chapter": body.chapter.strip(),
+            "marking": {"correct": 4, "wrong": -1, "skip": 0},
+        },
+        "questions": [
+            {
+                "id": f"q-{idx + 1}-{uuid4().hex[:8]}",
+                "position": idx + 1,
+                "question_text": q.question_text.strip(),
+                "options": [{"key": opt.key.upper(), "text": opt.text.strip()} for opt in q.options],
+                "correct_key": q.correct_key.upper(),
+                "explanation": q.explanation.strip() if q.explanation else "",
+                "topic": body.chapter.strip(),
+                "difficulty": 1,
+                "media_ref": None,
+            }
+            for idx, q in enumerate(body.questions)
+        ],
+    }
+
+    # Canonical validation
+    pack_bytes = json.dumps(raw_pack_content, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    try:
+        validate_pack_bytes(pack_bytes)
+    except PackValidationError as err:
+        raise HTTPException(
+            422,
+            {
+                "message": "Invalid question set",
+                "errors": [{"code": i.code, "path": i.path, "message": i.message} for i in err.issues],
+            },
+        ) from None
+
+    # Canonical save through uploads.save_pack
+    pack = save_pack(
+        session,
+        request.app.state.storage,
+        raw_pack_content,
+        now,
+        owner_id=row.student_account_id,
+    )
+
+    # 1. Automatically add to "My Library" (saved_library_items)
+    saved_item = session.get(SavedLibraryItem, (row.student_account_id, pack.set_id))
+    if saved_item is None:
+        session.add(
+            SavedLibraryItem(
+                account_id=row.student_account_id,
+                set_id=pack.set_id,
+                status="saved",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+    else:
+        saved_item.status = "saved"
+        saved_item.updated_at = now
+
+    # 2. Add to Practice for the session's StudyProfile and queue delivery for the Pi
+    if body.add_to_practice:
+        selection = session.scalar(
+            select(LibrarySelection)
+            .where(
+                LibrarySelection.study_profile_id == row.study_profile_id,
+                LibrarySelection.student_account_id == row.student_account_id,
+                LibrarySelection.set_id == pack.set_id,
+            )
+            .with_for_update()
+        )
+        if selection is None:
+            selection = LibrarySelection(
+                id=uuid4(),
+                student_account_id=row.student_account_id,
+                study_profile_id=row.study_profile_id,
+                set_id=pack.set_id,
+                version_policy="latest_available",
+                status="active",
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(selection)
+            session.flush()
+        else:
+            selection.status = "active"
+            selection.updated_at = now
+
+        delivery = session.scalar(
+            select(ProfileContentDelivery)
+            .where(
+                ProfileContentDelivery.selection_id == selection.id,
+                ProfileContentDelivery.link_id == row.link_id,
+            )
+            .with_for_update()
+        )
+        if delivery is None:
+            delivery = ProfileContentDelivery(
+                id=uuid4(),
+                selection_id=selection.id,
+                link_id=row.link_id,
+                status="queued",
+                operation="install",
+                revision=1,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(delivery)
+        else:
+            delivery.operation = "install"
+            delivery.status = "queued"
+            delivery.revision += 1
+            delivery.error_code = None
+            delivery.acknowledged_pack_id = None
+            delivery.updated_at = now
+
+    # Mark session as syncing_to_device (completed from phone perspective)
+    row.status = "syncing_to_device"
+    row.result_set_id = pack.set_id
+    row.completed_at = now
+    row.consumed_at = now
+    session.commit()
+
+    return {
+        "status": "SYNCING_TO_DEVICE",
+        "set_id": pack.set_id,
+        "title": pack.title,
+        "question_count": pack.question_count,
+        "already_published": False,
+    }
+
+
+@router.post("/api/v1/mobile-upload/resolve-code")
+def resolve_code(body: ResolveCodeInput, request: Request, session: DB):
+    cleaned = body.code.replace(" ", "").replace("-", "").strip().upper()
+    c_hash = token_hash(request, "mobile-code:" + cleaned)
+    row = session.scalar(select(MobileUploadSession).where(MobileUploadSession.short_code_hash == c_hash))
+    if row is None:
+        raise HTTPException(404, {"code": "CODE_NOT_FOUND", "message": "Code not found or invalid."})
+
+    now = request.app.state.clock()
+    if _aware(row.expires_at) <= now:
+        raise HTTPException(410, {"code": "CODE_EXPIRED", "message": "This code has expired. Generate a new QR on your Assessment Device."})
+
+    # Issue a fresh capability token for this session
+    fresh_token = secrets.token_urlsafe(32)
+    row.token_hash = token_hash(request, "mobile-upload:" + fresh_token)
+    session.commit()
+
+    return {"session_id": str(row.id), "token": fresh_token, "status": row.status.upper()}

@@ -1,0 +1,474 @@
+"""Comprehensive tests for QR mobile quick add sessions, upload, review, and publication."""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pymupdf
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from backend.app.config import Settings
+from backend.app.db.models import (
+    AccountDeviceLink,
+    ContentVersion,
+    Device,
+    DeviceCredential,
+    LibrarySelection,
+    MobileUploadSession,
+    ProfileContentDelivery,
+    ProfileDeviceLink,
+    QuestionPack,
+    QuestionSet,
+    SavedLibraryItem,
+    StudentAccount,
+    StudyProfile,
+)
+from backend.app.main import create_app
+from backend.app.services.pairing import hash_secret
+
+DEVICE_UUID = UUID("22222222-2222-4222-8222-222222222222")
+DEVICE_TOKEN = "device_testdev.secretkey123"
+
+
+def _create_test_pdf(text: str) -> bytes:
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((50, 50), text)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+@pytest.fixture
+def test_setup(tmp_path: Path):
+    db_path = tmp_path / "test_mobile.db"
+    database_url = f"sqlite:///{db_path.as_posix()}"
+    app = create_app(
+        Settings(
+            database_url=database_url,
+            content_storage_path=tmp_path / "content",
+            web_origin="http://localhost:3000",
+        )
+    )
+    from backend.app.db.models import Base
+    Base.metadata.create_all(app.state.engine)
+
+    now = datetime.now(UTC)
+    with app.state.session_factory() as session:
+        # Create student account
+        account = StudentAccount(
+            id=uuid4(),
+            email="student@example.com",
+            display_name="Aksh Test",
+            status="active",
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(account)
+
+        # Create Profile A
+        profile_a = StudyProfile(
+            id=uuid4(),
+            account_id=account.id,
+            name="NEET Target 2026",
+            exam_context="NEET",
+            status="active",
+            created_at=now,
+            updated_at=now,
+        )
+        # Create Profile B (to verify profile isolation)
+        profile_b = StudyProfile(
+            id=uuid4(),
+            account_id=account.id,
+            name="Board Exams",
+            exam_context="CBSE 12",
+            status="active",
+            created_at=now,
+            updated_at=now,
+        )
+        session.add_all([profile_a, profile_b])
+
+        # Create Device & Credential
+        device = Device(
+            device_id=DEVICE_UUID,
+            display_name="Assessment Device",
+            status="active",
+            created_at=now,
+            paired_at=now,
+        )
+        session.add(device)
+        session.flush()
+
+        session.add(
+            DeviceCredential(
+                device_id=device.id,
+                credential_id="testdev",
+                secret_hash=hash_secret("secretkey123"),
+                status="active",
+                created_at=now,
+            )
+        )
+
+        # Link Device to Account
+        session.add(
+            AccountDeviceLink(
+                id=uuid4(),
+                account_id=account.id,
+                device_id=device.id,
+                status="active",
+                created_at=now,
+            )
+        )
+
+        # Link Profile A to Device
+        link_a = ProfileDeviceLink(
+            id=uuid4(),
+            student_account_id=account.id,
+            study_profile_id=profile_a.id,
+            device_id=device.id,
+            local_profile_id="cloud-" + str(profile_a.id),
+            status="active",
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(link_a)
+        session.commit()
+
+        context = {
+            "account_id": account.id,
+            "profile_a_id": profile_a.id,
+            "profile_b_id": profile_b.id,
+            "device_id": device.id,
+            "link_a_id": link_a.id,
+            "local_profile_id": "cloud-" + str(profile_a.id),
+        }
+
+    with TestClient(app) as client:
+        yield client, context, app
+
+    app.state.engine.dispose()
+
+
+def test_session_lifecycle_and_security(test_setup):
+    client, ctx, _ = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+
+    # 1. Create session from Pi
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert "session_id" in data
+    assert "token" in data
+    assert "upload_url" in data
+    assert "short_code" in data
+    assert data["status"] == "WAITING_FOR_PHONE"
+    assert "quick-add/" in data["upload_url"]
+
+    session_id = data["session_id"]
+    token = data["token"]
+    short_code = data["short_code"]
+
+    # 2. Pi polls status -> WAITING_FOR_PHONE
+    poll_resp = client.get(f"/api/v1/mobile-upload-sessions/{session_id}/status", headers=headers)
+    assert poll_resp.status_code == 200
+    assert poll_resp.json()["status"] == "WAITING_FOR_PHONE"
+
+    # 3. Phone opens QR link -> transitions to PHONE_CONNECTED
+    mobile_resp = client.get(f"/api/v1/mobile-upload/{token}")
+    assert mobile_resp.status_code == 200
+    mobile_data = mobile_resp.json()
+    assert mobile_data["status"] == "PHONE_CONNECTED"
+    assert mobile_data["student_name"] == "Aksh Test"
+    assert mobile_data["profile_name"] == "NEET Target 2026"
+    assert "exam_context" in mobile_data
+
+    # 4. Pi polls status again -> PHONE_CONNECTED
+    poll_resp2 = client.get(f"/api/v1/mobile-upload-sessions/{session_id}/status", headers=headers)
+    assert poll_resp2.json()["status"] == "PHONE_CONNECTED"
+
+    # 5. Resolve short code fallback
+    resolve_resp = client.post("/api/v1/mobile-upload/resolve-code", json={"code": short_code})
+    assert resolve_resp.status_code == 200
+    assert resolve_resp.json()["session_id"] == session_id
+
+
+def test_invalid_and_expired_tokens(test_setup):
+    client, ctx, app = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+
+    # Invalid token
+    resp = client.get("/api/v1/mobile-upload/non-existent-token")
+    assert resp.status_code == 404
+
+    # Expired session
+    create_resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    token = create_resp.json()["token"]
+    sess_id = create_resp.json()["session_id"]
+
+    # Manually expire the session in DB
+    with app.state.session_factory() as session:
+        row = session.get(MobileUploadSession, UUID(sess_id))
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=10)
+        session.commit()
+
+    exp_resp = client.get(f"/api/v1/mobile-upload/{token}")
+    assert exp_resp.status_code == 410
+    assert "expired" in exp_resp.json()["detail"]["message"].lower()
+
+
+def test_supersede_prior_sessions(test_setup):
+    client, ctx, _ = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+
+    # First session
+    r1 = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    s1_id = r1.json()["session_id"]
+
+    # Second session supersedes first
+    r2 = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    s2_id = r2.json()["session_id"]
+    assert s1_id != s2_id
+
+    # Check s1 is cancelled
+    s1_status = client.get(f"/api/v1/mobile-upload-sessions/{s1_id}/status", headers=headers)
+    assert s1_status.json()["status"] == "CANCELLED"
+
+
+def test_unauthorized_device_and_profile_isolation(test_setup):
+    client, ctx, app = test_setup
+
+    # 1. Unauthenticated device
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+    )
+    assert resp.status_code == 401
+
+    # 2. Unknown local profile
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": "cloud-unknown-profile"},
+        headers=headers,
+    )
+    assert resp.status_code == 404
+
+
+def test_manual_questions_review_and_publish(test_setup):
+    client, ctx, app = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+
+    # Create session
+    sess = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    ).json()
+    token = sess["token"]
+    session_id = sess["session_id"]
+
+    # Submit manual question
+    manual_payload = {
+        "title": "Quick Genetics Test",
+        "subject": "Biology",
+        "chapter": "Genetics",
+        "questions": [
+            {
+                "question_text": "What is the phenotypic ratio of a monohybrid cross?",
+                "options": [
+                    {"key": "A", "text": "3:1"},
+                    {"key": "B", "text": "1:2:1"},
+                    {"key": "C", "text": "9:3:3:1"},
+                    {"key": "D", "text": "2:1"},
+                ],
+                "correct_key": "A",
+                "explanation": "Mendel's monohybrid F2 generation produces 3 dominant to 1 recessive phenotype.",
+            }
+        ],
+    }
+    m_resp = client.post(f"/api/v1/mobile-upload/{token}/manual", json=manual_payload)
+    assert m_resp.status_code == 200
+    assert m_resp.json()["status"] == "NEEDS_REVIEW"
+
+    # Publish questions
+    pub_payload = {
+        "title": "Quick Genetics Test",
+        "subject": "Biology",
+        "chapter": "Genetics",
+        "questions": manual_payload["questions"],
+        "add_to_practice": True,
+    }
+    pub_resp = client.post(f"/api/v1/mobile-upload/{token}/publish", json=pub_payload)
+    assert pub_resp.status_code == 200
+    pub_data = pub_resp.json()
+    assert pub_data["status"] == "SYNCING_TO_DEVICE"
+    set_id = pub_data["set_id"]
+    assert set_id.startswith("student-")
+    assert pub_data["question_count"] == 1
+
+    # Verify canonical tables in database
+    with app.state.session_factory() as session:
+        # 1. QuestionSet
+        qset = session.get(QuestionSet, set_id)
+        assert qset is not None
+        assert qset.title == "Quick Genetics Test"
+        assert qset.owner_account_id == ctx["account_id"]
+
+        # 2. QuestionPack
+        pack = session.scalar(select(QuestionPack).where(QuestionPack.set_id == set_id))
+        assert pack is not None
+        assert pack.question_count == 1
+        assert pack.is_active is True
+
+        # 3. ContentVersion
+        version = session.scalar(select(ContentVersion).where(ContentVersion.set_id == set_id))
+        assert version is not None
+        assert version.state == "PUBLISHED"
+
+        # 4. My Library (saved_library_items)
+        saved = session.get(SavedLibraryItem, (ctx["account_id"], set_id))
+        assert saved is not None
+        assert saved.status == "saved"
+
+        # 5. Practice for Profile A (library_selections)
+        sel_a = session.scalar(
+            select(LibrarySelection).where(
+                LibrarySelection.study_profile_id == ctx["profile_a_id"],
+                LibrarySelection.set_id == set_id,
+            )
+        )
+        assert sel_a is not None
+        assert sel_a.status == "active"
+
+        # Verify Profile B does NOT receive it
+        sel_b = session.scalar(
+            select(LibrarySelection).where(
+                LibrarySelection.study_profile_id == ctx["profile_b_id"],
+                LibrarySelection.set_id == set_id,
+            )
+        )
+        assert sel_b is None
+
+        # 6. Device Delivery (profile_content_deliveries)
+        delivery = session.scalar(
+            select(ProfileContentDelivery).where(
+                ProfileContentDelivery.selection_id == sel_a.id,
+                ProfileContentDelivery.link_id == ctx["link_a_id"],
+            )
+        )
+        assert delivery is not None
+        assert delivery.status == "queued"
+        assert delivery.operation == "install"
+
+    # Pi polls status -> SYNCING_TO_DEVICE
+    poll_sync = client.get(f"/api/v1/mobile-upload-sessions/{session_id}/status", headers=headers)
+    assert poll_sync.json()["status"] == "SYNCING_TO_DEVICE"
+    assert poll_sync.json()["result_set_id"] == set_id
+
+    # Pi acknowledges delivery as installed
+    with app.state.session_factory() as session:
+        d = session.scalar(select(ProfileContentDelivery).where(ProfileContentDelivery.selection_id == sel_a.id))
+        d.status = "installed"
+        session.commit()
+
+    # Pi polls again -> transitions to READY
+    poll_ready = client.get(f"/api/v1/mobile-upload-sessions/{session_id}/status", headers=headers)
+    assert poll_ready.json()["status"] == "READY"
+
+    # Idempotent re-publish from phone returns same pack without error
+    repub = client.post(f"/api/v1/mobile-upload/{token}/publish", json=pub_payload)
+    assert repub.status_code == 200
+    assert repub.json()["set_id"] == set_id
+    assert repub.json()["already_published"] is True
+
+
+def test_pdf_upload_flow(test_setup):
+    client, ctx, app = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+
+    sess = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    ).json()
+    token = sess["token"]
+
+    pdf_content = """
+Cell Biology Test
+
+1. Which organelle synthesizes proteins?
+(A) Ribosome
+(B) Mitochondria
+(C) Vacuole
+(D) Lysosome
+Answer: A
+Explanation: Ribosomes are the sites of protein translation.
+    """
+    pdf_bytes = _create_test_pdf(pdf_content)
+
+    upload_resp = client.post(
+        f"/api/v1/mobile-upload/{token}/upload",
+        files={"file": ("cell_biology.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert upload_resp.status_code == 200
+    data = upload_resp.json()
+    assert data["status"] == "NEEDS_REVIEW"
+    assert len(data["candidate_questions"]) == 1
+    assert data["candidate_questions"][0]["correct_key"] == "A"
+    assert data["candidate_questions"][0]["needs_answer"] is False
+
+    # Publish
+    pub_payload = {
+        "title": "Cell Biology Test",
+        "subject": "Biology",
+        "chapter": "Cell Structure",
+        "questions": data["candidate_questions"],
+        "add_to_practice": True,
+    }
+    pub_resp = client.post(f"/api/v1/mobile-upload/{token}/publish", json=pub_payload)
+    assert pub_resp.status_code == 200
+    assert pub_resp.json()["status"] == "SYNCING_TO_DEVICE"
+
+
+def test_pdf_upload_scanned_error(test_setup):
+    client, ctx, _ = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+
+    sess = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    ).json()
+    token = sess["token"]
+
+    # Blank page / image PDF
+    doc = pymupdf.open()
+    doc.new_page()
+    scanned_bytes = doc.tobytes()
+    doc.close()
+
+    resp = client.post(
+        f"/api/v1/mobile-upload/{token}/upload",
+        files={"file": ("scanned.pdf", scanned_bytes, "application/pdf")},
+    )
+    assert resp.status_code == 422
+    assert "scanned PDF" in resp.json()["detail"]["message"]
+    assert "OCR processing is not currently available" in resp.json()["detail"]["message"]

@@ -504,6 +504,46 @@ class AssignmentRecipient(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class MobileUploadSession(Base):
+    __tablename__ = "mobile_upload_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["study_profile_id", "student_account_id"],
+            ["study_profiles.id", "study_profiles.account_id"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "status IN ('creating', 'waiting_for_phone', 'phone_connected', 'uploading', 'processing', 'needs_review', 'publishing', 'syncing_to_device', 'ready', 'expired', 'failed', 'cancelled', 'completed')",
+            name="ck_mobile_upload_session_status",
+        ),
+        Index("ix_mobile_upload_device_status", "device_id", "status"),
+        Index("ix_mobile_upload_profile", "study_profile_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    short_code_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
+    student_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    study_profile_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="RESTRICT"), nullable=False)
+    link_id: Mapped[UUID] = mapped_column(ForeignKey("profile_device_links.id", ondelete="RESTRICT"), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="waiting_for_phone", nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    phone_connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    uploaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    result_set_id: Mapped[str | None] = mapped_column(String(100))
+    source_filename: Mapped[str | None] = mapped_column(String(255))
+    source_file_path: Mapped[str | None] = mapped_column(String(500))
+    candidate_questions: Mapped[list | None] = mapped_column(JSON)
+    metadata_suggestion: Mapped[dict | None] = mapped_column(JSON)
+
+
 class AccountDeviceLink(Base):
     """Product ownership, independent of transport credentials; retain revoked history."""
     __tablename__ = "account_device_links"
