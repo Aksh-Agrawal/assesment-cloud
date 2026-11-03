@@ -155,8 +155,8 @@ Security: saved membership table enables RLS; browser roles/PUBLIC have no acces
 the existing restricted backend role gets SELECT/INSERT/UPDATE policies only.
 API ownership predicates continue to enforce account/profile/device isolation.
 
-Production applied: **NO**. No production migration, database reset or re-pairing.
-Run through the existing release migration workflow only when explicitly authorized.
+Production applied: **YES**, after the user's explicit approval on 2026-10-31.
+See `artifacts/content-collection-production/VERIFICATION.md`. No database reset or re-pairing.
 Coordinate cloud/device deployments: old device clients cannot ACK later install
 generations. The updated Pi sends revision fields when provided by cloud catalogue
 metadata and remains compatible with older catalogues that omit those fields.
@@ -225,7 +225,7 @@ It does not substitute for physical Pi deployment testing.
 
 ## FINAL STATUS
 
-Implementation repaired locally; production migration/deployment and physical-Pi
-acceptance are outstanding. No physical end-to-end PASS is claimed.
+Implementation and production migration verified. Physical-Pi acceptance remains
+outstanding. No physical end-to-end PASS is claimed.
 
 CONTENT COLLECTION + RE-ADD RECONCILIATION: FAIL
