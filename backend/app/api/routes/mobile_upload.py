@@ -128,18 +128,34 @@ def create_session(
             {"code": "DEVICE_NOT_LINKED", "message": "Connect this device to your student account first"},
         )
 
-    link = session.scalar(
-        select(ProfileDeviceLink).where(
-            ProfileDeviceLink.device_id == device.database_id,
-            ProfileDeviceLink.local_profile_id == body.local_profile_id,
-            ProfileDeviceLink.student_account_id == owner.account_id,
-            ProfileDeviceLink.status == "active",
+    if body.local_profile_id:
+        link = session.scalar(
+            select(ProfileDeviceLink).where(
+                ProfileDeviceLink.device_id == device.database_id,
+                ProfileDeviceLink.local_profile_id == body.local_profile_id,
+                ProfileDeviceLink.student_account_id == owner.account_id,
+                ProfileDeviceLink.status == "active",
+            )
         )
-    )
+    else:
+        # Fallback to the primary active profile link for this device and owner
+        link = session.scalar(
+            select(ProfileDeviceLink)
+            .where(
+                ProfileDeviceLink.device_id == device.database_id,
+                ProfileDeviceLink.student_account_id == owner.account_id,
+                ProfileDeviceLink.status == "active",
+            )
+            .order_by(ProfileDeviceLink.created_at.asc())
+        )
+
     if link is None:
         raise HTTPException(
             404,
-            {"code": "PROFILE_LINK_NOT_FOUND", "message": "Active profile link not found for device"},
+            {
+                "code": "PROFILE_LINK_NOT_FOUND",
+                "message": "No active study profile linked to this device. Please create or link a profile in Account & Devices.",
+            },
         )
 
     profile = session.scalar(
