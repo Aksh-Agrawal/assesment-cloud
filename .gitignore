@@ -24,3 +24,5 @@ coverage/
 *.key
 backend/runtime/
 artifacts/
+
+tmp/
