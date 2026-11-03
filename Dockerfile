@@ -1,7 +1,8 @@
 FROM python:3.14.5-slim
 WORKDIR /srv/cloud
 COPY backend/requirements.lock backend/requirements.lock
-RUN pip install --no-cache-dir -r backend/requirements.lock
+COPY backend/requirements.txt backend/requirements.txt
+RUN pip install --no-cache-dir -r backend/requirements.lock -r backend/requirements.txt
 COPY backend backend
 COPY shared shared
 COPY schemas schemas
