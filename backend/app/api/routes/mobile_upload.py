@@ -1,6 +1,7 @@
 """QR-based mobile question upload sessions, status polling, and canonical publishing."""
 
 import json
+import logging
 import secrets
 from collections import defaultdict
 from datetime import timedelta
@@ -10,6 +11,9 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError, ProgrammingError
+
+LOGGER = logging.getLogger("assessment.mobile_upload")
 
 from backend.app.api.dependencies import AuthenticatedDevice, authenticate_device
 from backend.app.api.routes.student import DB
@@ -110,7 +114,7 @@ def create_session(
 ):
     now = request.app.state.clock()
     now_ts = now.timestamp()
-    _check_rate_limit(f"device_session:{device.database_id}", max_calls=10, window_seconds=60, now_ts=now_ts)
+    _check_rate_limit(f"device_session:{device.database_id}", max_calls=60, window_seconds=60, now_ts=now_ts)
 
     dev_row = session.get(Device, device.database_id)
     if dev_row is None or dev_row.status != "active":
@@ -125,85 +129,208 @@ def create_session(
     if owner is None:
         raise HTTPException(
             403,
-            {"code": "DEVICE_NOT_LINKED", "message": "Connect this device to your student account first"},
+            {"code": "DEVICE_NOT_LINKED", "message": "Connect this device to your student account first in Account & Devices."},
         )
 
+    account = session.get(StudentAccount, owner.account_id)
+    if account is None or account.status != "active":
+        raise HTTPException(
+            403,
+            {"code": "DEVICE_NOT_LINKED", "message": "Connect this device to your student account first in Account & Devices."},
+        )
+
+    link = None
+    profile = None
+
     if body.local_profile_id:
+        # 1. Direct active link lookup using local_profile_id
         link = session.scalar(
             select(ProfileDeviceLink).where(
                 ProfileDeviceLink.device_id == device.database_id,
                 ProfileDeviceLink.local_profile_id == body.local_profile_id,
                 ProfileDeviceLink.student_account_id == owner.account_id,
                 ProfileDeviceLink.status == "active",
+                ProfileDeviceLink.revoked_at.is_(None),
             )
         )
+        if link:
+            profile = session.scalar(
+                select(StudyProfile).where(
+                    StudyProfile.id == link.study_profile_id,
+                    StudyProfile.account_id == owner.account_id,
+                )
+            )
+            if profile is None or profile.status != "active":
+                raise HTTPException(
+                    404,
+                    {"code": "PROFILE_NOT_ACTIVE", "message": "Study profile is archived or inactive."},
+                )
+        else:
+            # 2. Check if local_profile_id is a UUID or "cloud-<UUID>"
+            candidate_str = body.local_profile_id
+            if candidate_str.startswith("cloud-"):
+                candidate_str = candidate_str[6:]
+            target_uuid = None
+            try:
+                target_uuid = UUID(candidate_str)
+            except (ValueError, TypeError, AttributeError):
+                pass
+
+            if target_uuid:
+                candidate_profile = session.scalar(
+                    select(StudyProfile).where(
+                        StudyProfile.id == target_uuid,
+                        StudyProfile.account_id == owner.account_id,
+                    )
+                )
+                if candidate_profile:
+                    if candidate_profile.status != "active":
+                        raise HTTPException(
+                            404,
+                            {"code": "PROFILE_NOT_ACTIVE", "message": "Study profile is archived or inactive."},
+                        )
+                    # Find active profile-device link for this active profile
+                    link = session.scalar(
+                        select(ProfileDeviceLink).where(
+                            ProfileDeviceLink.device_id == device.database_id,
+                            ProfileDeviceLink.student_account_id == owner.account_id,
+                            ProfileDeviceLink.study_profile_id == candidate_profile.id,
+                            ProfileDeviceLink.status == "active",
+                            ProfileDeviceLink.revoked_at.is_(None),
+                        )
+                    )
+                    if link:
+                        profile = candidate_profile
+
+            # 3. Check historical mapping on this device (e.g. stale legacy local_profile_id)
+            if link is None:
+                historical = session.scalar(
+                    select(ProfileDeviceLink)
+                    .where(
+                        ProfileDeviceLink.device_id == device.database_id,
+                        ProfileDeviceLink.student_account_id == owner.account_id,
+                        ProfileDeviceLink.local_profile_id == body.local_profile_id,
+                    )
+                    .order_by(ProfileDeviceLink.created_at.desc())
+                )
+                if historical:
+                    candidate_profile = session.scalar(
+                        select(StudyProfile).where(
+                            StudyProfile.id == historical.study_profile_id,
+                            StudyProfile.account_id == owner.account_id,
+                        )
+                    )
+                    if candidate_profile:
+                        if candidate_profile.status != "active":
+                            raise HTTPException(
+                                404,
+                                {"code": "PROFILE_NOT_ACTIVE", "message": "Study profile is archived or inactive."},
+                            )
+                        # Reconcile to canonical active link for that study profile
+                        active_link = session.scalar(
+                            select(ProfileDeviceLink).where(
+                                ProfileDeviceLink.device_id == device.database_id,
+                                ProfileDeviceLink.student_account_id == owner.account_id,
+                                ProfileDeviceLink.study_profile_id == candidate_profile.id,
+                                ProfileDeviceLink.status == "active",
+                                ProfileDeviceLink.revoked_at.is_(None),
+                            )
+                        )
+                        if active_link:
+                            link = active_link
+                            profile = candidate_profile
+
     else:
-        # Fallback to the primary active profile link for this device and owner
-        link = session.scalar(
+        # If no local_profile_id provided, resolve if there is a single active profile link
+        active_links = session.scalars(
             select(ProfileDeviceLink)
+            .join(StudyProfile, StudyProfile.id == ProfileDeviceLink.study_profile_id)
             .where(
                 ProfileDeviceLink.device_id == device.database_id,
                 ProfileDeviceLink.student_account_id == owner.account_id,
                 ProfileDeviceLink.status == "active",
+                ProfileDeviceLink.revoked_at.is_(None),
+                StudyProfile.status == "active",
             )
-            .order_by(ProfileDeviceLink.created_at.asc())
-        )
+        ).all()
+        if len(active_links) == 1:
+            link = active_links[0]
+            profile = session.scalar(
+                select(StudyProfile).where(
+                    StudyProfile.id == link.study_profile_id,
+                    StudyProfile.account_id == owner.account_id,
+                    StudyProfile.status == "active",
+                )
+            )
+        elif len(active_links) > 1:
+            raise HTTPException(
+                400,
+                {
+                    "code": "PROFILE_NOT_LINKED",
+                    "message": "Multiple active profiles exist for this device. Please specify an active profile.",
+                },
+            )
 
-    if link is None:
+    if link is None or profile is None:
         raise HTTPException(
             404,
             {
-                "code": "PROFILE_LINK_NOT_FOUND",
-                "message": "No active study profile linked to this device. Please create or link a profile in Account & Devices.",
+                "code": "PROFILE_NOT_LINKED",
+                "message": "Current study profile is not linked to this device. Please link this profile in Account & Devices.",
             },
         )
 
-    profile = session.scalar(
-        select(StudyProfile).where(
-            StudyProfile.id == link.study_profile_id,
-            StudyProfile.account_id == owner.account_id,
-            StudyProfile.status == "active",
+    try:
+        # Supersede older pending sessions for this device and profile
+        session.execute(
+            update(MobileUploadSession)
+            .where(
+                MobileUploadSession.device_id == device.database_id,
+                MobileUploadSession.study_profile_id == profile.id,
+                MobileUploadSession.status.in_(
+                    ["creating", "waiting_for_phone", "phone_connected", "uploading", "processing", "needs_review"]
+                ),
+            )
+            .values(status="cancelled", completed_at=now)
         )
-    )
-    if profile is None:
-        raise HTTPException(404, {"code": "PROFILE_NOT_ACTIVE", "message": "Study profile is not active"})
 
-    # Supersede older pending sessions for this device and profile
-    session.execute(
-        update(MobileUploadSession)
-        .where(
-            MobileUploadSession.device_id == device.database_id,
-            MobileUploadSession.study_profile_id == profile.id,
-            MobileUploadSession.status.in_(
-                ["creating", "waiting_for_phone", "phone_connected", "uploading", "processing", "needs_review"]
-            ),
+        raw_token = secrets.token_urlsafe(32)
+        t_hash = token_hash(request, "mobile-upload:" + raw_token)
+
+        short_code_raw = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+        short_code = f"{short_code_raw[:4]}-{short_code_raw[4:]}"
+        c_hash = token_hash(request, "mobile-code:" + short_code_raw)
+
+        expires_at = now + timedelta(seconds=600)  # 10 minutes
+
+        row = MobileUploadSession(
+            id=uuid4(),
+            token_hash=t_hash,
+            short_code_hash=c_hash,
+            student_account_id=owner.account_id,
+            study_profile_id=profile.id,
+            device_id=device.database_id,
+            link_id=link.id,
+            status="waiting_for_phone",
+            created_at=now,
+            expires_at=expires_at,
         )
-        .values(status="cancelled", completed_at=now)
-    )
-
-    raw_token = secrets.token_urlsafe(32)
-    t_hash = token_hash(request, "mobile-upload:" + raw_token)
-
-    short_code_raw = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
-    short_code = f"{short_code_raw[:4]}-{short_code_raw[4:]}"
-    c_hash = token_hash(request, "mobile-code:" + short_code_raw)
-
-    expires_at = now + timedelta(seconds=600)  # 10 minutes
-
-    row = MobileUploadSession(
-        id=uuid4(),
-        token_hash=t_hash,
-        short_code_hash=c_hash,
-        student_account_id=owner.account_id,
-        study_profile_id=profile.id,
-        device_id=device.database_id,
-        link_id=link.id,
-        status="waiting_for_phone",
-        created_at=now,
-        expires_at=expires_at,
-    )
-    session.add(row)
-    session.commit()
+        session.add(row)
+        session.commit()
+    except (ProgrammingError, OperationalError) as err:
+        session.rollback()
+        LOGGER.error("QR session storage unavailable: %s", err)
+        raise HTTPException(
+            503,
+            {"code": "QR_SESSION_STORAGE_UNAVAILABLE", "message": "QR session storage service is temporarily unavailable."},
+        ) from err
+    except Exception as err:
+        session.rollback()
+        LOGGER.error("Failed to create mobile upload session: %s", err)
+        raise HTTPException(
+            500,
+            {"code": "SESSION_CREATE_FAILED", "message": "Failed to create mobile upload session."},
+        ) from err
 
     web_origin = request.app.state.settings.web_origin.rstrip("/")
     upload_url = f"{web_origin}/quick-add/{raw_token}"

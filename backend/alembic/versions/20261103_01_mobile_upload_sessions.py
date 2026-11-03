@@ -69,6 +69,20 @@ def upgrade():
 
     if op.get_context().dialect.name == "postgresql":
         op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
+        op.execute(f"REVOKE ALL ON public.{table} FROM PUBLIC")
+        for role in ("anon", "authenticated"):
+            op.execute(f"""DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='{role}') THEN
+                REVOKE ALL ON public.{table} FROM {role}; END IF; END $$""")
+        for action, predicate in (
+            ("SELECT", "USING (true)"),
+            ("INSERT", "WITH CHECK (true)"),
+            ("UPDATE", "USING (true) WITH CHECK (true)"),
+            ("DELETE", "USING (true)"),
+        ):
+            op.execute(f"""DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='assessment_backend') THEN
+                GRANT {action} ON public.{table} TO assessment_backend;
+                CREATE POLICY assessment_backend_{action.lower()} ON public.{table}
+                FOR {action} TO assessment_backend {predicate}; END IF; END $$""")
 
 
 def downgrade():

@@ -167,6 +167,11 @@ def create_app(
     @application.exception_handler(SQLAlchemyError)
     async def database_error(request, error):
         logger.error("Database operation unavailable")
+        if request.url.path.startswith(("/api/v1/mobile-upload-sessions", "/api/v1/mobile-upload/")):
+            return JSONResponse(
+                {"detail": {"code": "QR_SESSION_STORAGE_UNAVAILABLE", "message": "QR session storage service is temporarily unavailable."}},
+                status_code=503,
+            )
         return JSONResponse({"detail": "Database temporarily unavailable"}, status_code=503)
 
     @application.exception_handler(Exception)

@@ -43,6 +43,9 @@ def _create_test_pdf(text: str) -> bytes:
 
 @pytest.fixture
 def test_setup(tmp_path: Path):
+    from backend.app.api.routes.mobile_upload import _RATE_LIMITS
+    _RATE_LIMITS.clear()
+
     db_path = tmp_path / "test_mobile.db"
     database_url = f"sqlite:///{db_path.as_posix()}"
     app = create_app(
@@ -472,3 +475,96 @@ def test_pdf_upload_scanned_error(test_setup):
     assert resp.status_code == 422
     assert "scanned PDF" in resp.json()["detail"]["message"]
     assert "OCR processing is not currently available" in resp.json()["detail"]["message"]
+
+
+def test_historical_revoked_link_and_stale_local_id_chooses_active(test_setup):
+    client, ctx, app = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    now = datetime.now(UTC)
+
+    with app.state.session_factory() as session:
+        # Add a revoked historical link pointing to profile_a with a stale local id
+        stale_id = "550e8400-e29b-41d4-a716-446655440000"
+        revoked_link = ProfileDeviceLink(
+            id=uuid4(),
+            student_account_id=ctx["account_id"],
+            study_profile_id=ctx["profile_a_id"],
+            device_id=ctx["device_id"],
+            local_profile_id=stale_id,
+            status="revoked",
+            created_at=now - timedelta(days=2),
+            updated_at=now - timedelta(days=1),
+            revoked_at=now - timedelta(days=1),
+        )
+        session.add(revoked_link)
+        session.commit()
+
+    # When Pi requests with stale_id, it reconciles to the canonical active link for profile_a
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": "550e8400-e29b-41d4-a716-446655440000"},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["profile_name"] == "NEET Target 2026"
+    assert data["upload_url"].startswith("http://localhost:3000/quick-add/")
+
+
+def test_archived_profile_cannot_create_session(test_setup):
+    client, ctx, app = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+
+    with app.state.session_factory() as session:
+        # Archive profile_a
+        prof_a = session.get(StudyProfile, ctx["profile_a_id"])
+        prof_a.status = "archived"
+        session.commit()
+
+    # Attempt to create session for profile_a
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "PROFILE_NOT_ACTIVE"
+
+
+def test_revoked_profile_link_returns_profile_not_linked(test_setup):
+    client, ctx, app = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    now = datetime.now(UTC)
+
+    with app.state.session_factory() as session:
+        # Revoke the link for profile_a
+        link_a = session.get(ProfileDeviceLink, ctx["link_a_id"])
+        link_a.status = "revoked"
+        link_a.revoked_at = now
+        session.commit()
+
+    # Attempt to create session for profile_a
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "PROFILE_NOT_LINKED"
+
+
+def test_active_account_missing_table_returns_storage_unavailable(test_setup):
+    from unittest.mock import patch
+    from sqlalchemy.exc import OperationalError
+    client, ctx, app = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+
+    with patch("backend.app.api.routes.mobile_upload.update", side_effect=OperationalError("relation does not exist", {}, None)):
+        resp = client.post(
+            "/api/v1/mobile-upload-sessions",
+            json={"local_profile_id": ctx["local_profile_id"]},
+            headers=headers,
+        )
+        assert resp.status_code == 503
+        assert resp.json()["detail"]["code"] == "QR_SESSION_STORAGE_UNAVAILABLE"
+
