@@ -12,6 +12,7 @@ Deployment is prepared for FastAPI on Render, the administration website on Verc
 | ENVIRONMENT | FastAPI | production |
 | ADMIN_AUTH_SECRET | FastAPI | Stable random session HMAC secret, at least 32 characters |
 | WEB_ORIGIN | FastAPI and Next.js | Exact HTTPS administration website origin |
+| PUBLIC_FRONTEND_URL | FastAPI | Exact HTTPS frontend origin used for QR mobile upload URLs (e.g. https://startup-cloud-1.onrender.com) |
 | RELEASE_PUBLIC_KEYS | FastAPI | JSON mapping key IDs to trusted Ed25519 PUBLIC keys |
 | MAX_UPLOAD_BYTES | FastAPI | Optional request cap; default 26214400 |
 | NEXT_PUBLIC_API_URL | Next.js server | HTTPS FastAPI origin; browser requests use the same-origin proxy |

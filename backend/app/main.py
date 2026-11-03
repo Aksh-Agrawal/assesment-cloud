@@ -60,6 +60,8 @@ def create_app(
             raise ValueError("Production CORS origins must be explicit HTTPS origins")
         if resolved.storage_backend != "supabase":
             raise ValueError("Production requires STORAGE_BACKEND=supabase")
+        if not resolved.public_frontend_url or not resolved.public_frontend_url.startswith('https://') or any(h in resolved.public_frontend_url for h in ('localhost', '127.0.0.1', '0.0.0.0')):
+            raise ValueError('Production requires an explicit HTTPS PUBLIC_FRONTEND_URL')
     if resolved.log_level not in {"debug", "info", "warning", "error", "critical"}:
         raise ValueError("Invalid LOG_LEVEL")
     logging.basicConfig(format="%(levelname)s %(name)s %(message)s")

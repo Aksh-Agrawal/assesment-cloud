@@ -568,3 +568,98 @@ def test_active_account_missing_table_returns_storage_unavailable(test_setup):
         assert resp.status_code == 503
         assert resp.json()["detail"]["code"] == "QR_SESSION_STORAGE_UNAVAILABLE"
 
+
+
+def test_url_generation_development_default(test_setup):
+    client, ctx, app = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["upload_url"].startswith("http://localhost:3000/quick-add/")
+    token = data["token"]
+    assert data["upload_url"] == f"http://localhost:3000/quick-add/{token}"
+
+
+def test_url_generation_production_like(test_setup):
+    from dataclasses import replace
+    client, ctx, app = test_setup
+    app.state.settings = replace(
+        app.state.settings,
+        public_frontend_url="https://startup-cloud-1.onrender.com",
+    )
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    token = data["token"]
+    assert data["upload_url"] == f"https://startup-cloud-1.onrender.com/quick-add/{token}"
+    assert "//quick-add" not in data["upload_url"]
+
+
+def test_url_generation_trailing_slash_normalization(test_setup):
+    from dataclasses import replace
+    client, ctx, app = test_setup
+    app.state.settings = replace(
+        app.state.settings,
+        public_frontend_url="https://startup-cloud-1.onrender.com/",
+    )
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    token = data["token"]
+    assert data["upload_url"] == f"https://startup-cloud-1.onrender.com/quick-add/{token}"
+    assert not data["upload_url"].startswith("https://startup-cloud-1.onrender.com//")
+
+
+def test_production_environment_rejects_localhost():
+    from backend.app.config import Settings
+    with pytest.raises(ValueError, match="must use https://"):
+        Settings(
+            database_url="sqlite://",
+            environment="production",
+            public_frontend_url="http://localhost:3000",
+        )
+
+
+def test_validate_frontend_url_rules():
+    from backend.app.config import validate_frontend_url
+
+    # Dev default
+    assert validate_frontend_url("", environment="development") == "http://localhost:3000"
+    assert validate_frontend_url("http://localhost:3000/", environment="development") == "http://localhost:3000"
+
+    # Prod valid
+    assert validate_frontend_url("https://startup-cloud-1.onrender.com/", environment="production") == "https://startup-cloud-1.onrender.com"
+    assert validate_frontend_url("https://portal.domain.edu", environment="production") == "https://portal.domain.edu"
+
+    # Prod rejects empty
+    with pytest.raises(ValueError, match="required in production"):
+        validate_frontend_url("", environment="production")
+
+    # Prod rejects http/localhost/loopback
+    with pytest.raises(ValueError, match="must use https://"):
+        validate_frontend_url("http://localhost:3000", environment="production")
+
+    with pytest.raises(ValueError, match="cannot be localhost or loopback"):
+        validate_frontend_url("https://localhost:3000", environment="production")
+
+    with pytest.raises(ValueError, match="cannot be localhost or loopback"):
+        validate_frontend_url("https://127.0.0.1:8080", environment="production")
+
+    # Malformed URL
+    with pytest.raises(ValueError, match="Invalid PUBLIC_FRONTEND_URL"):
+        validate_frontend_url("not_a_valid_url", environment="development")

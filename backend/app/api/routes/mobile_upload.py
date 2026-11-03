@@ -332,8 +332,16 @@ def create_session(
             {"code": "SESSION_CREATE_FAILED", "message": "Failed to create mobile upload session."},
         ) from err
 
-    web_origin = request.app.state.settings.web_origin.rstrip("/")
-    upload_url = f"{web_origin}/quick-add/{raw_token}"
+    settings = request.app.state.settings
+    frontend_base = (getattr(settings, "public_frontend_url", None) or getattr(settings, "web_origin", None) or "").strip().rstrip("/")
+    if not frontend_base:
+        if getattr(settings, "environment", "") == "production":
+            raise HTTPException(500, {"code": "CONFIG_ERROR", "message": "PUBLIC_FRONTEND_URL is not configured."})
+        frontend_base = "http://localhost:3000"
+    elif getattr(settings, "environment", "") == "production":
+        if frontend_base.startswith("http://localhost") or any(h in frontend_base for h in ("localhost", "127.0.0.1", "0.0.0.0")):
+            raise HTTPException(500, {"code": "CONFIG_ERROR", "message": "Production server cannot generate localhost QR URLs."})
+    upload_url = f"{frontend_base}/quick-add/{raw_token}"
 
     return {
         "session_id": str(row.id),

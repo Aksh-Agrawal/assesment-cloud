@@ -7,7 +7,7 @@ Runtime: Docker, root Dockerfile, Python 3.14.5.
 Build: Docker build; installs backend/requirements.lock.
 Start (POSIX): python -m uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --log-level ${LOG_LEVEL:-info} --no-access-log
 Health: /ready; lightweight liveness: /health.
-Required variables: ENVIRONMENT=production, DATABASE_URL, ADMIN_AUTH_SECRET (random, 32+ characters), CORS_ALLOWED_ORIGINS (comma-separated exact HTTPS origins), STORAGE_BACKEND=supabase, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_STORAGE_BUCKET=assessment-packs.
+Required variables: ENVIRONMENT=production, DATABASE_URL, ADMIN_AUTH_SECRET (random, 32+ characters), PUBLIC_FRONTEND_URL (e.g. https://startup-cloud-1.onrender.com), CORS_ALLOWED_ORIGINS (comma-separated exact HTTPS origins), STORAGE_BACKEND=supabase, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_STORAGE_BUCKET=assessment-packs.
 Optional: LOG_LEVEL=info, DB_POOL_SIZE=5, DB_MAX_OVERFLOW=5, MAX_UPLOAD_BYTES=26214400, RELEASE_PUBLIC_KEYS (trusted Ed25519 public keys only).
 
 Run migrations separately once: python -m alembic -c backend/alembic.ini upgrade head
