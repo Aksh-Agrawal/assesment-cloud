@@ -271,7 +271,7 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                   : "No Raspberry Pi connected."}
               </p>
               <h3>Connect Raspberry Pi</h3>
-              <p className="help-text">Enter the pairing code shown on your Raspberry Pi screen.</p>
+              <p className="help-text">Look at your Raspberry Pi screen (<strong>Settings &gt; Link Device</strong>). Enter the 6-digit code displayed on the Pi below.</p>
               <form
                 className="connect-pi-form"
                 onSubmit={(e) => {

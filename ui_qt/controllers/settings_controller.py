@@ -206,6 +206,10 @@ class SettingsController(QObject):
         self.accountChanged.emit()
 
     @Slot()
+    def requestPairingCode(self):
+        self.startPairing()
+
+    @Slot()
     def cancelPairing(self):
         self._pairing_code = ""
         self._pairing_status = "idle"
