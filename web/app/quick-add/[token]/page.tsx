@@ -1,7 +1,6 @@
 "use client";
 
 import { use, useEffect, useState, useRef } from "react";
-import Link from "next/link";
 
 type Option = {
   key: string;
@@ -17,6 +16,17 @@ type Question = {
   explanation: string;
   needs_answer?: boolean;
   confidence?: string;
+  topic?: string;
+  difficulty?: number;
+};
+
+type PackSummary = {
+  title: string;
+  subject: string;
+  chapter: string;
+  question_count: number;
+  schema_version?: number;
+  sha256?: string;
 };
 
 type SessionContext = {
@@ -47,12 +57,14 @@ export default function QuickAddMobilePage({
   const [loading, setLoading] = useState(true);
   const [sessionContext, setSessionContext] = useState<SessionContext | null>(null);
   const [errorBanner, setErrorBanner] = useState<string>("");
+  const [errorIssues, setErrorIssues] = useState<string[]>([]);
   const [expired, setExpired] = useState(false);
 
-  // Flow mode: 'select_mode' | 'pdf_uploading' | 'processing' | 'review' | 'manual_builder' | 'publishing' | 'published'
+  // Flow mode: 'select_mode' | 'uploading' | 'json_preview' | 'review' | 'publishing' | 'published'
   const [mode, setMode] = useState<string>("select_mode");
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [processingStatusText, setProcessingStatusText] = useState<string>("");
+  const [showQuestionsAccordion, setShowQuestionsAccordion] = useState(false);
 
   // Review & Edit state
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -60,19 +72,22 @@ export default function QuickAddMobilePage({
   const [subject, setSubject] = useState("");
   const [chapter, setChapter] = useState("");
   const [addToPractice, setAddToPractice] = useState(true);
+  const [packSummary, setPackSummary] = useState<PackSummary | null>(null);
   const [publishedPack, setPublishedPack] = useState<{
     set_id: string;
     title: string;
     question_count: number;
   } | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const jsonFileInputRef = useRef<HTMLInputElement>(null);
+  const pdfFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     async function initSession() {
       try {
         setLoading(true);
         setErrorBanner("");
+        setErrorIssues([]);
         const res = await fetch(`/api/mobile-upload/${encodeURIComponent(token)}`);
         if (res.status === 410) {
           setExpired(true);
@@ -109,7 +124,7 @@ export default function QuickAddMobilePage({
         } else {
           setMode("select_mode");
         }
-      } catch (err) {
+      } catch {
         setErrorBanner("Network error. Please check your phone's internet connection.");
       } finally {
         setLoading(false);
@@ -121,24 +136,25 @@ export default function QuickAddMobilePage({
     }
   }, [token]);
 
-  const handleFileUpload = async (file: File) => {
+  const handleFileUpload = async (file: File, fileType: "json" | "pdf") => {
     if (!file) return;
 
     if (file.size > 20 * 1024 * 1024) {
       setErrorBanner("File size exceeds 20 MB limit.");
+      setErrorIssues([]);
       return;
     }
 
     setErrorBanner("");
-    setMode("pdf_uploading");
-    setUploadProgress(15);
-    setProcessingStatusText("Uploading document...");
+    setErrorIssues([]);
+    setMode("uploading");
+    setUploadProgress(20);
+    setProcessingStatusText(fileType === "json" ? "Validating question pack..." : "Uploading document...");
 
     const formData = new FormData();
     formData.append("file", file);
 
     try {
-      // Simulate real progress steps
       const progressTimer = setInterval(() => {
         setUploadProgress((prev) => {
           if (prev >= 85) {
@@ -159,20 +175,24 @@ export default function QuickAddMobilePage({
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        const msg = errorData.detail?.message || errorData.detail || "Could not process file.";
+        const detail = errorData.detail || errorData;
+        const msg = detail.message || detail.error_message || (typeof detail === "string" ? detail : "Could not process file.");
+        const issues = detail.formatted_errors || (detail.errors ? detail.errors.map((e: { message?: string }) => e.message || String(e)) : []);
+
         setErrorBanner(msg);
+        setErrorIssues(Array.isArray(issues) ? issues : []);
         setMode("select_mode");
         return;
       }
 
-      setMode("processing");
-      setProcessingStatusText("Detecting questions...");
+      setProcessingStatusText(fileType === "json" ? "Loading questions..." : "Detecting questions...");
 
       const data = await res.json();
       const extracted: Question[] = data.candidate_questions || [];
 
       if (!extracted.length) {
         setErrorBanner("No questions could be detected in this document. Please try typing questions manually.");
+        setErrorIssues([]);
         setMode("select_mode");
         return;
       }
@@ -183,23 +203,40 @@ export default function QuickAddMobilePage({
         if (data.metadata_suggestion.subject) setSubject(data.metadata_suggestion.subject);
         if (data.metadata_suggestion.chapter) setChapter(data.metadata_suggestion.chapter);
       }
+      if (data.summary) {
+        setPackSummary(data.summary);
+      }
 
-      setMode("review");
+      // If uploaded as JSON and valid pack, display the compact confirmation preview
+      if (fileType === "json" || data.format === "json_pack" || data.is_valid_pack) {
+        setMode("json_preview");
+      } else {
+        setMode("review");
+      }
     } catch {
       setErrorBanner("Upload interrupted. Please check network and try again.");
+      setErrorIssues([]);
       setMode("select_mode");
     }
   };
 
   const handlePublish = async () => {
     setErrorBanner("");
+    setErrorIssues([]);
 
     // Check that every question has a correct answer selected
-    const missingAnswerIdx = questions.findIndex((q) => !q.correct_key || !["A", "B", "C", "D"].includes(q.correct_key.toUpperCase()));
+    const missingAnswerIdx = questions.findIndex(
+      (q) => !q.correct_key || !["A", "B", "C", "D"].includes(q.correct_key.toUpperCase()),
+    );
     if (missingAnswerIdx !== -1) {
       setErrorBanner(`Question ${missingAnswerIdx + 1} needs a correct answer. Please select A, B, C, or D before publishing.`);
-      const elem = document.getElementById(`question-card-${missingAnswerIdx}`);
-      if (elem) elem.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (mode === "json_preview") {
+        setMode("review");
+      }
+      setTimeout(() => {
+        const elem = document.getElementById(`question-card-${missingAnswerIdx}`);
+        if (elem) elem.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 50);
       return;
     }
 
@@ -234,7 +271,9 @@ export default function QuickAddMobilePage({
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        setErrorBanner(errorData.detail?.message || "Publishing failed. Please verify question text.");
+        const detail = errorData.detail || errorData;
+        const msg = detail.message || "Publishing failed. Please verify question text.";
+        setErrorBanner(msg);
         setMode("review");
         return;
       }
@@ -247,8 +286,8 @@ export default function QuickAddMobilePage({
       });
       setMode("published");
     } catch {
-      setErrorBanner("Network error while publishing. Please tap Publish again.");
-      setMode("review");
+      setErrorBanner("Network error while publishing. Please tap Add to Practice again.");
+      setMode(mode === "json_preview" ? "json_preview" : "review");
     }
   };
 
@@ -317,10 +356,20 @@ export default function QuickAddMobilePage({
 
   const startManualBuilder = () => {
     setErrorBanner("");
+    setErrorIssues([]);
     if (!questions.length) {
       addNewQuestion();
     }
     setMode("review");
+  };
+
+  const cancelSelection = () => {
+    setErrorBanner("");
+    setErrorIssues([]);
+    setQuestions([]);
+    setPackSummary(null);
+    setShowQuestionsAccordion(false);
+    setMode("select_mode");
   };
 
   // ---------------------------------------------------------------------------
@@ -396,13 +445,34 @@ export default function QuickAddMobilePage({
         {errorBanner && (
           <div
             role="alert"
-            className="bg-[#FFF0ED] border border-[#F3C5BA] rounded-xl p-3 text-sm text-[#9E342D] space-y-1"
+            className="bg-[#FFF0ED] border border-[#F3C5BA] rounded-xl p-4 text-sm text-[#9E342D] space-y-2 shadow-sm"
           >
-            <div className="font-semibold flex items-center gap-1.5">
-              <span>⚠</span>
-              <span>Notice</span>
+            <div className="font-semibold flex items-center gap-2">
+              <span className="text-base" aria-hidden="true">⚠</span>
+              <span>{errorBanner}</span>
             </div>
-            <p>{errorBanner}</p>
+            {errorIssues.length > 0 && (
+              <div className="bg-white/70 rounded-lg p-2.5 border border-[#F3C5BA]/50">
+                <p className="text-xs font-semibold text-[#9E342D] mb-1.5">Validation issues found:</p>
+                <ul className="text-xs space-y-1 text-[#9E342D] pl-1 font-mono">
+                  {errorIssues.map((issue, idx) => (
+                    <li key={idx} className="break-words">
+                      {issue.startsWith("•") ? issue : `• ${issue}`}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setErrorBanner("");
+                setErrorIssues([]);
+              }}
+              className="text-xs font-semibold text-[#9E342D] hover:underline pt-1 inline-block"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
@@ -411,29 +481,102 @@ export default function QuickAddMobilePage({
         {/* ------------------------------------------------------------------- */}
         {mode === "select_mode" && (
           <section className="space-y-3">
-            <div className="bg-white rounded-2xl p-5 border border-[#DCE4DC] shadow-sm space-y-3">
-              <h2 className="text-base font-bold text-[#18332E]">Choose How to Add</h2>
+            <div className="bg-white rounded-2xl p-5 border border-[#DCE4DC] shadow-sm space-y-4">
+              <div>
+                <h2 className="text-base font-bold text-[#18332E]">Choose How to Add</h2>
+                <p className="text-xs text-[#66746D] mt-0.5">
+                  Import structured packs or extract questions from notes.
+                </p>
+              </div>
 
-              {/* Upload PDF Option */}
-              <label className="block w-full border-2 border-dashed border-[#11634F]/40 hover:border-[#11634F] bg-[#F9FBF8] rounded-xl p-5 text-center cursor-pointer transition">
+              {/* OPTION 1: JSON Question Pack (Testing Option) */}
+              <div className="border border-[#DCE4DC] rounded-xl p-4 bg-[#FAFBF9] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-8 h-8 rounded-lg bg-[#E8F1EC] text-[#11634F] flex items-center justify-center font-bold text-sm">
+                      &#123;&#125;
+                    </span>
+                    <div>
+                      <h3 className="font-bold text-[#18332E] text-sm">Upload JSON Question Pack</h3>
+                      <p className="text-xs text-[#66746D]">Import an existing assessment question pack</p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider bg-[#EDF6F9] text-[#0D5F7A] border border-[#C6E2EB] px-2 py-0.5 rounded-full">
+                    Testing Option
+                  </span>
+                </div>
+
                 <input
-                  ref={fileInputRef}
+                  ref={jsonFileInputRef}
                   type="file"
-                  accept="application/pdf,.pdf,application/json,.json"
+                  accept="application/json,.json"
                   className="hidden"
+                  id="json-file-input"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) void handleFileUpload(f);
+                    if (f) void handleFileUpload(f, "json");
+                    e.target.value = "";
                   }}
                 />
-                <div className="w-11 h-11 bg-[#E8F1EC] text-[#11634F] rounded-full mx-auto flex items-center justify-center text-xl mb-2">
-                  📄
+
+                <button
+                  type="button"
+                  onClick={() => jsonFileInputRef.current?.click()}
+                  className="w-full min-h-[48px] bg-[#11634F] hover:bg-[#0E5140] text-white font-semibold rounded-xl px-4 py-2.5 text-sm flex items-center justify-center gap-2 shadow-sm transition focus-visible:ring-2 focus-visible:ring-[#11634F] focus-visible:outline-none"
+                >
+                  <span>Choose JSON File</span>
+                </button>
+
+                <div className="text-center pt-0.5">
+                  <a
+                    href="/api/mobile-upload/sample-json"
+                    download="sample_question_pack.json"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#11634F] hover:underline focus-visible:ring-2 focus-visible:ring-[#11634F] rounded py-1 px-1"
+                  >
+                    <span aria-hidden="true">&#128229;</span>
+                    <span>Need an example? Download sample JSON</span>
+                  </a>
                 </div>
-                <div className="font-semibold text-[#18332E] text-base">Upload PDF or Document</div>
-                <div className="text-xs text-[#66746D] mt-1">
-                  Upload lecture notes, assignment sheets, or mock tests (up to 20 MB)
+              </div>
+
+              {/* OPTION 2: PDF Document (Experimental) */}
+              <div className="border border-[#DCE4DC] rounded-xl p-4 bg-[#FAFBF9] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-8 h-8 rounded-lg bg-[#FEF6EE] text-[#B76E00] flex items-center justify-center font-bold text-sm">
+                      &#128196;
+                    </span>
+                    <div>
+                      <h3 className="font-bold text-[#18332E] text-sm">Upload PDF Document</h3>
+                      <p className="text-xs text-[#66746D]">Extract questions from a PDF document or notes</p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider bg-[#FEF6EE] text-[#B76E00] border border-[#FADEC9] px-2 py-0.5 rounded-full">
+                    Experimental
+                  </span>
                 </div>
-              </label>
+
+                <input
+                  ref={pdfFileInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="hidden"
+                  id="pdf-file-input"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleFileUpload(f, "pdf");
+                    e.target.value = "";
+                  }}
+                />
+
+                <button
+                  type="button"
+                  onClick={() => pdfFileInputRef.current?.click()}
+                  className="w-full min-h-[48px] bg-white hover:bg-[#F0F4ED] text-[#18332E] border border-[#DCE4DC] font-semibold rounded-xl px-4 py-2.5 text-sm flex items-center justify-center gap-2 shadow-sm transition focus-visible:ring-2 focus-visible:ring-[#11634F] focus-visible:outline-none"
+                >
+                  <span>Choose PDF File</span>
+                </button>
+              </div>
 
               <div className="relative flex py-1 items-center">
                 <div className="flex-grow border-t border-[#DCE4DC]"></div>
@@ -443,19 +586,19 @@ export default function QuickAddMobilePage({
                 <div className="flex-grow border-t border-[#DCE4DC]"></div>
               </div>
 
-              {/* Manual Question Builder Option */}
+              {/* OPTION 3: Manual Question Builder */}
               <button
                 type="button"
                 onClick={startManualBuilder}
-                className="w-full min-h-[48px] bg-[#E7EEE5] hover:bg-[#DCE4DC] text-[#18332E] font-semibold rounded-xl p-3 flex items-center justify-center gap-2 text-sm transition"
+                className="w-full min-h-[48px] bg-[#E7EEE5] hover:bg-[#DCE4DC] text-[#18332E] font-semibold rounded-xl p-3 flex items-center justify-center gap-2 text-sm transition focus-visible:ring-2 focus-visible:ring-[#11634F] focus-visible:outline-none"
               >
-                <span>✍️</span> Type Questions Manually
+                <span>&#x270D;&#xFE0F;</span> Type Questions Manually
               </button>
             </div>
 
             {/* Privacy notice */}
             <p className="text-xs text-center text-[#66746D] px-2">
-              🔒 Your file is used solely to generate your private question set. It is never made public.
+              🔒 Your questions are added directly to your private library.
             </p>
           </section>
         )}
@@ -463,28 +606,151 @@ export default function QuickAddMobilePage({
         {/* ------------------------------------------------------------------- */}
         {/* MODE: Uploading / Processing                                       */}
         {/* ------------------------------------------------------------------- */}
-        {(mode === "pdf_uploading" || mode === "processing") && (
+        {mode === "uploading" && (
           <section className="bg-white rounded-2xl p-6 border border-[#DCE4DC] shadow-sm text-center space-y-4">
             <div className="w-12 h-12 border-4 border-[#11634F] border-t-transparent rounded-full animate-spin mx-auto" />
             <div>
-              <h2 className="text-lg font-bold text-[#18332E]">
-                {mode === "pdf_uploading" ? "Uploading Document..." : "Analyzing Questions..."}
-              </h2>
+              <h2 className="text-lg font-bold text-[#18332E]">Processing Questions...</h2>
               <p className="text-xs text-[#66746D] mt-1">{processingStatusText}</p>
             </div>
-            {mode === "pdf_uploading" && (
-              <div className="w-full bg-[#E7EEE5] rounded-full h-2.5 overflow-hidden">
-                <div
-                  className="bg-[#11634F] h-2.5 rounded-full transition-all duration-300"
-                  style={{ width: `${uploadProgress}%` }}
-                />
-              </div>
-            )}
+            <div className="w-full bg-[#E7EEE5] rounded-full h-2.5 overflow-hidden">
+              <div
+                className="bg-[#11634F] h-2.5 rounded-full transition-all duration-300"
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
           </section>
         )}
 
         {/* ------------------------------------------------------------------- */}
-        {/* MODE: Review & Edit Questions                                      */}
+        {/* MODE: Compact Confirmation Preview (Valid JSON Pack)                */}
+        {/* ------------------------------------------------------------------- */}
+        {mode === "json_preview" && (
+          <section className="space-y-4">
+            <div className="bg-white rounded-2xl p-5 border border-[#DCE4DC] shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#E8F1EC] text-[#11634F]">
+                  <span>✓</span> Valid question pack
+                </span>
+                <span className="text-xs text-[#66746D] font-medium">Ready to add</span>
+              </div>
+
+              <div>
+                <h2 className="text-lg font-bold text-[#18332E]">{title}</h2>
+                <p className="text-xs text-[#66746D] mt-1">
+                  <strong>{subject}</strong> • {chapter}
+                </p>
+                <p className="text-xs text-[#11634F] font-semibold mt-1.5">
+                  {questions.length} Question{questions.length === 1 ? "" : "s"} included
+                </p>
+              </div>
+
+              {/* Add to Practice Checkbox */}
+              <label className="flex items-start gap-3 p-3 bg-[#FAFBF9] rounded-xl border border-[#DCE4DC] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={addToPractice}
+                  onChange={(e) => setAddToPractice(e.target.checked)}
+                  className="w-5 h-5 mt-0.5 text-[#11634F] rounded border-[#DCE4DC] focus:ring-[#11634F]"
+                />
+                <div>
+                  <span className="text-sm font-semibold text-[#18332E] block">
+                    Add to Practice on Assessment Device
+                  </span>
+                  <span className="text-xs text-[#66746D]">
+                    Will automatically sync and display ready on your Pi
+                  </span>
+                </div>
+              </label>
+
+              {/* Primary Action Button */}
+              <button
+                type="button"
+                onClick={handlePublish}
+                className="w-full min-h-[48px] bg-[#11634F] hover:bg-[#0E5140] text-white font-bold text-base rounded-xl py-3 shadow-md flex items-center justify-center gap-2 transition focus-visible:ring-2 focus-visible:ring-[#11634F] focus-visible:outline-none"
+              >
+                <span>Add to Practice</span>
+              </button>
+
+              {/* Secondary Action: Accordion Toggle */}
+              <div className="pt-1 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowQuestionsAccordion(!showQuestionsAccordion)}
+                  className="w-full min-h-[44px] bg-[#F5F7F2] hover:bg-[#E7EEE5] text-[#18332E] text-xs font-semibold rounded-xl py-2 px-3 flex items-center justify-between transition focus-visible:ring-2 focus-visible:ring-[#11634F] focus-visible:outline-none"
+                >
+                  <span>
+                    {showQuestionsAccordion ? "Hide Questions" : `View Questions (${questions.length})`}
+                  </span>
+                  <span>{showQuestionsAccordion ? "▲" : "▼"}</span>
+                </button>
+
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setMode("review")}
+                    className="text-xs text-[#11634F] font-semibold hover:underline p-1 min-h-[36px]"
+                  >
+                    Edit details or questions
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cancelSelection}
+                    className="text-xs text-[#66746D] hover:underline p-1 min-h-[36px]"
+                  >
+                    Cancel / Choose another file
+                  </button>
+                </div>
+              </div>
+
+              {/* Expandable Question Accordion List */}
+              {showQuestionsAccordion && (
+                <div className="pt-2 border-t border-[#DCE4DC] space-y-3">
+                  <h3 className="text-xs font-bold text-[#18332E] uppercase tracking-wider">
+                    Questions Preview
+                  </h3>
+                  <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+                    {questions.map((q, idx) => (
+                      <div
+                        key={q.id || idx}
+                        className="bg-[#F5F7F2] rounded-xl p-3 border border-[#DCE4DC] text-xs space-y-2"
+                      >
+                        <div className="font-semibold text-[#18332E]">
+                          Q{idx + 1}. {q.question_text}
+                        </div>
+                        <div className="space-y-1 pl-1">
+                          {q.options.map((opt) => {
+                            const isCorrect = q.correct_key.toUpperCase() === opt.key;
+                            return (
+                              <div
+                                key={opt.key}
+                                className={`flex items-center gap-1.5 p-1 rounded ${
+                                  isCorrect ? "font-bold text-[#11634F] bg-[#E8F1EC]" : "text-[#55655D]"
+                                }`}
+                              >
+                                <span className="w-4">{opt.key}.</span>
+                                <span>{opt.text}</span>
+                                {isCorrect && <span className="ml-auto text-xs">✓ Correct</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {q.explanation && (
+                          <div className="text-[11px] text-[#66746D] italic pt-1 border-t border-[#E5EBE3]">
+                            Note: {q.explanation}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* ------------------------------------------------------------------- */}
+        {/* MODE: Full Review & Edit Questions                                  */}
         {/* ------------------------------------------------------------------- */}
         {mode === "review" && (
           <section className="space-y-4">
@@ -496,7 +762,7 @@ export default function QuickAddMobilePage({
               <button
                 type="button"
                 onClick={addNewQuestion}
-                className="text-xs bg-white text-[#11634F] border border-[#11634F] px-3 py-1.5 rounded-lg font-semibold min-h-[36px]"
+                className="text-xs bg-white text-[#11634F] border border-[#11634F] px-3 py-1.5 rounded-lg font-semibold min-h-[36px] hover:bg-[#F0F4ED] transition"
               >
                 + Add Question
               </button>
@@ -675,9 +941,16 @@ export default function QuickAddMobilePage({
               <button
                 type="button"
                 onClick={handlePublish}
-                className="w-full min-h-[48px] bg-[#11634F] hover:bg-[#0E5140] text-white font-bold text-base rounded-xl py-3 shadow-md flex items-center justify-center gap-2 transition"
+                className="w-full min-h-[48px] bg-[#11634F] hover:bg-[#0E5140] text-white font-bold text-base rounded-xl py-3 shadow-md flex items-center justify-center gap-2 transition focus-visible:ring-2 focus-visible:ring-[#11634F] focus-visible:outline-none"
               >
                 <span>Publish {questions.length} Question{questions.length === 1 ? "" : "s"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={cancelSelection}
+                className="w-full min-h-[44px] bg-white border border-[#DCE4DC] text-[#66746D] text-xs font-semibold rounded-xl py-2 flex items-center justify-center hover:bg-[#F5F7F2] transition"
+              >
+                Cancel and Choose Another File
               </button>
             </div>
           </section>

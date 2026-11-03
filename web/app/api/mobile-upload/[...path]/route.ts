@@ -76,6 +76,10 @@ async function proxy(
       "Cache-Control": "no-store",
       "Content-Type": upstream.headers.get("content-type") || "application/json",
     });
+    const disposition = upstream.headers.get("content-disposition");
+    if (disposition) {
+      outputHeaders.set("Content-Disposition", disposition);
+    }
 
     return new Response(upstream.body, {
       status: upstream.status,

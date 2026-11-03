@@ -441,6 +441,91 @@ def cancel_session(
 # ==============================================================================
 
 
+@router.get("/api/v1/mobile-upload/sample-json")
+def download_sample_json():
+    """Download a canonical, minimal 3-question assessment pack conforming to schemas/pack.schema.json."""
+    from fastapi.responses import Response
+
+    sample_content = {
+        "schema_version": 1,
+        "content_status": "development_fixture",
+        "content_notice": "Sample/testing content only. Not reviewed or licensed for production educational use.",
+        "set": {
+            "id": "sample-biology-cell-practice-01",
+            "version": 1,
+            "title": "Cell Practice — Sample Question Pack",
+            "subject": "Biology",
+            "chapter": "Cell: The Unit of Life",
+            "marking": {
+                "correct": 4,
+                "wrong": -1,
+                "skip": 0
+            }
+        },
+        "questions": [
+            {
+                "id": "sample-bio-q0001",
+                "position": 1,
+                "topic": "Cell Theory",
+                "difficulty": 1,
+                "question_text": "Which statement is part of classical cell theory?",
+                "options": [
+                    { "key": "A", "text": "All living organisms are composed of one or more cells" },
+                    { "key": "B", "text": "Every cell contains a cell wall" },
+                    { "key": "C", "text": "Viruses are made of cells" },
+                    { "key": "D", "text": "All cells contain chloroplasts" }
+                ],
+                "correct_key": "A",
+                "explanation": "Classical cell theory states that organisms are composed of cells and that the cell is the basic unit of life.",
+                "media_ref": None
+            },
+            {
+                "id": "sample-bio-q0002",
+                "position": 2,
+                "topic": "Cell Organelles",
+                "difficulty": 1,
+                "question_text": "Which organelle is the main site of aerobic ATP production in a eukaryotic cell?",
+                "options": [
+                    { "key": "A", "text": "Golgi apparatus" },
+                    { "key": "B", "text": "Mitochondrion" },
+                    { "key": "C", "text": "Lysosome" },
+                    { "key": "D", "text": "Nucleolus" }
+                ],
+                "correct_key": "B",
+                "explanation": "Oxidative phosphorylation occurs on the inner mitochondrial membrane.",
+                "media_ref": None
+            },
+            {
+                "id": "sample-bio-q0003",
+                "position": 3,
+                "topic": "Ribosomes",
+                "difficulty": 1,
+                "question_text": "What is the primary function of ribosomes?",
+                "options": [
+                    { "key": "A", "text": "Lipid storage" },
+                    { "key": "B", "text": "DNA replication" },
+                    { "key": "C", "text": "Protein synthesis" },
+                    { "key": "D", "text": "ATP storage" }
+                ],
+                "correct_key": "C",
+                "explanation": "Ribosomes translate messenger RNA to form polypeptides.",
+                "media_ref": None
+            }
+        ]
+    }
+    data_bytes = json.dumps(sample_content, indent=2, ensure_ascii=False).encode("utf-8")
+    validate_pack_bytes(data_bytes)
+
+    return Response(
+        content=data_bytes,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="sample_question_pack.json"',
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
+
+
 def _get_active_session_by_token(request: Request, session: DB, token: str) -> MobileUploadSession:
     t_hash = token_hash(request, "mobile-upload:" + token)
     row = session.scalar(select(MobileUploadSession).where(MobileUploadSession.token_hash == t_hash))
@@ -579,36 +664,85 @@ async def upload_file(
         }
 
     else:
-        # JSON upload
+        # JSON upload: validate syntax first
         try:
-            parsed_data = json.loads(content_bytes.decode("utf-8"))
+            raw_text = content_bytes.decode("utf-8")
+            parsed_data = json.loads(raw_text)
+        except UnicodeDecodeError:
+            row.status = "failed"
+            row.error_code = "JSON_INVALID"
+            row.error_message = "File is not valid UTF-8 text."
+            session.commit()
+            raise HTTPException(422, {"code": "JSON_INVALID", "message": "File is not valid UTF-8 text."})
+        except json.JSONDecodeError as err:
+            row.status = "failed"
+            row.error_code = "JSON_INVALID"
+            row.error_message = f"We couldn't read this JSON file. Check that the file contains valid JSON and try again. (Syntax error at line {err.lineno}, column {err.colno})"
+            session.commit()
+            raise HTTPException(422, {"code": "JSON_INVALID", "message": row.error_message})
         except Exception:
-            raise HTTPException(422, {"code": "INVALID_JSON", "message": "Invalid JSON syntax."})
+            row.status = "failed"
+            row.error_code = "JSON_INVALID"
+            row.error_message = "We couldn't read this JSON file. Check that the file contains valid JSON and try again."
+            session.commit()
+            raise HTTPException(422, {"code": "JSON_INVALID", "message": row.error_message})
 
-        # Check if it matches canonical pack structure
-        if "set" in parsed_data and "questions" in parsed_data:
-            cands = []
-            for idx, q in enumerate(parsed_data["questions"]):
-                cands.append(
-                    {
-                        "id": q.get("id") or f"q-{idx + 1}",
-                        "position": idx + 1,
-                        "question_text": q["question_text"],
-                        "options": q["options"],
-                        "correct_key": q.get("correct_key", "A"),
-                        "explanation": q.get("explanation", ""),
-                        "needs_answer": q.get("correct_key") not in ("A", "B", "C", "D"),
-                        "confidence": "high",
-                    }
-                )
-            meta = {
-                "title": parsed_data["set"].get("title", filename),
-                "subject": parsed_data["set"].get("subject", "General Practice"),
-                "chapter": parsed_data["set"].get("chapter", "Imported Questions"),
-                "question_count": len(cands),
+        if not isinstance(parsed_data, dict):
+            row.status = "failed"
+            row.error_code = "PACK_SCHEMA_INVALID"
+            row.error_message = "Question pack must be a JSON object."
+            session.commit()
+            raise HTTPException(422, {"code": "PACK_SCHEMA_INVALID", "message": "Question pack must be a JSON object."})
+
+        # Run canonical pack validator on exact uploaded bytes
+        try:
+            validated = validate_pack_bytes(content_bytes)
+        except PackValidationError as err:
+            row.status = "failed"
+            row.error_code = "PACK_SCHEMA_INVALID"
+            formatted_issues = [f"• {i.path}: {i.message}" if i.path != "$" else f"• {i.message}" for i in err.issues]
+            bullet_summary = "\n".join(formatted_issues)
+            row.error_message = f"This question pack needs a few fixes:\n{bullet_summary}"
+            session.commit()
+            raise HTTPException(
+                422,
+                {
+                    "code": "PACK_SCHEMA_INVALID",
+                    "message": "This question pack needs a few fixes:",
+                    "errors": [
+                        {"code": i.code.value if hasattr(i.code, "value") else str(i.code), "path": i.path, "message": i.message}
+                        for i in err.issues
+                    ],
+                    "formatted_errors": formatted_issues,
+                },
+            ) from None
+
+        qset = validated.question_set
+        cands = [
+            {
+                "id": q.id,
+                "position": q.position,
+                "question_text": q.question_text,
+                "options": [{"key": opt.key, "text": opt.text} for opt in q.options],
+                "correct_key": q.correct_key,
+                "explanation": q.explanation or "",
+                "needs_answer": False,
+                "confidence": "high",
+                "topic": q.topic or qset.chapter,
+                "difficulty": q.difficulty or 1,
             }
-        else:
-            raise HTTPException(422, {"code": "INVALID_PACK_FORMAT", "message": "JSON must contain 'set' and 'questions'."})
+            for q in qset.questions
+        ]
+        meta = {
+            "title": qset.title,
+            "subject": qset.subject,
+            "chapter": qset.chapter,
+            "question_count": len(cands),
+            "pack_id": qset.id,
+            "version": qset.version,
+            "sha256": validated.sha256,
+            "format": "json_pack",
+        }
 
         row.candidate_questions = cands
         row.metadata_suggestion = meta
@@ -617,8 +751,18 @@ async def upload_file(
 
         return {
             "status": "NEEDS_REVIEW",
+            "format": "json_pack",
             "candidate_questions": cands,
             "metadata_suggestion": meta,
+            "is_valid_pack": True,
+            "summary": {
+                "title": qset.title,
+                "subject": qset.subject,
+                "chapter": qset.chapter,
+                "question_count": len(cands),
+                "schema_version": validated.schema_version,
+                "sha256": validated.sha256,
+            },
             "warnings": [],
         }
 
@@ -851,3 +995,5 @@ def resolve_code(body: ResolveCodeInput, request: Request, session: DB):
     session.commit()
 
     return {"session_id": str(row.id), "token": fresh_token, "status": row.status.upper()}
+
+

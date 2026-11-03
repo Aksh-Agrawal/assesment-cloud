@@ -663,3 +663,173 @@ def test_validate_frontend_url_rules():
     # Malformed URL
     with pytest.raises(ValueError, match="Invalid PUBLIC_FRONTEND_URL"):
         validate_frontend_url("not_a_valid_url", environment="development")
+
+def _create_test_session(client, ctx):
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    resp = client.post(
+        "/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def test_download_sample_json(test_setup):
+    import json
+    from shared.validator import validate_pack_bytes
+
+    client, ctx, app = test_setup
+    resp = client.get("/api/v1/mobile-upload/sample-json")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/json"
+    assert "sample_question_pack.json" in resp.headers.get("content-disposition", "")
+
+    content_bytes = resp.content
+    validated = validate_pack_bytes(content_bytes)
+    assert validated.schema_version == 1
+    assert len(validated.question_set.questions) == 3
+    assert validated.question_set.subject == "Biology"
+
+
+def test_upload_valid_json_pack(test_setup):
+    client, ctx, app = test_setup
+    sample_resp = client.get("/api/v1/mobile-upload/sample-json")
+    assert sample_resp.status_code == 200
+
+    session_info = _create_test_session(client, ctx)
+    token = session_info["token"]
+
+    resp = client.post(
+        f"/api/v1/mobile-upload/{token}/upload",
+        files={"file": ("biology_pack.json", sample_resp.content, "application/json")},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "NEEDS_REVIEW"
+    assert data["format"] == "json_pack"
+    assert data["is_valid_pack"] is True
+    assert data["summary"]["question_count"] == 3
+    assert data["summary"]["subject"] == "Biology"
+    assert len(data["candidate_questions"]) == 3
+    assert all(q["needs_answer"] is False for q in data["candidate_questions"])
+
+
+def test_upload_invalid_json_syntax(test_setup):
+    client, ctx, app = test_setup
+    session_info = _create_test_session(client, ctx)
+    token = session_info["token"]
+    malformed_bytes = b"{\ninvalid_json: 123"
+
+    resp = client.post(
+        f"/api/v1/mobile-upload/{token}/upload",
+        files={"file": ("broken.json", malformed_bytes, "application/json")},
+    )
+    assert resp.status_code == 422
+    data = resp.json()
+    detail = data.get("detail", data)
+    assert detail["code"] == "JSON_INVALID"
+    assert "couldn't read this JSON file" in detail["message"]
+
+
+def test_upload_invalid_json_pack_schema(test_setup):
+    import json
+    client, ctx, app = test_setup
+    session_info = _create_test_session(client, ctx)
+    token = session_info["token"]
+
+    bad_pack = {
+        "schema_version": 1,
+        "set": {
+            "id": "bad-pack-01",
+            "version": 1,
+            "title": "Bad Pack",
+            "subject": "Physics",
+            "chapter": "Motion",
+            "marking": {"correct": 4, "wrong": -1, "skip": 0},
+        },
+        "questions": [
+            {
+                "id": "q1",
+                "position": 1,
+                "question_text": "What is speed?",
+                "options": [
+                    {"key": "A", "text": "Scalar"},
+                    {"key": "B", "text": "Vector"},
+                    {"key": "C", "text": "Tensor"},
+                    {"key": "D", "text": "None"},
+                ],
+                "correct_key": "Z",
+            }
+        ],
+    }
+
+    resp = client.post(
+        f"/api/v1/mobile-upload/{token}/upload",
+        files={"file": ("invalid_schema.json", json.dumps(bad_pack).encode("utf-8"), "application/json")},
+    )
+    assert resp.status_code == 422
+    data = resp.json()
+    detail = data.get("detail", data)
+    assert detail["code"] == "PACK_SCHEMA_INVALID"
+    assert "formatted_errors" in detail
+    assert any("correct_key" in err for err in detail["formatted_errors"])
+
+
+def test_publish_uploaded_json_pack(test_setup):
+    client, ctx, app = test_setup
+    sample_resp = client.get("/api/v1/mobile-upload/sample-json")
+    session_info = _create_test_session(client, ctx)
+    token = session_info["token"]
+    session_id = session_info["session_id"]
+
+    upload_resp = client.post(
+        f"/api/v1/mobile-upload/{token}/upload",
+        files={"file": ("biology_pack.json", sample_resp.content, "application/json")},
+    )
+    assert upload_resp.status_code == 200
+    upload_data = upload_resp.json()
+
+    publish_payload = {
+        "title": upload_data["metadata_suggestion"]["title"],
+        "subject": upload_data["metadata_suggestion"]["subject"],
+        "chapter": upload_data["metadata_suggestion"]["chapter"],
+        "questions": upload_data["candidate_questions"],
+        "add_to_practice": True,
+    }
+    pub_resp = client.post(f"/api/v1/mobile-upload/{token}/publish", json=publish_payload)
+    assert pub_resp.status_code == 200
+    pub_data = pub_resp.json()
+    assert pub_data["status"] == "SYNCING_TO_DEVICE"
+    assert pub_data["question_count"] == 3
+
+    with app.state.session_factory() as session:
+        session_row = session.get(MobileUploadSession, UUID(session_id))
+        assert session_row.status == "syncing_to_device"
+        assert session_row.result_set_id is not None
+
+        qset = session.get(QuestionSet, session_row.result_set_id)
+        assert qset is not None
+        assert qset.owner_account_id == ctx["account_id"]
+
+        saved = session.get(SavedLibraryItem, (ctx["account_id"], session_row.result_set_id))
+        assert saved is not None
+        assert saved.status == "saved"
+
+        selection = session.scalar(
+            select(LibrarySelection).where(
+                LibrarySelection.study_profile_id == ctx["profile_a_id"],
+                LibrarySelection.set_id == session_row.result_set_id,
+            )
+        )
+        assert selection is not None
+
+        delivery = session.scalar(
+            select(ProfileContentDelivery).where(
+                ProfileContentDelivery.selection_id == selection.id,
+                ProfileContentDelivery.link_id == ctx["link_a_id"],
+            )
+        )
+        assert delivery is not None
+        assert delivery.status == "queued"
+        assert delivery.operation == "install"
