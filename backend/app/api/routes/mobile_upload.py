@@ -5,15 +5,13 @@ import logging
 import secrets
 from collections import defaultdict
 from datetime import timedelta
-from typing import Annotated, Any
+from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import OperationalError, ProgrammingError
-
-LOGGER = logging.getLogger("assessment.mobile_upload")
 
 from backend.app.api.dependencies import AuthenticatedDevice, authenticate_device
 from backend.app.api.routes.student import DB
@@ -26,13 +24,11 @@ from backend.app.db.models import (
     ProfileContentDelivery,
     ProfileDeviceLink,
     QuestionPack,
-    QuestionSet,
     SavedLibraryItem,
     StudentAccount,
     StudyProfile,
 )
 from backend.app.services.auth import token_hash
-from backend.app.services.library import pack_view
 from backend.app.services.pairing import _aware
 from backend.app.services.pdf_parser import (
     PdfParseError,
@@ -40,6 +36,8 @@ from backend.app.services.pdf_parser import (
     parse_pdf_questions,
 )
 from shared.validator import PackValidationError, validate_pack_bytes
+
+LOGGER = logging.getLogger("assessment.mobile_upload")
 
 router = APIRouter(tags=["mobile upload"])
 DeviceActor = Annotated[AuthenticatedDevice, Depends(authenticate_device)]
@@ -608,7 +606,6 @@ async def upload_file(
         )
 
     # Store file in storage backend under temporary mobile namespace
-    safe_name = f"import-{row.id.hex[:12]}-{filename.replace('/', '_').replace('\\', '_')}"
     storage_key = f"mobile-imports-{row.id.hex[:12]}.bin"
     try:
         request.app.state.storage.put(storage_key, content_bytes)
@@ -621,8 +618,6 @@ async def upload_file(
     row.source_filename = filename
     row.source_file_path = storage_key
     session.commit()
-
-    profile = session.get(StudyProfile, row.study_profile_id)
 
     if is_pdf:
         try:

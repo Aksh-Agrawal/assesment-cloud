@@ -555,6 +555,7 @@ def test_revoked_profile_link_returns_profile_not_linked(test_setup):
 
 def test_active_account_missing_table_returns_storage_unavailable(test_setup):
     from unittest.mock import patch
+
     from sqlalchemy.exc import OperationalError
     client, ctx, app = test_setup
     headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
@@ -676,7 +677,6 @@ def _create_test_session(client, ctx):
 
 
 def test_download_sample_json(test_setup):
-    import json
     from shared.validator import validate_pack_bytes
 
     client, ctx, app = test_setup

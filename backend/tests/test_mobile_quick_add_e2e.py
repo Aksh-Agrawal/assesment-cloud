@@ -15,7 +15,7 @@ Verifies the entire lifecycle across Raspberry Pi client and Cloud:
 12. Pi status polling confirms READY.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -29,7 +29,6 @@ from backend.app.config import Settings
 from backend.app.db.models import (
     AccountDeviceLink,
     Base,
-    ContentVersion,
     Device,
     DeviceCredential,
     LibrarySelection,
@@ -37,7 +36,6 @@ from backend.app.db.models import (
     ProfileContentDelivery,
     ProfileDeviceLink,
     QuestionPack,
-    QuestionSet,
     SavedLibraryItem,
     StudentAccount,
     StudyProfile,
