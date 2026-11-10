@@ -8,8 +8,12 @@ import StudentLibrary from "@/components/student-library";
 import BrowserPractice from "@/components/browser-practice";
 import StudentInstitutes from "@/components/student-institutes";
 import StudentHistory from "@/components/student-history";
+import StudentPerformance, { RECENT_ATTEMPT_LIMIT } from "@/components/student-performance";
+import StudentRecovery, { type RecoveryConcept } from "@/components/student-recovery";
+import analyticsStyles from "./student-analytics.module.css";
 import { ToastBanner, showToast } from "@/components/toast";
 import { ApiError } from "@/lib/api";
+import type { HistoryAttempt } from "@/lib/practice";
 import { studentApi, type StudentAccount, type StudyProfile } from "@/lib/student-api";
 
 const navigation = [
@@ -57,6 +61,12 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [analytics, setAnalytics] = useState<{
+    profileId: string;
+    recovery: RecoveryConcept[];
+    attempts: HistoryAttempt[];
+  } | null>(null);
+  const [analyticsLoad, setAnalyticsLoad] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [deviceOnline, setDeviceOnline] = useState(false);
 
@@ -123,14 +133,16 @@ export default function StudentPortal({ route }: { route: string[] }) {
         if (selected && typeof localStorage !== "undefined") {
           localStorage.setItem("study-profile", selected.id);
         }
-        if (section === "analytics") {
-          setProfile(null);
+        if (analyticsId) {
           setError("");
-          const list = await studentApi<StudyProfile[]>("profiles");
-          if (active) setProfiles(list);
-          if (analyticsId) {
-            await studentApi("profiles/" + encodeURIComponent(analyticsId) + "/analytics");
-            if (active) setProfile(list.find((p) => p.id === analyticsId) || null);
+          setLoading(false);
+          const base = "profiles/" + encodeURIComponent(analyticsId);
+          const [recovery, history] = await Promise.all([
+            studentApi<{ recovery: RecoveryConcept[] }>(base + "/analytics"),
+            studentApi<{ items: HistoryAttempt[] }>(base + "/history?limit=" + RECENT_ATTEMPT_LIMIT),
+          ]);
+          if (active) {
+            setAnalytics({ profileId: analyticsId, recovery: recovery.recovery, attempts: history.items });
           }
         }
         if (section === "profiles") {
@@ -158,7 +170,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
     return () => {
       active = false;
     };
-  }, [section, profileId, authPage, analyticsId, routeProfile]);
+  }, [section, profileId, authPage, analyticsId, routeProfile, analyticsLoad]);
 
   async function perform(action: () => Promise<void>) {
     setError("");
@@ -738,35 +750,44 @@ export default function StudentPortal({ route }: { route: string[] }) {
                   )}
 
                   {section === "analytics" && (
-                    <div className="analytics-section">
-                      <h1>Analytics</h1>
-                      <p>Your performance analytics will appear here.</p>
-                      <p>
-                        Your assessment history is being preserved for future analytics. Detailed metrics have
-                        not yet been enabled.
-                      </p>
-                      <label>
-                        Study Profile
-                        <select
-                          value={analyticsId || ""}
-                          onChange={(e) => router.push("/analytics/" + e.target.value)}
-                        >
-                          <option value="">Choose a study profile</option>
-                          {profiles.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} / {p.exam_context}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {profile && profile.id === analyticsId && !error && (
-                        <div className="analytics-profile-detail">
-                          <p>
-                            Selected Study Profile: {profile.name} / {profile.exam_context}
-                          </p>
-                          <Link href={"/history/profile/" + profile.id}>View History</Link>
+                    <div className={analyticsStyles.page}>
+                      <header className={analyticsStyles.pageHeader}>
+                        <div>
+                          <p className={analyticsStyles.eyebrow}>Study progress</p>
+                          <h1>Analytics</h1>
+                          <p>Track how you answer, how confident you feel, and what to revisit.</p>
                         </div>
-                      )}
+                        <div className={analyticsStyles.pageControls}>
+                          <div className={analyticsStyles.profileControl}>
+                            <label htmlFor="analytics-profile">Study Profile</label>
+                            <select
+                              id="analytics-profile"
+                              value={analyticsId || ""}
+                              onChange={(e) => router.push(e.target.value ? "/analytics/" + e.target.value : "/analytics")}
+                            >
+                              <option value="">Choose a study profile</option>
+                              {profiles.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name} / {p.exam_context}</option>
+                              ))}
+                            </select>
+                          </div>
+                          {analytics && analytics.profileId === analyticsId && !error && (
+                            <Link className="button secondary" href={"/history/profile/" + analytics.profileId}>View History</Link>
+                          )}
+                        </div>
+                      </header>
+                      {!analyticsId && <div className={analyticsStyles.panel}><p>Choose a study profile to see your recovery progress.</p></div>}
+                      {error && <button className="button" type="button" onClick={() => setAnalyticsLoad(analyticsLoad + 1)}>Retry Analytics</button>}
+                      {analyticsId && !error && (analytics?.profileId === analyticsId ? (
+                        <div className={analyticsStyles.content} key={analyticsId}>
+                          <StudentPerformance profileId={analyticsId} attempts={analytics.attempts} />
+                          <StudentRecovery profileId={analyticsId} concepts={analytics.recovery}
+                            onRefresh={() => setAnalyticsLoad(analyticsLoad + 1)} />
+                        </div>
+                      ) : <div className={analyticsStyles.loading} role="status">
+                        <span className="visually-hidden">Loading analytics…</span>
+                        <div /><div /><div />
+                      </div>)}
                     </div>
                   )}
 

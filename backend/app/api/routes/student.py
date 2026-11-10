@@ -14,6 +14,7 @@ from backend.app.db.models import (
     InstituteMembership,
     LibrarySelection,
     PracticeSession,
+    ProfileContentDelivery,
     ProfileDeviceLink,
     ProfileLinkSession,
     StudentAccount,
@@ -21,6 +22,7 @@ from backend.app.db.models import (
     StudyProfile,
 )
 from backend.app.services.auth import token_hash
+from backend.app.services.recovery import recovery_concepts
 from backend.app.services.student_auth import COOKIE, current_student, start_session
 
 router = APIRouter(prefix="/api/v1/student", tags=["student"])
@@ -249,10 +251,31 @@ def restore(profile_id: UUID, request: Request, session: DB, account: Student):
 
 
 @router.get("/profiles/{profile_id}/analytics")
-def analytics(profile_id: UUID, session: DB, account: Student):
+def analytics(profile_id: UUID, request: Request, session: DB, account: Student):
     profile = owned(session, account, profile_id)
-    return {"status": "not_available", "study_profile_id": profile.id, "metrics": [],
-            "message": "Your performance analytics will appear here."}
+    now = request.app.state.clock()
+    concepts = recovery_concepts(session, account, profile, now)
+    link_id = session.scalar(select(ProfileDeviceLink.id).where(
+        ProfileDeviceLink.study_profile_id == profile.id,
+        ProfileDeviceLink.student_account_id == account.id,
+        ProfileDeviceLink.status == "active",
+    ).order_by(ProfileDeviceLink.created_at.desc()).limit(1))
+    pi_checks = dict(session.execute(
+        select(LibrarySelection.set_id, ProfileContentDelivery.status)
+        .join(ProfileContentDelivery, ProfileContentDelivery.selection_id == LibrarySelection.id)
+        .where(LibrarySelection.study_profile_id == profile.id,
+               LibrarySelection.status == "active",
+               LibrarySelection.set_id.startswith("recovery-pi-"),
+               ProfileContentDelivery.link_id == link_id,
+               ProfileContentDelivery.operation == "install")
+    ).all()) if link_id else {}
+    return {
+        "study_profile_id": profile.id,
+        "recovery": [{**(view := concept.view(key, now, profile.status == "active")),
+                      "can_send_to_pi": link_id is not None and view["can_start"],
+                      "pi_status": pi_checks.get(concept.pi_pack_id(profile.id, key))}
+                     for key, concept in reversed(list(concepts.items()))],
+    }
 
 
 @router.delete("/profiles/{profile_id}")

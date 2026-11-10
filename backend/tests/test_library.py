@@ -33,7 +33,7 @@ def cleanup(client):
         session.commit()
 
 
-def publish(client, version=1, visible=True):
+def publish(client, version=1, visible=True, *, pack=None):
     from backend.app.db.models import AdminUser
     from backend.app.services.auth import password_hash
     with client.app.state.session_factory() as session:
@@ -45,7 +45,8 @@ def publish(client, version=1, visible=True):
     assert client.post("/api/v1/admin/auth/login", headers=ORIGIN, json={
         "email": "library-staff@test", "password": "staff-test-password"
     }).status_code == 200
-    pack = json.loads(Path("content/sample_biology.json").read_text())
+    if pack is None:
+        pack = json.loads(Path("content/sample_biology.json").read_text())
     pack["set"]["version"] = version
     data = json.dumps(pack).encode()
     upload = client.post("/api/v1/admin/content/upload", content=data, headers=ORIGIN)

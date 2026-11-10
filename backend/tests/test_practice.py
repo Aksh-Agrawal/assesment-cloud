@@ -1,5 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from datetime import timedelta
+from json import loads
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,7 +19,7 @@ from backend.app.db.models import (
     StudentLibraryPublication,
 )
 from backend.tests.test_library import publish
-from backend.tests.test_student_identity import BASE, ORIGIN, create, register
+from backend.tests.test_student_identity import BASE, ORIGIN, PASSWORD, create, register
 from backend.tests.test_student_identity import client as student_client
 
 
@@ -220,3 +223,110 @@ def test_device_upload_cannot_take_a_reserved_browser_uuid(client, payload, auth
     assert client.get(BASE + "/practice/" + draft["attempt_id"]).json()["revision"] == 0
     with client.app.state.session_factory() as session:
         assert session.scalar(select(func.count(Attempt.id))) == 0
+
+
+def test_verified_recovery_requires_a_delayed_fresh_check(client):
+    profile = prepare(client)[1]
+    baseline = start(client, profile)
+    analytics = f"{BASE}/profiles/{profile['id']}/analytics"
+    assert client.get(analytics).json()["recovery"] == []
+
+    def finish(draft, *answers):
+        progress = deepcopy(draft["progress"])
+        for response, (selected_key, confidence) in zip(progress["responses"], answers):
+            response.update(selected_key=selected_key, confidence=confidence)
+        progress["phase"] = "submit_confirm"
+        saved, _ = save(client, draft, progress)
+        result = client.post(
+            f"{BASE}/practice/{draft['attempt_id']}/submit",
+            json={"revision": saved["revision"]}, headers=ORIGIN,
+        )
+        assert result.status_code == 200, result.text
+
+    def history():
+        [concept] = client.get(analytics).json()["recovery"]
+        return [(answer["confidence"], answer["is_correct"])
+                for answer in concept["confidence_history"]]
+
+    finish(baseline, ("B", "sure"))
+    [concept] = client.get(analytics).json()["recovery"]
+    assert (concept["topic"], concept["status"]) == ("Cell Theory", "waiting")
+    assert history() == [("sure", False)]
+    endpoint = f"{analytics}/recovery/{concept['id']}/start"
+    assert client.post(endpoint, json={"attempt_id": str(uuid4())}, headers=ORIGIN).status_code == 409
+
+    pack = loads(Path("content/sample_biology.json").read_bytes())
+    pack["set"]["id"] = "recovery-variant-fixture"
+    original = pack["questions"][0]
+    duplicate = dict(original, id="recovery-copy-question")
+    variant = dict(original, id="recovery-fresh-question", position=2,
+                   question_text="Which principle describes the origin of a new cell?")
+    next_variant = dict(original, id="recovery-second-question", position=3,
+                        question_text="Which cell theory principle does cell division illustrate?")
+    pack["questions"] = [duplicate, variant, next_variant]
+    publish(client, pack=pack)
+    now = client.app.state.clock()
+    client.app.state.clock = lambda: now + timedelta(days=7, minutes=1)
+    assert client.post(BASE + "/auth/login", json={"email": "a@example.com", "password": PASSWORD},
+                       headers=ORIGIN).status_code == 200
+
+    finish(start(client, profile), ("A", "sure"))
+    assert history() == [("sure", False)]
+    assert client.get(analytics).json()["recovery"][0]["status"] == "ready"
+
+    body = {"attempt_id": str(uuid4())}
+    first_check = client.post(endpoint, json=body, headers=ORIGIN)
+    assert first_check.status_code == 201, first_check.text
+    draft = first_check.json()
+    assert draft["question_order"] == [variant["id"]]
+    assert "correct_key" not in draft["questions"][0]
+    assert client.get(analytics).json()["recovery"][0]["status"] == "in_progress"
+    assert history() == [("sure", False)]
+    assert client.post(endpoint, json=body, headers=ORIGIN).json()["attempt_id"] == draft["attempt_id"]
+    concurrent_retry = client.post(endpoint, json={"attempt_id": str(uuid4())}, headers=ORIGIN)
+    assert concurrent_retry.json()["attempt_id"] == draft["attempt_id"]
+    finish(draft, ("A", "guessing"))
+    [concept] = client.get(analytics).json()["recovery"]
+    assert concept["status"] == "ready"
+    assert concept["last_check_attempt_id"] == draft["attempt_id"]
+    assert concept["verified_attempt_id"] is None
+
+    next_check = client.post(endpoint, json={"attempt_id": str(uuid4())}, headers=ORIGIN)
+    assert next_check.status_code == 201, next_check.text
+    next_draft = next_check.json()
+    assert next_draft["question_order"] == [next_variant["id"]]
+    finish(next_draft, ("A", "not_sure"))
+    assert history() == [("sure", False), ("guessing", True), ("not_sure", True)]
+    [concept] = client.get(analytics).json()["recovery"]
+    assert concept["status"] == "recovered"
+    assert concept["verified_attempt_id"] == next_draft["attempt_id"]
+    assert not concept["can_start"]
+
+    with client.app.state.session_factory() as session:
+        stored = session.get(PracticeSession, UUID(next_draft["attempt_id"]))
+        assert stored.content_snapshot["recovery_concept"] == concept["id"]
+
+    # Fresh answers in ordinary practice extend the timeline even after recovery.
+    pack["set"]["id"] = "recovery-follow-up-fixture"
+    pack["questions"] = [
+        dict(original, id="follow-up-first", question_text="What does cell division demonstrate?"),
+        dict(original, id="follow-up-second", position=2,
+             question_text="How does a new cell arise according to cell theory?"),
+    ]
+    publish(client, pack=pack)
+    profile_path = f"{BASE}/profiles/{profile['id']}"
+    set_id = pack["set"]["id"]
+    assert client.post(f"{profile_path}/library", json={"set_id": set_id},
+                       headers=ORIGIN).status_code == 201
+    follow_up = client.post(f"{profile_path}/practice/start",
+                            json={"attempt_id": str(uuid4()), "set_id": set_id}, headers=ORIGIN)
+    assert follow_up.status_code == 201, follow_up.text
+    finish(follow_up.json(), ("A", "sure"), ("B", "sure"))
+    assert client.get(analytics).json()["recovery"][0]["status"] == "waiting"
+    assert history() == [
+        ("sure", False), ("guessing", True), ("not_sure", True), ("sure", True), ("sure", False),
+    ]
+
+    register(client, "other@example.com")
+    assert client.get(analytics).status_code == 404
+    assert client.post(endpoint, json=body, headers=ORIGIN).status_code == 404

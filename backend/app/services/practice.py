@@ -81,7 +81,9 @@ def practice_view(row):
 
 
 def score_practice(row):
-    validated = validate_pack_bytes(json.dumps(row.content_snapshot).encode()).question_set
+    snapshot = dict(row.content_snapshot)
+    snapshot.pop("recovery_concept", None)
+    validated = validate_pack_bytes(json.dumps(snapshot).encode()).question_set
     by_id = {q.id: q for q in validated.questions}
     answers = [
         Response(

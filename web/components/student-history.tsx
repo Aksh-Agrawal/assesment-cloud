@@ -33,7 +33,9 @@ export default function StudentHistory({ route }: { route: string[] }) {
   const [profileId, setProfileId] = useState(initialProfileId || "");
   const [items, setItems] = useState<HistoryAttempt[]>([]);
   const [detail, setDetail] = useState<HistoryAttempt | null>(null);
-  const [review, setReview] = useState<"none" | "all" | "wrong">("none");
+  const [review, setReview] = useState<"none" | "all" | "wrong" | "confident">(
+    route[1] === "confident-mistakes" ? "confident" : "none",
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
   const [offset, setOffset] = useState(0);
@@ -70,6 +72,10 @@ export default function StudentHistory({ route }: { route: string[] }) {
     void load();
     return () => { active = false; };
   }, [attemptId, profileId, offset, source, revision]);
+  const reviewed = detail?.review?.filter(q =>
+    (review !== "wrong" && review !== "confident") ||
+    (q.is_correct === false && (review !== "confident" || q.confidence === "sure")),
+  );
   if (attemptId) return <section className="practice-result">
     <h1>Attempt Result</h1>{error && <p role="alert">{error}</p>}{busy && <p>Loading result...</p>}
     {detail && <><h2>{detail.title}</h2><p>Study Profile: {detail.study_profile_name || detail.study_profile_id} / {detail.content_origin === "student_created" ? "Student-created content" : "Published content"}</p><p>{detail.institute_assignment_id ? "Institute Assignment / " + detail.institute_name + " / " + detail.assignment_title : "Personal Practice"}</p>
@@ -88,9 +94,10 @@ export default function StudentHistory({ route }: { route: string[] }) {
           <td>{label.replace("_", " ")}</td><td>{count.total}</td><td>{count.correct}</td><td>{count.wrong}</td></tr>)}</tbody></table>
       <div className="practice-actions"><button onClick={() => setReview("all")}>Review All</button>
         <button onClick={() => setReview("wrong")}>Review Wrong</button>
-        <Link href={"/history/profile/" + detail.study_profile_id}>Done / History</Link></div>
-      {review !== "none" && <section aria-label="Answer review"><h2>{review === "wrong" ? "Review Wrong" : "Review All"}</h2>
-        {detail.review?.filter(q => review !== "wrong" || q.is_correct === false).map((q, i) => <article key={q.question_id} className="student-link">
+        <Link href={"/history/profile/" + detail.study_profile_id}>Done / History</Link>
+        <Link href={"/analytics/" + detail.study_profile_id}>View Analytics</Link></div>
+      {review !== "none" && <section aria-label="Answer review"><h2>{review === "confident" ? "Confident mistakes" : review === "wrong" ? "Review Wrong" : "Review All"}</h2>
+        {reviewed?.map((q, i) => <article key={q.question_id} className="student-link">
           <h3>{i + 1}. {q.question_text || "Question text unavailable for this retained device result."}</h3>
           {q.options.map(option => <p key={option.key}>{option.key}. {option.text}</p>)}
           <p>Selected answer: {q.selected_key || "Skipped"}</p><p>Correct answer: {q.correct_key || "Not available"}</p>
@@ -98,7 +105,8 @@ export default function StudentHistory({ route }: { route: string[] }) {
           <p>{q.is_correct === true ? "Correct" : q.is_correct === false ? "Wrong" : "Skipped"}</p>
           {q.marked_review && <p>Marked for review</p>}{q.explanation && <p>Explanation: {q.explanation}</p>}
         </article>)}
-        {review === "wrong" && !detail.review?.some(q => q.is_correct === false) && <p>No wrong answers.</p>}
+        {review === "wrong" && !reviewed?.length && <p>No wrong answers.</p>}
+        {review === "confident" && !reviewed?.length && <p>No confident mistakes.</p>}
       </section>}
     </>}
     {error && <button onClick={() => setRevision(v => v + 1)}>Retry history</button>}

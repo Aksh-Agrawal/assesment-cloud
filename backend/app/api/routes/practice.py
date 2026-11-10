@@ -10,7 +10,14 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.api.routes.student import DB, Student, owned
-from backend.app.db.models import Attempt, AttemptResponse, LibrarySelection, PracticeSession
+from backend.app.db.models import (
+    Attempt,
+    AttemptResponse,
+    LibrarySelection,
+    PracticeSession,
+    QuestionPack,
+    StudyProfile,
+)
 from backend.app.services.library import latest
 from backend.app.services.pairing import _aware
 from backend.app.services.practice import (
@@ -23,6 +30,7 @@ from backend.app.services.practice import (
     require_practice,
     score_practice,
 )
+from backend.app.services.recovery import recovery_concepts
 from shared.validator import validate_pack_bytes
 
 router = APIRouter(prefix="/api/v1/student", tags=["student practice and history"])
@@ -45,7 +53,8 @@ def start(profile_id: UUID, body: Start, request: Request, session: DB, account:
     if previous is not None:
         if previous.student_account_id != account.id or previous.study_profile_id != profile.id:
             raise HTTPException(409, "Practice identity unavailable")
-        if previous.content_snapshot["set"]["id"] != body.set_id or previous.institute_assignment_id != body.institute_assignment_id:
+        if (previous.recovery_concept or previous.content_snapshot["set"]["id"] != body.set_id
+                or previous.institute_assignment_id != body.institute_assignment_id):
             raise HTTPException(409, "Practice identity conflicts with another pack")
         return practice_view(previous)
     if session.scalar(select(Attempt.id).where(Attempt.device_attempt_id == body.attempt_id)):
@@ -66,6 +75,27 @@ def start(profile_id: UUID, body: Start, request: Request, session: DB, account:
             raise HTTPException(404, "Assignment content not found")
     if profile.status != "active" or pack is None or (selected is None and body.institute_assignment_id is None):
         raise HTTPException(404, "Selected practice content not found")
+    snapshot = read_practice_pack(request, pack)
+    row = new_draft(profile, pack, snapshot, body.attempt_id, request.app.state.clock(),
+                    assignment_id=body.institute_assignment_id)
+    session.add(row)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        existing = require_practice(session, account, body.attempt_id)
+        if (
+            existing.recovery_concept
+            or existing.study_profile_id != profile.id
+            or existing.content_snapshot["set"]["id"] != body.set_id
+            or existing.institute_assignment_id != body.institute_assignment_id
+        ):
+            raise HTTPException(409, "Practice identity conflict") from None
+        return practice_view(existing)
+    return practice_view(row)
+
+
+def read_practice_pack(request, pack):
     try:
         data = request.app.state.storage.get(pack.storage_path)
         validated = validate_pack_bytes(data)
@@ -73,15 +103,20 @@ def start(profile_id: UUID, body: Start, request: Request, session: DB, account:
         raise HTTPException(503, "Practice content temporarily unavailable") from None
     if validated.sha256 != pack.sha256 or len(data) != pack.size_bytes:
         raise HTTPException(503, "Practice content temporarily unavailable")
-    snapshot = json.loads(data)
+    return json.loads(data)
+
+
+def new_draft(profile, pack, snapshot, attempt_id, now, *, assignment_id=None,
+              recovery_concept=None):
     order = [q["id"] for q in questions(snapshot)]
-    now = request.app.state.clock()
-    row = PracticeSession(
-        id=body.attempt_id,
-        student_account_id=account.id,
+    if recovery_concept is not None:
+        snapshot = {**snapshot, "recovery_concept": recovery_concept}
+    return PracticeSession(
+        id=attempt_id,
+        student_account_id=profile.account_id,
         study_profile_id=profile.id,
         pack_id=pack.id,
-        institute_assignment_id=body.institute_assignment_id,
+        institute_assignment_id=assignment_id,
         content_snapshot=snapshot,
         question_order=order,
         progress={
@@ -103,19 +138,54 @@ def start(profile_id: UUID, body: Start, request: Request, session: DB, account:
         started_at=now,
         updated_at=now,
     )
+
+
+class StartRecovery(StrictInput):
+    attempt_id: UUID
+
+
+@router.post("/profiles/{profile_id}/analytics/recovery/{concept_id}/start", status_code=201)
+def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, request: Request,
+                   session: DB, account: Student):
+    profile = owned(session, account, profile_id)
+    # Serialize recovery starts for the same profile in both PostgreSQL and SQLite.
+    session.execute(update(StudyProfile).where(StudyProfile.id == profile.id)
+                    .values(updated_at=StudyProfile.updated_at))
+    session.refresh(profile)
+    if profile.status != "active":
+        raise HTTPException(409, "Restore this study profile to start a recovery check.")
+    previous = session.get(PracticeSession, body.attempt_id)
+    if previous is not None:
+        if previous.study_profile_id == profile.id and previous.recovery_concept == concept_id:
+            return practice_view(previous)
+        raise HTTPException(409, "Practice identity unavailable")
+    if session.scalar(select(Attempt.id).where(Attempt.device_attempt_id == body.attempt_id)):
+        raise HTTPException(409, "Practice identity unavailable")
+
+    now = request.app.state.clock()
+    concept = recovery_concepts(session, account, profile, now).get(concept_id)
+    if concept is None:
+        raise HTTPException(404, "Recovery concept not found.")
+    if concept.draft_id:
+        return practice_view(require_practice(session, account, concept.draft_id))
+    if not concept.candidate:
+        raise HTTPException(409, "This recovery check is no longer available. Refresh Analytics.")
+
+    pack_id, question_id = concept.candidate
+    pack = session.get(QuestionPack, pack_id)
+    snapshot = read_practice_pack(request, pack)
+    question = next((q for q in snapshot["questions"] if q["id"] == question_id), None)
+    if question is None:
+        raise HTTPException(503, "Recovery question temporarily unavailable.")
+    snapshot["set"]["title"] = f"Recovery check: {concept.topic}"[:200]
+    snapshot["questions"] = [dict(question, position=1)]
+    row = new_draft(profile, pack, snapshot, body.attempt_id, now, recovery_concept=concept_id)
     session.add(row)
     try:
         session.commit()
     except IntegrityError:
         session.rollback()
-        existing = require_practice(session, account, body.attempt_id)
-        if (
-            existing.study_profile_id != profile.id
-            or existing.content_snapshot["set"]["id"] != body.set_id
-            or existing.institute_assignment_id != body.institute_assignment_id
-        ):
-            raise HTTPException(409, "Practice identity conflict") from None
-        return practice_view(existing)
+        raise HTTPException(409, "Practice identity unavailable") from None
     return practice_view(row)
 
 

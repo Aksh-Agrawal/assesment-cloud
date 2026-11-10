@@ -415,6 +415,10 @@ class PracticeSession(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
+    @property
+    def recovery_concept(self) -> str | None:
+        return self.content_snapshot.get("recovery_concept")
+
 
 class Institute(Base):
     __tablename__ = "institutes"

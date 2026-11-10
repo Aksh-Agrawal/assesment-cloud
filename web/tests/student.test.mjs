@@ -29,6 +29,9 @@ function harness(route, api) {
 
     "next/navigation": { useRouter: () => ({ push: path => destinations.push(path) }) },
     "@/lib/api": { ApiError }, "@/lib/student-api": { studentApi: api },
+    "./student-analytics.module.css": { __esModule: true, default: {} },
+    "@/components/student-performance": { __esModule: true, default: "student-performance", RECENT_ATTEMPT_LIMIT: 20 },
+    "@/components/student-recovery": { __esModule: true, default: "student-recovery" },
   }).default;
   function render() { cursor = 0; return Component({ route }); }
   function nodes(tree) {
@@ -74,10 +77,10 @@ test("selected profile loads detail with edit and archive", async () => {
   assert.ok(text.includes("Save profile"));
   assert.ok(text.includes("Archive profile"));
 });
-test("analytics contains the reserved placeholder", async () => {
+test("analytics asks for a study profile before loading recovery", async () => {
   const h = harness(["analytics"], async path => path === "me" ? me : []);
   const text = h.text(await h.load());
-  assert.ok(text.includes("Your performance analytics will appear here."));
+  assert.ok(text.includes("Choose a study profile to see your recovery progress."));
   assert.doesNotMatch(text, /predicted|ranking|projection|recommendation/i);
 });
 test("login and registration have credentials and a separate staff entry", () => {
@@ -195,15 +198,18 @@ test("analytics navigation retains selected profile and links only its history",
     calls.push(path);
     if(path==="me")return me;
     if(path==="profiles")return [{id:"p1",name:"NEET",exam_context:"NEET"},{id:"p2",name:"JEE",exam_context:"JEE"}];
-    assert.equal(path,"profiles/p1/analytics");return {status:"not_available",metrics:[]};
+    if(path==="profiles/p1/analytics")return {recovery:[]};
+    assert.equal(path,"profiles/p1/history?limit=20");return {items:[{attempt_id:"a1"}]};
   });
   const tree=await h.load();
-  assert.match(h.text(tree),/Selected Study Profile:/);
   assert.ok(h.nodes(tree).some(n=>n.props?.href==="/history/profile/p1"));
   const select=h.nodes(tree).find(n=>n.type==="select");
   select.props.onChange({target:{value:"p2"}});
   assert.deepEqual(h.destinations,["/analytics/p2"]);
   assert.ok(calls.includes("profiles/p1/analytics"));
+  assert.ok(calls.includes("profiles/p1/history?limit=20"));
+  assert.ok(h.nodes(tree).some(n=>n.type==="student-performance" && n.props.attempts[0].attempt_id==="a1"));
+  assert.ok(h.nodes(tree).some(n=>n.type==="student-recovery" && n.props.profileId==="p1"));
 });
 
 test("foreign analytics profile fails closed without a history link",async()=>{

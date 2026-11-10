@@ -1,12 +1,13 @@
 """Independent student library and authenticated linked-profile downloads."""
 
+import json
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from backend.app.api.dependencies import AuthenticatedDevice, authenticate_device
 from backend.app.api.routes.admin import User, required
@@ -21,6 +22,7 @@ from backend.app.db.models import (
     SavedLibraryItem,
     StudentAccount,
     StudentLibraryPublication,
+    StudyProfile,
 )
 from backend.app.services.library import (
     delivery_for_pack,
@@ -33,6 +35,7 @@ from backend.app.services.library import (
     selection_view,
 )
 from backend.app.services.profile_links import require_device_profile_link
+from backend.app.services.recovery import recovery_concepts
 
 router = APIRouter(tags=["student library"])
 DeviceActor = Annotated[AuthenticatedDevice, Depends(authenticate_device)]
@@ -211,20 +214,25 @@ def add(profile_id: UUID, body: SelectInput, request: Request, session: DB, acco
         raise HTTPException(409, "Archived profile cannot select content")
     if latest(session, body.set_id, account.id) is None:
         raise HTTPException(404, "Library item not found")
+    row = select_content(session, profile, body.set_id, request.app.state.clock())
+    session.commit()
+    return selection_view(session, row)
+
+
+def select_content(session, profile, set_id, now):
     row = session.scalar(
         select(LibrarySelection)
         .where(
-            LibrarySelection.study_profile_id == profile.id, LibrarySelection.set_id == body.set_id
+            LibrarySelection.study_profile_id == profile.id, LibrarySelection.set_id == set_id
         )
         .with_for_update()
     )
-    now = request.app.state.clock()
     if row is None:
         row = LibrarySelection(
             id=uuid4(),
-            student_account_id=account.id,
+            student_account_id=profile.account_id,
             study_profile_id=profile.id,
-            set_id=body.set_id,
+            set_id=set_id,
             version_policy="latest_available",
             status="active",
             created_at=now,
@@ -234,8 +242,7 @@ def add(profile_id: UUID, body: SelectInput, request: Request, session: DB, acco
     else:
         from backend.app.services.device_operations import request_present
         request_present(session, row, now)
-    session.commit()
-    return selection_view(session, row)
+    return row
 
 
 @router.delete(PREFIX + "/{selection_id}")
@@ -278,12 +285,17 @@ def send(
         raise HTTPException(404, "Linked profile not found")
     if row.status != "active" or profile.status != "active" or latest(session, row.set_id, account.id) is None:
         raise HTTPException(409, "Selection is unavailable")
+    queue_install(session, row, link, request.app.state.clock())
+    session.commit()
+    return selection_view(session, row)
+
+
+def queue_install(session, row, link, now):
     delivery = session.scalar(
         select(ProfileContentDelivery).where(
             ProfileContentDelivery.selection_id == row.id, ProfileContentDelivery.link_id == link.id
         ).with_for_update()
     )
-    now = request.app.state.clock()
     if delivery is None:
         delivery = ProfileContentDelivery(
             id=uuid4(),
@@ -297,8 +309,40 @@ def send(
     elif delivery.operation == "remove" or delivery.status in {"failed", "removed"}:
         from backend.app.services.device_operations import restart_install
         restart_install(delivery, now)
+
+
+@router.post("/api/v1/student/profiles/{profile_id}/analytics/recovery/{concept_id}/send-to-pi", status_code=201)
+def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: DB, account: Student):
+    from backend.app.api.routes.uploads import save_pack
+
+    profile = owned(session, account, profile_id)
+    session.execute(update(StudyProfile).where(StudyProfile.id == profile.id)
+                    .values(updated_at=StudyProfile.updated_at))
+    session.refresh(profile)
+    link = session.scalar(select(ProfileDeviceLink).where(
+        ProfileDeviceLink.study_profile_id == profile.id,
+        ProfileDeviceLink.student_account_id == account.id,
+        ProfileDeviceLink.status == "active",
+    ).order_by(ProfileDeviceLink.created_at.desc()).limit(1))
+    if profile.status != "active" or link is None:
+        raise HTTPException(409, "Connect this study profile to a Raspberry Pi first.")
+    now = request.app.state.clock()
+    concept = recovery_concepts(session, account, profile, now).get(concept_id)
+    if not concept or not concept.candidate or concept.verified_attempt_id:
+        raise HTTPException(409, "A fresh recovery question is not available yet.")
+    pack_id, question_id = concept.candidate
+    data = session.scalar(select(ContentVersion.data).where(ContentVersion.pack_id == pack_id))
+    content = json.loads(data)
+    question = next(q for q in content["questions"] if q["id"] == question_id)
+    set_id = concept.pi_pack_id(profile.id, concept_id)
+    if session.get(QuestionSet, set_id) is None:
+        content["set"].update(id=set_id, version=1, title=f"Recovery check: {concept.topic}"[:200])
+        content["questions"] = [dict(question, position=1)]
+        save_pack(session, request.app.state.storage, content, now, owner_id=account.id)
+    row = select_content(session, profile, set_id, now)
+    queue_install(session, row, link, now)
     session.commit()
-    return selection_view(session, row)
+    return {"set_id": set_id, "status": "queued"}
 
 
 def device_link(session, device, link_id, local_profile_id):
