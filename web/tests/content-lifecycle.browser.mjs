@@ -1,5 +1,6 @@
 // Real Edge + Next proxy + cloud HTTP routes + device reconciliation and SQLite.
 import assert from "node:assert/strict";
+import { seedJeeMainStream } from "./browser-stream-fixture.mjs";
 import { createRequire } from "node:module";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,6 +50,7 @@ config=AppConfig(api_base_url=${JSON.stringify(apiOrigin)}, database_path=Path($
 const syncPi = () => runPython(piConfig + "\nresult=run_cycle(config,refresh=True)\nassert not (result.stage_failures or result.authentication_failures or result.permanent_failures), result\n");
 try {
   await ready(apiOrigin + "/health"); await ready(webOrigin + "/register");
+  seedJeeMainStream(root, python, env);
   browser = await chromium.launch({ channel: "msedge", headless: true });
   const page = await browser.newPage();
   const errors = [];
@@ -58,9 +60,10 @@ try {
   await page.getByLabel("Email", { exact: true }).fill("collection-browser@example.test");
   await page.getByLabel("Password", { exact: true }).fill("collection-browser-password");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await page.waitForURL("**/profiles");
+  await page.waitForURL(webOrigin + "/");
+  await page.goto(webOrigin + "/profiles");
   await page.getByLabel("Profile name").fill("NEET");
-  await page.getByLabel("Exam context").fill("NEET");
+  await page.getByLabel("Study stream").selectOption("JEE Main");
   await page.getByRole("button", { name: "Create profile", exact: true }).click();
   await page.waitForURL(/\/profiles\/[a-f0-9-]+$/);
   const profileId = page.url().split("/").at(-1);
@@ -106,7 +109,7 @@ run_cycle(config,refresh=True)
   await main.getByRole("button", { name: "My Library", exact: true }).click();
   await main.getByRole("button", { name: "Remove from My Library", exact: true }).click();
   await main.getByRole("button", { name: "Remove from My Library", exact: true }).waitFor({ state: "detached" });
-  await main.getByRole("button", { name: "All", exact: true }).click();
+  await main.getByRole("button", { name: "General", exact: true }).click();
   await main.getByRole("button", { name: "Add to My Library", exact: true }).click();
   await main.getByRole("button", { name: "Add to Practice", exact: true }).click();
   await main.getByText("Added to Practice.", { exact: true }).waitFor();

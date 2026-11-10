@@ -1,23 +1,24 @@
 "use client";
-import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import PracticeSetup from "@/components/practice-setup";
 import { ApiError } from "@/lib/api";
 import { studentApi } from "@/lib/student-api";
 import { practiceClock, progressCounts, displayDuration, type Practice, type Progress } from "@/lib/practice";
 
 type SaveBody = { revision: number; mutation_id: string; progress: Progress };
 type Pending = { kind: "save"; body: SaveBody } | { kind: "submit"; body: { revision: number } };
-type Setup = { title: string; version: number; question_count: number; profileName: string };
 export default function BrowserPractice({ route }: { route: string[] }) {
+  return route[0] === "setup"
+    ? <PracticeSetup key={JSON.stringify(route)} profileId={route[1]} setId={route[2]} assignmentId={route[3]} />
+    : <PracticeRunner key={route[0]} attemptId={route[0]} />;
+}
+
+function PracticeRunner({ attemptId }: { attemptId: string }) {
   const router = useRouter();
-  const setup = route[0] === "setup";
-  const profileId = setup ? route[1] : "";
-  const setId = setup ? route[2] : "";
-  const assignmentId = setup ? route[3] : undefined;
-  const attemptId = setup ? "" : route[0];
-  const [pack, setPack] = useState<Setup | null>(null);
   const [draft, setDraft] = useState<Practice | null>(null);
+  const [numberAnswer, setNumberAnswer] = useState<{ questionId: string; value: string }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retryAvailable, setRetryAvailable] = useState(false);
@@ -33,21 +34,11 @@ export default function BrowserPractice({ route }: { route: string[] }) {
     async function load() {
       setError("");
       try {
-        if (setup) {
-          const [content, profile] = await Promise.all([
-            assignmentId ? studentApi<(Setup & {assignment_id:string})[]>("profiles/" + profileId + "/institute-work").then(rows => {
-              const item = rows.find(w => w.assignment_id === assignmentId); if (!item) throw new Error("Assignment unavailable"); return item;
-            }) : studentApi<Setup>("library/" + encodeURIComponent(setId || "")),
-            studentApi<{ name: string }>("profiles/" + profileId),
-          ]);
-          if (active) setPack({ ...content, profileName: profile.name });
-        } else {
-          const value = await studentApi<Practice>("practice/" + attemptId);
-          if (!active) return;
-          if (value.status === "completed") { router.replace("/history/" + value.attempt_id); return; }
-          setDraft(value); draftRef.current = value; clock.current = practiceClock();
-          pending.current = null; setRetryAvailable(false);
-        }
+        const value = await studentApi<Practice>("practice/" + attemptId);
+        if (!active) return;
+        if (value.status === "completed") { router.replace("/history/" + value.attempt_id); return; }
+        setDraft(value); draftRef.current = value; clock.current = practiceClock();
+        pending.current = null; setRetryAvailable(false);
       } catch (e) {
         if (active) setError(e instanceof ApiError && e.status < 500 ? e.message :
           "Connection interrupted. Your last confirmed progress is saved. Retry when connected.");
@@ -55,28 +46,12 @@ export default function BrowserPractice({ route }: { route: string[] }) {
     }
     void load();
     return () => { active = false; };
-  }, [setup, profileId, setId, attemptId, loadVersion, router, assignmentId]);
+  }, [attemptId, loadVersion, router]);
   useEffect(() => {
     const timer = setInterval(() => saveClock.current(), 15000);
     return () => clearInterval(timer);
   }, []);
 
-  async function start() {
-    if (busyRef.current || !pack) return;
-    busyRef.current = true; setBusy(true); setError("");
-    const key = "practice-start:" + profileId + ":" + setId + ":" + (assignmentId || "personal");
-    try {
-      let id = sessionStorage.getItem(key);
-      if (!id) { id = crypto.randomUUID(); sessionStorage.setItem(key, id); }
-      const value = await studentApi<Practice>("profiles/" + profileId + "/practice/start", "POST",
-        { attempt_id: id, set_id: setId, ...(assignmentId ? { institute_assignment_id: assignmentId } : {}) });
-      sessionStorage.removeItem(key);
-      router.push("/web-practice/" + value.attempt_id);
-    } catch (e) {
-      setError(e instanceof ApiError && e.status < 500 ? e.message :
-        "Connection interrupted. Retry Start Practice when connected.");
-    } finally { busyRef.current = false; setBusy(false); }
-  }
   async function execute(operation: Pending) {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError("");
@@ -124,15 +99,6 @@ export default function BrowserPractice({ route }: { route: string[] }) {
     };
   });
 
-  if (setup) return <section className="practice-runner"><h1>Test Setup</h1>
-    {error && <p role="alert">{error}</p>}
-    {pack && <><h2>{pack.title}</h2><p>Study profile: {pack.profileName}</p>
-      <p>{pack.question_count} questions / Version {pack.version}</p>
-      <p>Choose an answer, then record your confidence. You can mark questions for review and return before submitting.</p>
-      <p>Practice is saved online. A connection is required to save and submit.</p>
-      <button disabled={busy} onClick={() => void start()}>{busy ? "Starting..." : "Start Practice"}</button></>}
-    <p><Link href={"/practice/" + profileId}>Back to My Library</Link></p></section>;
-
   if (!draft) return <section><h1>Browser Practice</h1>{error ? <p role="alert">{error}</p> : <p>Loading saved practice...</p>}
     <button onClick={() => setLoadVersion(v => v + 1)}>Retry loading practice</button></section>;
   const index = draft.progress.current_index;
@@ -156,12 +122,27 @@ export default function BrowserPractice({ route }: { route: string[] }) {
       <button disabled={locked} onClick={() => void execute({ kind: "submit", body: { revision: draft.revision } })}>Submit Assessment</button>
     </> : <>
       <h2 className="practice-question">{question.question_text}</h2>
-      {question.has_media && <p>Media is not available in this browser view.</p>}
-      <fieldset disabled={locked || confidence}><legend>Choose one answer</legend>
+      {question.figure_url ? (
+        <Image src={question.figure_url} alt="Figures and notation for this question" width={720}
+          height={480} unoptimized className="question-figure" />
+      ) : question.has_media && <p>Media is not available in this browser view.</p>}
+      {question.options.length === 0 ? <fieldset disabled={locked || confidence}>
+        <legend>Enter your answer</legend>
+        <input aria-label="Numerical answer" inputMode="decimal" maxLength={64}
+          value={numberAnswer?.questionId === question.id ? numberAnswer.value : answer.selected_key ?? ""}
+          onChange={event => setNumberAnswer({ questionId: question.id, value: event.target.value })} />
+        <button type="button" disabled={!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(
+          (numberAnswer?.questionId === question.id ? numberAnswer.value : answer.selected_key ?? "").trim()
+        )} onClick={() => {
+          const value = (numberAnswer?.questionId === question.id ? numberAnswer.value : answer.selected_key ?? "").trim();
+          setNumberAnswer(undefined);
+          change(p => { p.responses[index].selected_key = value; p.responses[index].confidence = "unrated"; p.phase = "confidence"; });
+        }}>Save answer</button>
+      </fieldset> : <fieldset disabled={locked || confidence}><legend>Choose one answer</legend>
         {question.options.map(option => <button key={option.key} aria-pressed={answer.selected_key === option.key}
           onClick={() => change(p => { p.responses[index].selected_key = option.key; p.responses[index].confidence = "unrated"; p.phase = "confidence"; })}>
           {option.key}. {option.text}</button>)}
-      </fieldset>
+      </fieldset>}
       {confidence && <fieldset disabled={locked}><legend>How confident are you?</legend>
         {[["sure", "Sure"], ["not_sure", "Not Sure"], ["guessing", "Guessing"], ["unrated", "Continue unrated"]].map(([value, label]) =>
           <button key={value} onClick={() => change(p => { p.responses[index].confidence = value; p.phase = "question"; })}>{label}</button>)}

@@ -1,5 +1,7 @@
 """Student discovery is opt-in; selections and delivery are not staff assignments."""
 
+import json
+
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select
 
@@ -12,6 +14,15 @@ from backend.app.db.models import (
     StudentLibraryPublication,
 )
 from backend.app.services.pairing import _aware
+
+JEE_MAIN_INDEX_KEY = "jee-main-index.json"
+
+
+def jee_main_catalog(storage):
+    try:
+        return json.loads(storage.get(JEE_MAIN_INDEX_KEY))
+    except FileNotFoundError:
+        return {"chapters": [], "total": 0}
 
 
 def discoverable(account_id=None):
@@ -41,6 +52,36 @@ def latest_packs(account_id=None):
         versions,
         (QuestionPack.set_id == versions.c.set_id) & (QuestionPack.version == versions.c.version),
     )
+
+
+def iat_pack(set_id, title):
+    return or_(set_id.startswith("iat-"), title.ilike("IAT %"))
+
+
+def published_profile_streams(session, storage):
+    library = latest_packs().subquery()
+    rows = session.execute(
+        select(library.c.set_id, library.c.title, library.c.subject).where(
+            or_(
+                iat_pack(library.c.set_id, library.c.title),
+                library.c.set_id.startswith("jee-main-"),
+                library.c.title.ilike("JEE Main %"),
+                library.c.subject.ilike("JEE Main %"),
+            )
+        )
+    )
+    streams = set()
+    for set_id, title, subject in rows:
+        if set_id.startswith("iat-") or title.casefold().startswith("iat "):
+            streams.add("IAT")
+        if (set_id.startswith("jee-main-") or title.casefold().startswith("jee main ")
+                or subject.casefold().startswith("jee main ")):
+            streams.add("JEE Main")
+    if "JEE Main" not in streams:
+        archive = jee_main_catalog(storage)
+        if archive.get("total", 0) > 0 and archive.get("chapters"):
+            streams.add("JEE Main")
+    return sorted(streams)
 
 
 def latest(session, set_id, account_id=None):

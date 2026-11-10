@@ -3,7 +3,7 @@
 from datetime import UTC
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,12 +23,13 @@ router = APIRouter(prefix="/api/v1/content", tags=["content"])
 def catalog(
     _device: Annotated[AuthenticatedDevice, Depends(authenticate_device)],
     session: Annotated[Session, Depends(database_session)],
+    pack_schema: int = Query(default=1, ge=1, le=2),
 ) -> dict:
     rows = session.scalars(
         select(QuestionPack)
         .where(
             QuestionPack.is_active.is_(True),
-            QuestionPack.id.in_(assigned_pack_ids(_device.database_id)),
+            QuestionPack.schema_version <= pack_schema,
             QuestionPack.id.in_(assigned_pack_ids(_device.database_id)),
         )
         .order_by(QuestionPack.subject, QuestionPack.set_id, QuestionPack.version)
@@ -63,12 +64,14 @@ def download_pack(
     request: Request,
     _device: Annotated[AuthenticatedDevice, Depends(authenticate_device)],
     session: Annotated[Session, Depends(database_session)],
+    pack_schema: int = Query(default=1, ge=1, le=2),
 ) -> Response:
     row = session.scalar(
         select(QuestionPack).where(
             QuestionPack.set_id == set_id,
             QuestionPack.version == version,
             QuestionPack.is_active.is_(True),
+            QuestionPack.schema_version <= pack_schema,
             QuestionPack.id.in_(assigned_pack_ids(_device.database_id)),
         )
     )

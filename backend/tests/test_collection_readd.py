@@ -1,5 +1,6 @@
 """Collection membership and revision-bound latest intent through real cloud routes."""
 import importlib
+import json
 from pathlib import Path
 from uuid import UUID
 
@@ -75,10 +76,14 @@ def test_collection_unsave_is_independent_official_and_private_content_survive(c
     assert client.get(BASE + "/library").json()["items"]
     assert client.get(base).json()[0]["status"] == "active"
     assert client.put(path, headers=ORIGIN).status_code == 200
-    uploaded = client.post(BASE + "/uploads", headers={**ORIGIN, "Content-Type": "application/json"},
-        content=Path("content/sample_biology.json").read_bytes())
+    private_pack = json.loads(Path("content/sample_biology.json").read_bytes())
+    private_pack["set"]["title"] = "IAT Biology private practice"
+    uploaded = client.post(BASE + "/uploads", headers=ORIGIN, json=private_pack)
     assert uploaded.status_code == 201
     private_id = uploaded.json()["set_id"]
+    assert client.get(BASE + "/library?category=iat").json()["items"] == []
+    general = client.get(BASE + "/library?category=general").json()["items"]
+    assert private_id in {pack["set_id"] for pack in general}
     private_path = BASE + "/collection/" + private_id
     assert client.put(private_path, headers=ORIGIN).status_code == 200
     assert client.delete(private_path, headers=ORIGIN).status_code == 200
@@ -119,6 +124,6 @@ def test_collection_migration_preserves_old_memberships(client, content):
     with client.app.state.engine.begin() as connection:
         SavedLibraryItem.__table__.drop(connection)
     command.stamp(config, "94bde2efcab6")
-    command.upgrade(config, "head")
+    command.upgrade(config, "20261031_01")
     with client.app.state.session_factory() as session:
         assert session.scalar(select(func.count()).select_from(SavedLibraryItem)) == 1

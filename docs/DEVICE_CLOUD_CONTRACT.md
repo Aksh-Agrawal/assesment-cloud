@@ -170,3 +170,23 @@ verified student/profile ownership is separate from device credentials.
 
 See [student library contract](STUDENT_LIBRARY_CONTRACT.md). Existing assignment endpoints retain
 their behavior; the new profile-content namespace validates an explicit ProfileDeviceLink.
+
+## Offline IAT and JEE Main
+
+Device clients that understand decimal answers request `pack_schema=2` on catalog,
+operations and pack downloads. The catalog envelope remains v1. Packs with schema
+v2 can contain an empty option list and a decimal answer in `correct_key`.
+Numerical attempts use upload payload v2. The cloud verifies the submitted score
+and answers against the retained pack version before accepting them.
+
+Profile deliveries include private, hash-addressed PNGs for questions and solutions.
+The Pi verifies and stores each referenced PNG before it marks a pack installed.
+The web Analytics page can queue a recovery question through the same delivery path.
+Synced Pi attempts can update confidence history and verify recovery on fresh questions.
+
+JEE Main chapter packs can be prepared from the captured MARKS bank and figure cache
+with `python -m backend.tools.prepare_jee_pi` in an environment with Pillow installed.
+The development-only `python -m backend.tools.publish_jee_pi` loads the prepared packs
+into the local assessment database and Library. The shared rollout requires the
+numeric-answer migration, the updated cloud and device builds, and publication of
+the prepared chapter packs and figures.

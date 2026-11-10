@@ -3,8 +3,10 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from math import isfinite
+from re import fullmatch
 from types import MappingProxyType
 from typing import Literal, TypeAlias
 
@@ -12,6 +14,19 @@ OptionKey: TypeAlias = Literal["A", "B", "C", "D"]
 Mark: TypeAlias = int | float
 
 _OPTION_KEYS = ("A", "B", "C", "D")
+
+
+DECIMAL_PATTERN = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+
+
+def is_decimal_answer(value: str) -> bool:
+    return len(value) <= 64 and fullmatch(DECIMAL_PATTERN, value) is not None
+
+
+def answers_match(expected: str, actual: str) -> bool:
+    if is_decimal_answer(expected):
+        return is_decimal_answer(actual) and Decimal(expected) == Decimal(actual)
+    return actual == expected
 
 
 def _require_text(name: str, value: str) -> None:
@@ -81,9 +96,10 @@ class Question:
     difficulty: int
     question_text: str
     options: tuple[Option, ...]
-    correct_key: OptionKey
+    correct_key: str
     explanation: str | None = None
     media_ref: str | None = None
+    solution_ref: str | None = None
 
     def __post_init__(self) -> None:
         _require_text("Question ID", self.id)
@@ -107,14 +123,21 @@ class Question:
         if any(not isinstance(option, Option) for option in options):
             raise ValueError("Question options must be Option values")
         keys = tuple(option.key for option in options)
-        if keys != _OPTION_KEYS:
+        if keys and keys != _OPTION_KEYS:
             raise ValueError("Question options must be ordered A, B, C, D")
-        if self.correct_key not in keys:
+        if (keys and self.correct_key not in keys) or (not keys and not is_decimal_answer(self.correct_key)):
             raise ValueError(f"Correct key {self.correct_key!r} is not an option")
         if self.explanation is not None:
             _require_text("Question explanation", self.explanation)
         if self.media_ref is not None:
             _require_text("Question media reference", self.media_ref)
+
+
+    def accepts_answer(self, answer: str) -> bool:
+        return is_decimal_answer(answer) if not self.options else answer in _OPTION_KEYS
+
+    def is_correct(self, answer: str) -> bool:
+        return answers_match(self.correct_key, answer)
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,7 +239,7 @@ class Response:
     id: str
     attempt_id: str
     question_id: str
-    selected_key: OptionKey | None = None
+    selected_key: str | None = None
     confidence: Confidence | None = None
     response_time_ms: int = 0
     marked_review: bool = False
@@ -225,7 +248,8 @@ class Response:
         _require_text("Response ID", self.id)
         _require_text("Response attempt ID", self.attempt_id)
         _require_text("Response question ID", self.question_id)
-        if self.selected_key is not None and self.selected_key not in _OPTION_KEYS:
+        if (self.selected_key is not None and self.selected_key not in _OPTION_KEYS
+                and not is_decimal_answer(self.selected_key)):
             raise ValueError(f"Invalid selected key {self.selected_key!r}")
         if self.confidence is not None and not isinstance(self.confidence, Confidence):
             raise ValueError("Response confidence must be a Confidence value")

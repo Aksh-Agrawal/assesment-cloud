@@ -3,7 +3,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
 import StudentUploads from "@/components/student-uploads";
+import NeetPreview from "@/components/neet-preview";
 import { ContinuePractice } from "@/components/student-history";
+import type { JeeMainCatalog } from "@/components/jee-main";
 import AssessmentDeviceStatus, { getDeviceRecipients, latestSelection } from "@/components/assessment-device-status";
 import { useToast } from "@/components/toast";
 import {
@@ -20,18 +22,91 @@ interface StudentLibraryProps {
   onProfileChange?: (id: string) => void;
 }
 
+type LibraryTab = "browse" | "iat" | "sample" | "neet" | "selected" | "uploads";
+const IAT_SUBJECTS = ["Biology", "Chemistry", "Physics"];
+
+type BankChapter = {
+  id: string;
+  subject: string;
+  title: string;
+  count: number;
+} & ({ href: string } | { open: () => void });
+
+function questionCountLabel(count: number) {
+  return `${count.toLocaleString()} question${count === 1 ? "" : "s"}`;
+}
+
+function chapterCountLabel(count: number, matching = false) {
+  return `${count} ${matching ? "matching " : ""}chapter${count === 1 ? "" : "s"}`;
+}
+
+function QuestionBankPanel({ headingId, title, summary, chapters, expanded, onToggle, action, matchCount }: {
+  headingId: string;
+  title: string;
+  summary: string;
+  chapters: BankChapter[];
+  expanded: boolean;
+  onToggle: () => void;
+  action?: React.ReactNode;
+  matchCount?: number;
+}) {
+  const groups = [...new Set(chapters.map((chapter) => chapter.subject))].map((subject) => ({
+    subject,
+    chapters: chapters.filter((chapter) => chapter.subject === subject),
+  }));
+  return (
+    <section className="library-archive" aria-labelledby={headingId}>
+      <div className="library-archive-heading">
+        <div>
+          <span className="badge badge-meta">Online practice</span>
+          <h2 id={headingId}>{title}</h2>
+          <p>{summary}</p>
+        </div>
+        {action}
+      </div>
+      {matchCount !== undefined && <p>{chapterCountLabel(matchCount, true)}</p>}
+      <div className="library-archive-groups">
+        {groups.map(({ subject, chapters: group }) => (
+          <section key={subject} aria-label={subject + " chapters"}>
+            <h3>{subject}</h3>
+            <ul>
+              {(expanded ? group : group.slice(0, 2)).map((chapter) => {
+                const label = <><span>{chapter.title}</span><small>{questionCountLabel(chapter.count)}</small></>;
+                return (
+                  <li key={chapter.id}>
+                    {"href" in chapter ? <Link href={chapter.href}>{label}</Link> : (
+                      <button type="button" className="secondary" onClick={chapter.open}>{label}</button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
+      {groups.some((group) => group.chapters.length > 2) && (
+        <button type="button" className="button secondary" aria-expanded={expanded} onClick={onToggle}>
+          {expanded ? "Show fewer chapters" : `Show all ${chapters.length} chapters`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+type LibraryPage = { items: Pack[]; next_offset: number | null };
+
 export default function StudentLibrary({ personal, initialProfileId, onProfileChange }: StudentLibraryProps) {
   const router = useRouter();
   const { showToast } = useToast();
-  const [tab, setTab] = useState<"browse" | "sample" | "selected" | "uploads">("browse");
+  const [requestedTab, setRequestedTab] = useState<LibraryTab | null>(null);
   const [profiles, setProfiles] = useState<StudyProfile[]>([]);
   const [profileId, setProfileId] = useState(initialProfileId || "");
-  const [items, setItems] = useState<Pack[]>([]);
+  const [catalog, setCatalog] = useState<(LibraryPage & { path: string }) | null>(null);
+  const [iatPreview, setIatPreview] = useState<{ path: string; items: Pack[]; failed?: boolean } | null>(null);
   const [selections, setSelections] = useState<Selection[]>([]);
   const [links, setLinks] = useState<DeviceLink[]>([]);
-  const [details, setDetails] = useState<Pack[] | null>(null);
+  const [details, setDetails] = useState<{ versions: Pack[]; chapter?: Pack } | null>(null);
   const [filter, setFilter] = useState({ search: "", subject: "", chapter: "" });
-  const [next, setNext] = useState<number | null>(null);
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
@@ -40,8 +115,48 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   const [addingId, setAddingId] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [archive, setArchive] = useState<JeeMainCatalog | null>(null);
+  const [archiveError, setArchiveError] = useState(false);
+  const [archiveRevision, setArchiveRevision] = useState(0);
+  const [showAllChapters, setShowAllChapters] = useState(false);
+  const [showAllIatChapters, setShowAllIatChapters] = useState(false);
 
   const base = "profiles/" + profileId;
+  const currentProfile = profiles.find((p) => p.id === profileId);
+  const iatProfile = /\b(IAT|IISER)\b/i.test(currentProfile?.exam_context ?? "");
+  const tab = requestedTab ?? (!personal && iatProfile ? "iat" : "browse");
+  const iat = !personal && tab === "iat";
+  const browsing = !personal && tab === "browse";
+  const pageSize = iat ? 100 : 50;
+  const query = new URLSearchParams({ ...filter, offset: String(offset), limit: String(pageSize) });
+  if (profileId) query.set("profile_id", profileId);
+  if (iat) query.set("category", "iat");
+  if (browsing || (!personal && tab === "sample")) query.set("category", "general");
+  if (!personal && tab === "selected") query.set("saved", "true");
+  const catalogPath = "library?" + query;
+  const currentCatalog = catalog?.path === catalogPath ? catalog : null;
+  const next = currentCatalog?.next_offset ?? null;
+  const loading = busy || (!personal && !currentCatalog);
+  const iatPreviewPath = "library?" + new URLSearchParams({ ...filter, category: "iat", limit: "100" });
+  const currentIatPreview = iatPreview?.path === iatPreviewPath ? iatPreview : null;
+
+  useEffect(() => {
+    if (personal) return;
+    let active = true;
+    studentApi<JeeMainCatalog>("jee-main")
+      .then((catalog) => { if (active) setArchive(catalog); })
+      .catch(() => { if (active) setArchiveError(true); });
+    return () => { active = false; };
+  }, [personal, archiveRevision]);
+
+  useEffect(() => {
+    if (!browsing) return;
+    let active = true;
+    studentApi<LibraryPage>(iatPreviewPath)
+      .then(({ items }) => { if (active) setIatPreview({ path: iatPreviewPath, items }); })
+      .catch(() => { if (active) setIatPreview({ path: iatPreviewPath, items: [], failed: true }); });
+    return () => { active = false; };
+  }, [browsing, iatPreviewPath, revision]);
 
   // Load profiles
   useEffect(() => {
@@ -68,28 +183,25 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
 
   // Load library items & selections
   useEffect(() => {
+    if (!personal && tab === "neet") return;
     let active = true;
     async function load() {
       setBusy(true);
       setError("");
       try {
-        const query = new URLSearchParams({ ...filter, offset: String(offset), limit: "50" });
-        if (profileId) query.set("profile_id", profileId);
-        if (!personal && tab === "selected") query.set("saved", "true");
-        const [catalog, chosen, devices] = await Promise.all([
-          studentApi<{ items: Pack[]; next_offset: number | null }>("library?" + query),
+        const [result, chosen, devices] = await Promise.all([
+          studentApi<LibraryPage>(catalogPath),
           profileId ? studentApi<Selection[]>(base + "/library") : Promise.resolve([]),
           profileId ? studentApi<DeviceLink[]>(base + "/links") : Promise.resolve([]),
         ]);
         if (active) {
-          setItems(catalog.items);
-          setNext(catalog.next_offset);
+          setCatalog({ path: catalogPath, ...result });
           setSelections(previous => chosen.map(s => latestSelection(previous.find(p => p.id === s.id), s)));
           setLinks(devices.filter((d) => d.status === "linked"));
         }
       } catch (e) {
         if (active) {
-          setItems([]);
+          setCatalog({ path: catalogPath, items: [], next_offset: null });
           setSelections([]);
           setLinks([]);
           setError(e instanceof Error ? e.message : "Unable to load your library.");
@@ -102,7 +214,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
     return () => {
       active = false;
     };
-  }, [profileId, base, filter, offset, revision, tab, personal]);
+  }, [profileId, base, catalogPath, filter, revision, tab, personal]);
 
   // Poll only selections with active device work, never the whole catalogue.
   const activeIds = selections
@@ -197,14 +309,79 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
     setSelections([]);
   }
 
+  function selectTab(nextTab: LibraryTab) {
+    setRequestedTab(nextTab);
+    setFilter({ search: nextTab === "sample" ? "Sample" : "", subject: "", chapter: "" });
+    setOffset(0);
+    setDetails(null);
+    setMessage("");
+    setShowAllIatChapters(false);
+  }
+
+  function viewDetails(pack: Pack) {
+    void act(async () => {
+      const versions = await studentApi<Pack[]>("library/" + encodeURIComponent(pack.set_id) + "/versions");
+      setDetails({ versions });
+    }, "");
+  }
+
+  function toggleSaved(pack: Pack) {
+    void act(async () => {
+      await studentApi("collection/" + encodeURIComponent(pack.set_id), pack.saved ? "DELETE" : "PUT");
+    }, pack.saved ? "Removed from My Library." : "Added to My Library.");
+  }
+
   const chosenMap = new Map(selections.map((s) => [s.set_id, s]));
 
   const rows =
     personal
       ? selections.map((s) => s.pack).filter((p): p is Pack => p !== null)
-      : items;
+      : currentCatalog?.items ?? [];
 
-  const currentProfile = profiles.find((p) => p.id === profileId);
+  const iatRows = iat ? rows : currentIatPreview?.items ?? [];
+  const activeChapter = details?.chapter
+    ? iatRows.find((pack) => pack.set_id === details.chapter?.set_id) ?? details.chapter
+    : undefined;
+  const chapterInPractice = activeChapter && chosenMap.get(activeChapter.set_id)?.status === "active";
+  const normalize = (value: string) => value.trim().toLowerCase();
+  const filtered = Object.values(filter).some((value) => value.trim());
+  const searchTerms = normalize(filter.search).split(/\s+/);
+  const searchIncludesJee = browsing && !searchTerms.some((term) => term === "iat" || term === "iiser");
+  const chapters = searchIncludesJee ? (archive?.chapters ?? []).filter((chapter) => {
+    const subject = `jee main ${chapter.subject.toLowerCase()}`;
+    const title = chapter.title.toLowerCase();
+    return searchTerms.every((term) => `${subject} ${title}`.includes(term))
+      && subject.includes(normalize(filter.subject))
+      && title.includes(normalize(filter.chapter));
+  }) : [];
+  const archiveLoading = searchIncludesJee && !archive && !archiveError;
+
+  const archivePanel = (
+    <>
+      {browsing && archiveLoading && <p role="status">Loading JEE Main chapters…</p>}
+      {searchIncludesJee && archiveError && (
+        <div className="empty-state">
+          <p role="alert">The JEE Main question bank could not be loaded.</p>
+          <button className="button secondary" type="button" onClick={() => {
+            setArchiveError(false);
+            setArchiveRevision((value) => value + 1);
+          }}>Reload question bank</button>
+        </div>
+      )}
+      {archive && chapters.length > 0 && (
+        <QuestionBankPanel
+          headingId="library-archive-title"
+          title="JEE Main previous-year questions"
+          summary={`${questionCountLabel(archive.total)} across ${chapterCountLabel(archive.chapters.length)} from MARKS. Choose a chapter to start practising.`}
+          matchCount={filtered ? chapters.length : undefined}
+          chapters={chapters.map((chapter) => ({ ...chapter, href: `/jee-main/${encodeURIComponent(chapter.id)}` }))}
+          expanded={showAllChapters}
+          onToggle={() => setShowAllChapters(!showAllChapters)}
+          action={<Link className="button primary" href="/jee-main">JEE Main question bank</Link>}
+        />
+      )}
+    </>
+  );
 
   return (
     <section className="student-library-page" aria-label={personal ? "Practice & Downloads" : "Library"}>
@@ -222,7 +399,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           </h1>
           <p className="section-subtitle">
             {personal
-              ? "Everything you have chosen to work on. Practice in your browser or send to your Assessment Device."
+              ? "Pick a question set to choose your count and difficulty, or send the full set to your Assessment Device."
               : "Discover curriculum packs and sample question sets to build your practice collection."}
           </p>
         </div>
@@ -230,10 +407,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           <button
             type="button"
             className="button primary"
-            onClick={() => {
-              setTab("uploads");
-              setOffset(0);
-            }}
+            onClick={() => selectTab("uploads")}
           >
             + Create Question Set
           </button>
@@ -264,34 +438,39 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
             type="button"
             className={`tab-chip ${tab === "browse" ? "tab-chip-active" : ""}`}
             aria-pressed={tab === "browse"}
-            onClick={() => {
-              setTab("browse");
-              setFilter({ search: "", subject: "", chapter: "" });
-              setOffset(0);
-            }}
+            onClick={() => selectTab("browse")}
           >
-            All
+            General
+          </button>
+          <button
+            type="button"
+            className="tab-chip"
+            aria-pressed={iat}
+            onClick={() => selectTab("iat")}
+          >
+            IAT
           </button>
           <button
             type="button"
             className={`tab-chip ${tab === "sample" ? "tab-chip-active" : ""}`}
             aria-pressed={tab === "sample"}
-            onClick={() => {
-              setTab("sample");
-              setFilter({ search: "Sample", subject: "", chapter: "" });
-              setOffset(0);
-            }}
+            onClick={() => selectTab("sample")}
           >
             Sample Content
           </button>
           <button
             type="button"
+            className="tab-chip"
+            aria-pressed={tab === "neet"}
+            onClick={() => selectTab("neet")}
+          >
+            NEET · UPCOMING
+          </button>
+          <button
+            type="button"
             className={`tab-chip ${tab === "selected" ? "tab-chip-active" : ""}`}
             aria-pressed={tab === "selected"}
-            onClick={() => {
-              setTab("selected");
-              setOffset(0);
-            }}
+            onClick={() => selectTab("selected")}
           >
             My Library
           </button>
@@ -299,10 +478,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
             type="button"
             className={`tab-chip ${tab === "uploads" ? "tab-chip-active" : ""}`}
             aria-pressed={tab === "uploads"}
-            onClick={() => {
-              setTab("uploads");
-              setOffset(0);
-            }}
+            onClick={() => selectTab("uploads")}
           >
             My Uploads
           </button>
@@ -312,6 +488,8 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
       {/* Uploads View */}
       {!personal && tab === "uploads" ? (
         <StudentUploads profileId={profileId} />
+      ) : !personal && tab === "neet" ? (
+        <NeetPreview />
       ) : (
         <>
           {/* Discovery Filter Controls */}
@@ -323,38 +501,48 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                 const f = new FormData(e.currentTarget);
                 setOffset(0);
                 setFilter({
-                  search: String(f.get("search") || ""),
-                  subject: String(f.get("subject") || ""),
-                  chapter: String(f.get("chapter") || ""),
+                  search: String(f.get("search") || "").trim(),
+                  subject: String(f.get("subject") || "").trim(),
+                  chapter: String(f.get("chapter") || "").trim(),
                 });
               }}
             >
-              <div className="filter-grid">
-                <label>
-                  <span className="field-label">Search title</span>
+              <div className="filter-grid" key={JSON.stringify(filter)}>
+                <div>
+                  <label className="field-label" htmlFor="library-filter-search">Search title</label>
                   <input
+                    id="library-filter-search"
                     name="search"
                     maxLength={200}
                     placeholder="Search by title (e.g. Cell)"
                     defaultValue={filter.search}
                   />
-                </label>
-                <label>
-                  <span className="field-label">Subject</span>
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="library-filter-subject">Subject</label>
+                  {iat ? (
+                    <select id="library-filter-subject" name="subject" defaultValue={filter.subject}>
+                      <option value="">All subjects</option>
+                      {IAT_SUBJECTS.map((subject) => <option key={subject}>{subject}</option>)}
+                    </select>
+                  ) : (
+                    <input
+                      id="library-filter-subject"
+                      name="subject"
+                      placeholder="For example, Biology"
+                      defaultValue={filter.subject}
+                    />
+                  )}
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="library-filter-chapter">Chapter</label>
                   <input
-                    name="subject"
-                    placeholder="For example, Biology"
-                    defaultValue={filter.subject}
-                  />
-                </label>
-                <label>
-                  <span className="field-label">Chapter</span>
-                  <input
+                    id="library-filter-chapter"
                     name="chapter"
                     placeholder="For example, Cells"
                     defaultValue={filter.chapter}
                   />
-                </label>
+                </div>
               </div>
               <div className="filter-actions">
                 <button type="submit" disabled={busy} className="button primary">
@@ -380,6 +568,38 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           {error && <p role="alert" className="error-banner">{error}</p>}
           {message && <p role="status" className="status-banner">{message}</p>}
 
+          {browsing && archivePanel}
+          {(iat || browsing) && iatRows.length > 0 && (
+            <QuestionBankPanel
+              headingId="library-iat-title"
+              title="IAT previous-year questions"
+              summary={`${questionCountLabel(iatRows.reduce((total, pack) => total + pack.question_count, 0))} across ${chapterCountLabel(iatRows.length, filtered)}. Choose a chapter to start practising.`}
+              chapters={iatRows.map((pack) => ({
+                id: pack.set_id, title: pack.chapter || pack.title, subject: pack.subject, count: pack.question_count,
+                open: () => {
+                  setError("");
+                  setMessage("");
+                  setDetails({ versions: [pack], chapter: pack });
+                },
+              }))}
+              expanded={showAllIatChapters}
+              onToggle={() => setShowAllIatChapters(!showAllIatChapters)}
+              action={browsing && <button className="button primary" type="button" onClick={() => selectTab("iat")}>
+                IAT question bank
+              </button>}
+            />
+          )}
+          {browsing && currentIatPreview?.failed && (
+            <div className="empty-state">
+              <p role="alert">The IAT question bank could not be loaded.</p>
+              <button className="button secondary" type="button" onClick={() => {
+                setIatPreview(null);
+                setRevision((value) => value + 1);
+              }}>Reload question bank</button>
+            </div>
+          )}
+          {browsing && (chapters.length > 0 || iatRows.length > 0) && rows.length > 0 && <h2>Practice packs</h2>}
+
           {/* Continue Practice in personal view */}
           {personal && profileId && !error && (
             <div className="practice-continue-container">
@@ -387,8 +607,13 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
             </div>
           )}
 
-          {busy && <p role="status" className="loading-status">Updating your library...</p>}
-          {busy && !rows.length && <div className="student-profiles" aria-hidden="true">
+          {loading && <p role="status" className="loading-status">Updating your library...</p>}
+          {((iat && loading && !rows.length) || (browsing && !currentIatPreview)) && (
+            <section className="library-archive" aria-label="IAT question bank" aria-busy="true">
+              <p role="status">Loading IAT chapters…</p>
+            </section>
+          )}
+          {!iat && loading && !rows.length && <div className="student-profiles" aria-hidden="true">
             {[0, 1].map(key => <article key={key} className="content-card library-loading-card">
               <span className="badge badge-meta">Loading question set</span><h2>Preparing your library…</h2>
               <p className="card-sub">Title, subject and questions</p><div className="card-actions-row">
@@ -398,7 +623,8 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
           </div>}
 
           {/* Empty States */}
-          {!busy && !rows.length && (
+          {!loading && !error && !rows.length && !chapters.length && !archiveLoading && !(searchIncludesJee && archiveError)
+            && (!browsing || (currentIatPreview && !currentIatPreview.failed && !iatRows.length)) && (
             <div className="empty-state">
               <p>
                 {personal
@@ -407,7 +633,11 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                   ? "No saved question sets yet."
                   : tab === "sample"
                   ? "No sample question sets found."
-                  : "No matching published content."}
+                  : filtered
+                  ? "No question sets or chapters match these filters."
+                  : iat
+                  ? "No IAT chapter packs are available yet."
+                  : "There are no practice sets available yet."}
               </p>
               {personal ? (
                 <div className="empty-state-actions">
@@ -418,17 +648,14 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                     Browse Library
                   </Link>
                 </div>
-              ) : (
+              ) : (filtered || tab !== "browse") && (
                 <div className="empty-state-actions">
                   <button
                     type="button"
                     className="button secondary"
-                    onClick={() => {
-                      setFilter({ search: "", subject: "", chapter: "" });
-                      setTab("browse");
-                    }}
+                    onClick={() => selectTab(iat && filtered ? "iat" : "browse")}
                   >
-                    Browse all content
+                    {iat && filtered ? "Show all IAT packs" : "Browse General"}
                   </button>
                 </div>
               )}
@@ -465,7 +692,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
               ))}
 
           {/* Main Content Cards Grid */}
-          <div className="student-profiles">
+          {!iat && <div className="student-profiles">
             {rows.map((pack) => {
               const selection = chosenMap.get(pack.set_id);
               const isSelected = Boolean(selection && selection.status !== "removed");
@@ -537,20 +764,12 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                         type="button"
                         className="button secondary"
                         disabled={busy}
-                        onClick={() =>
-                          void act(async () => {
-                            setDetails(
-                              await studentApi<Pack[]>("library/" + encodeURIComponent(pack.set_id) + "/versions")
-                            );
-                          }, "")
-                        }
+                        onClick={() => viewDetails(pack)}
                       >
                         View details
                       </button>
                       <button type="button" className="button secondary" disabled={busy}
-                        onClick={() => void act(async () => {
-                          await studentApi("collection/" + encodeURIComponent(pack.set_id), pack.saved ? "DELETE" : "PUT");
-                        }, pack.saved ? "Removed from My Library. Practice is unchanged." : "Added to My Library.")}>
+                        onClick={() => toggleSaved(pack)}>
                         {pack.saved ? "Remove from My Library" : "Add to My Library"}
                       </button>
                     </div>
@@ -604,13 +823,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                             type="button"
                             className="button secondary btn-sm"
                             disabled={busy}
-                            onClick={() =>
-                              void act(async () => {
-                                setDetails(
-                                  await studentApi<Pack[]>("library/" + encodeURIComponent(pack.set_id) + "/versions")
-                                );
-                              }, "")
-                            }
+                            onClick={() => viewDetails(pack)}
                           >
                             View details
                           </button>
@@ -634,16 +847,16 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                 </article>
               );
             })}
-          </div>
+          </div>}
 
           {/* Pagination Controls for Discovery */}
-          {!personal && (
+          {!personal && (next !== null || offset > 0) && (
             <div className="pagination-bar">
               <button
                 type="button"
                 className="button secondary"
                 disabled={busy || offset === 0}
-                onClick={() => setOffset(Math.max(0, offset - 50))}
+                onClick={() => setOffset(Math.max(0, offset - pageSize))}
               >
                 Previous page
               </button>
@@ -660,45 +873,66 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
 
           {/* Details Modal */}
           {details && (
-            <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Pack details">
-              <section className="modal-card student-link" aria-label="Pack details">
-                <h2>Pack details</h2>
-                <div className="pack-versions-list">
-                  {details.map((p) => (
-                    <article key={p.version} className="version-item">
-                      <h3>
-                        {p.title} (Version {p.version})
-                      </h3>
+            <dialog className="modal-card library-details-dialog" aria-labelledby="library-details-title"
+              ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal(); }}
+              onClose={() => setDetails(null)}>
+              <h2 id="library-details-title">Pack details</h2>
+              <div className="pack-versions-list">
+                {details.versions.map((p) => (
+                  <article key={p.version} className="version-item">
+                    <h3>
+                      {p.title} (Version {p.version})
+                    </h3>
+                    <p>
+                      {p.subject} • {p.chapter} • {p.question_count} questions
+                    </p>
+                    <p>
+                      Size: {Math.round(p.size_bytes / 1024)} KB
+                    </p>
+                    {profileId && (
                       <p>
-                        {p.subject} • {p.chapter} • {p.question_count} questions
+                        <Link
+                          href={"/web-practice/setup/" + profileId + "/" + encodeURIComponent(p.set_id)}
+                          className="button primary btn-sm"
+                        >
+                          Start browser practice
+                        </Link>
                       </p>
-                      <p>
-                        Size: {Math.round(p.size_bytes / 1024)} KB
-                      </p>
-                      {profileId && (
-                        <p>
-                          <Link
-                            href={"/web-practice/setup/" + profileId + "/" + encodeURIComponent(p.set_id)}
-                            className="button primary btn-sm"
-                          >
-                            Start browser practice
-                          </Link>
-                        </p>
-                      )}
-                    </article>
-                  ))}
-                </div>
-                <div className="modal-actions">
-                  <button
-                    type="button"
-                    className="button secondary"
-                    onClick={() => setDetails(null)}
-                  >
-                    Close details
-                  </button>
-                </div>
-              </section>
-            </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+              {activeChapter && (
+                <>
+                  {(error || cardErrors[activeChapter.set_id]) && (
+                    <p role="alert">{error || cardErrors[activeChapter.set_id]}</p>
+                  )}
+                  {message && <p role="status">{message}</p>}
+                  <div className="modal-actions">
+                    {chapterInPractice ? (
+                      <Link className="button secondary" href={"/practice/" + profileId}>Open Practice &amp; Downloads</Link>
+                    ) : (
+                      <button className="button secondary" type="button" disabled={busy || !profileId || addingId === activeChapter.set_id}
+                        onClick={() => void handleAdd(activeChapter)}>
+                        {addingId === activeChapter.set_id ? "Adding…" : "Add to Practice"}
+                      </button>
+                    )}
+                    <button className="button secondary" type="button" disabled={busy} onClick={() => toggleSaved(activeChapter)}>
+                      {activeChapter.saved ? "Remove from My Library" : "Add to My Library"}
+                    </button>
+                  </div>
+                </>
+              )}
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={(event) => event.currentTarget.closest("dialog")?.close()}
+                >
+                  Close details
+                </button>
+              </div>
+            </dialog>
           )}
         </>
       )}

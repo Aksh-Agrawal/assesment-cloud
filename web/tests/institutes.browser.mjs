@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { seedJeeMainStream } from "./browser-stream-fixture.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = resolve("..");
@@ -29,6 +30,7 @@ async function ready(url) {
 }
 try {
   await ready(apiOrigin + "/health"); await ready(webOrigin + "/register");
+  seedJeeMainStream(root, python, env);
   browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge" });
   const context = await browser.newContext(); const page = await context.newPage();
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -36,8 +38,9 @@ try {
   await page.getByLabel("Display name").fill("Institute Student");
   await page.getByLabel("Email",{exact:true}).fill("student-a@example.test");
   await page.getByLabel("Password",{exact:true}).fill("browser-test-password");
-  await page.getByRole("button",{name:"Create account",exact:true}).click();await page.waitForURL("**/profiles");
-  await page.getByLabel("Profile name").fill("NEET");await page.getByLabel("Exam context").fill("NEET");
+  await page.getByRole("button",{name:"Create account",exact:true}).click();await page.waitForURL(webOrigin + "/");
+  await page.goto(webOrigin + "/profiles");
+  await page.getByLabel("Profile name").fill("NEET");await page.getByLabel("Study stream").selectOption("JEE Main");
   await page.getByRole("button",{name:"Create profile",exact:true}).click();await page.waitForURL(/\/profiles\/[a-f0-9-]+$/);
   const profileId=page.url().split("/").at(-1);
   const publicationScript = [

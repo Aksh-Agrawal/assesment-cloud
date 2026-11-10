@@ -254,7 +254,7 @@ def test_local_storage_and_mock_private_supabase(tmp_path):
         return (
             httpx.Response(200, content=objects[request.url.path])
             if request.url.path in objects
-            else httpx.Response(404)
+            else httpx.Response(400, json={"code": "NoSuchKey", "statusCode": "404"})
         )
 
     remote = SupabaseStorageBackend(

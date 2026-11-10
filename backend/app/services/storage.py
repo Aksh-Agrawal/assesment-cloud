@@ -86,6 +86,14 @@ class SupabaseStorageBackend:
             response = client.get(f"{self.url}/{safe_key(key)}", headers=self.headers)
             if response.status_code == 404:
                 raise FileNotFoundError(key)
+            if response.status_code == 400:
+                # The Storage download endpoint may wrap a missing key in HTTP 400.
+                try:
+                    error = response.json()
+                except ValueError:
+                    error = None
+                if isinstance(error, dict) and error.get("code") == "NoSuchKey":
+                    raise FileNotFoundError(key)
             response.raise_for_status()
             return response.content
 

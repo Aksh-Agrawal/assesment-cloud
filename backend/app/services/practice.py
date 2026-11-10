@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from datetime import UTC
 from uuid import uuid5
 
@@ -50,6 +51,19 @@ def questions(snapshot):
     return sorted(snapshot["questions"], key=lambda q: (q["position"], q["id"]))
 
 
+def question_figure_key(question, field="media_ref"):
+    ref = question.get(field) or ""
+    if re.fullmatch(r"media/[0-9a-f]{64}\.png", ref):
+        return "figure-" + ref.removeprefix("media/")
+    return None
+
+
+def question_figure_url(attempt_id, question):
+    if question_figure_key(question):
+        return f"/api/student/practice/{attempt_id}/questions/{question['id']}/figure"
+    return None
+
+
 def practice_view(row):
     by_id = {q["id"]: q for q in questions(row.content_snapshot)}
     return {
@@ -74,6 +88,7 @@ def practice_view(row):
                 "question_text": q["question_text"],
                 "options": q["options"],
                 "has_media": bool(q.get("media_ref")),
+                "figure_url": question_figure_url(row.id, q),
             }
             for q in (by_id[qid] for qid in row.question_order)
         ],
@@ -82,7 +97,9 @@ def practice_view(row):
 
 def score_practice(row):
     snapshot = dict(row.content_snapshot)
+    # Session metadata is outside the pack format.
     snapshot.pop("recovery_concept", None)
+    snapshot.pop("practice_configuration", None)
     validated = validate_pack_bytes(json.dumps(snapshot).encode()).question_set
     by_id = {q.id: q for q in validated.questions}
     answers = [
@@ -149,7 +166,11 @@ def retained_content(session, attempt):
             ContentVersion.set_id == attempt.question_set_id,
             ContentVersion.version == attempt.question_set_version,
             ContentVersion.pack_id.is_not(None),
-        )
+        ).join(QuestionSet, QuestionSet.set_id == ContentVersion.set_id).where(
+            QuestionSet.owner_account_id.is_(None)
+            | (QuestionSet.owner_account_id == select(StudyProfile.account_id)
+               .where(StudyProfile.id == attempt.study_profile_id).scalar_subquery())
+        ),
     )
     if version:
         content = json.loads(version.data)
@@ -226,6 +247,10 @@ def history_view(session, attempt, *, detail=False):
                     "question_id": qid,
                     "question_text": question["question_text"] if question else None,
                     "options": question["options"] if question else [],
+                    "figure_url": f"/api/student/history/{attempt.device_attempt_id}/questions/{qid}/figure"
+                    if question and question_figure_key(question) else None,
+                    "solution_figure_url": f"/api/student/history/{attempt.device_attempt_id}/questions/{qid}/figure?solution=true"
+                    if question and question_figure_key(question, "solution_ref") else None,
                     "correct_key": question["correct_key"] if question else None,
                     "explanation": question.get("explanation") if question else None,
                     "selected_key": answer.selected_key if answer else None,

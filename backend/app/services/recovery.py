@@ -20,6 +20,7 @@ from backend.app.db.models import (
 from backend.app.services.library import latest_packs
 from backend.app.services.pairing import _aware
 from backend.app.services.practice import fingerprint, owned_attempt_query, questions
+from shared.models import answers_match
 
 RETEST_DELAY = timedelta(days=7)
 RECOVERY_CONFIDENCE = {"sure", "not_sure"}
@@ -189,7 +190,7 @@ def recovery_concepts(session, account, profile, now):
             key = concept_key(metadata, question)
             concept = concepts.get(key)
             is_fresh = response.question_id in fresh
-            correct = None if response.selected_key is None else question["correct_key"] == response.selected_key
+            correct = None if response.selected_key is None else answers_match(question["correct_key"], response.selected_key)
             is_confident_mistake = correct is False and response.confidence == "sure"
             if is_confident_mistake or (concept and is_fresh and correct is not None):
                 observation = ConfidenceAnswer(

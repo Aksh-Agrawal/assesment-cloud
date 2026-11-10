@@ -1,10 +1,11 @@
 """Independent student library and authenticated linked-profile downloads."""
 
 import json
+from pathlib import Path as FilePath
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
@@ -28,6 +29,7 @@ from backend.app.services.library import (
     delivery_for_pack,
     discoverable,
     eligible_deliveries,
+    iat_pack,
     latest,
     latest_packs,
     pack_view,
@@ -36,6 +38,7 @@ from backend.app.services.library import (
 )
 from backend.app.services.profile_links import require_device_profile_link
 from backend.app.services.recovery import recovery_concepts
+from shared.hashing import sha256_bytes
 
 router = APIRouter(tags=["student library"])
 DeviceActor = Annotated[AuthenticatedDevice, Depends(authenticate_device)]
@@ -77,10 +80,18 @@ def browse(
     search: str = Query(default="", max_length=200),
     selected: bool | None = None,
     saved: bool | None = None,
+    category: Literal["general", "iat"] | None = None,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
 ):
-    query = latest_packs(account.id)
+    query = (
+        latest_packs(account.id)
+        .join(QuestionSet, QuestionSet.set_id == QuestionPack.set_id)
+        .add_columns(QuestionSet.owner_account_id)
+    )
+    if category is not None:
+        official_iat = QuestionSet.owner_account_id.is_(None) & iat_pack(QuestionPack.set_id, QuestionPack.title)
+        query = query.where(official_iat if category == "iat" else ~official_iat)
     if profile_id is not None:
         owned(session, account, profile_id)
     elif selected is not None:
@@ -117,7 +128,7 @@ def browse(
             if selected
             else ~QuestionPack.set_id.in_(selections)
         )
-    rows = session.scalars(
+    rows = session.execute(
         query.order_by(QuestionPack.subject, QuestionPack.set_id).offset(offset).limit(limit + 1)
     ).all()
     return {
@@ -126,15 +137,25 @@ def browse(
                 **pack_view(p),
                 "selection_id": selections.get(p.set_id),
                 "saved": p.set_id in saved_sets,
-                "origin": "student" if session.get(QuestionSet, p.set_id).owner_account_id else "official",
+                "origin": "student" if owner_id is not None else "official",
                 "availability": "available",
                 "platforms": ["pi", "web"],
                 "web_practice": "available",
             }
-            for p in rows[:limit]
+            for p, owner_id in rows[:limit]
         ],
         "next_offset": offset + limit if len(rows) > limit else None,
     }
+
+
+@router.get("/api/v1/student/library/streams/neet")
+def neet_preview(_account: Student):
+    content_dir = FilePath(__file__).resolve().parents[4] / "content"
+    questions = []
+    for number in range(1, 5):
+        content = json.loads((content_dir / f"sample_set_{number}.json").read_text(encoding="utf-8"))
+        questions.extend(question["question_text"] for question in content["questions"])
+    return {"questions": list(dict.fromkeys(questions))}
 
 
 @router.put("/api/v1/student/collection/{set_id}")
@@ -385,12 +406,13 @@ def profile_catalog(
     device: DeviceActor,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
+    pack_schema: int = Query(default=1, ge=1, le=2),
 ):
     link = device_link(session, device, link_id, local_profile_id)
     selected_sets = eligible_deliveries(link).with_only_columns(LibrarySelection.set_id)
     rows = session.scalars(
         latest_packs(link.student_account_id)
-        .where(QuestionPack.set_id.in_(selected_sets))
+        .where(QuestionPack.set_id.in_(selected_sets), QuestionPack.schema_version <= pack_schema)
         .order_by(QuestionPack.set_id)
         .offset(offset)
         .limit(limit + 1)
@@ -413,9 +435,12 @@ def profile_download(
     request: Request,
     session: DB,
     device: DeviceActor,
+    pack_schema: int = Query(default=1, ge=1, le=2),
 ):
     link = device_link(session, device, link_id, local_profile_id)
     _, pack = delivery_for_pack(session, link, set_id, version)
+    if pack.schema_version > pack_schema:
+        raise HTTPException(404, "Pack unavailable")
     try:
         data = request.app.state.storage.get(pack.storage_path)
     except (ValueError, FileNotFoundError) as error:
@@ -425,6 +450,35 @@ def profile_download(
         media_type="application/json",
         headers={"X-Content-SHA256": pack.sha256, "ETag": f'"sha256:{pack.sha256}"'},
     )
+
+
+@router.get("/api/v1/profile-content/{link_id}/packs/{set_id}/{version}/figures/{digest}")
+def profile_figure(
+    link_id: UUID,
+    set_id: str,
+    version: int,
+    digest: Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")],
+    local_profile_id: str,
+    request: Request,
+    session: DB,
+    device: DeviceActor,
+):
+    link = device_link(session, device, link_id, local_profile_id)
+    _, pack = delivery_for_pack(session, link, set_id, version)
+    data = session.scalar(select(ContentVersion.data).where(ContentVersion.pack_id == pack.id))
+    reference = f"media/{digest}.png"
+    if not data or not any(
+        reference in (q.get("media_ref"), q.get("solution_ref")) for q in json.loads(data)["questions"]
+    ):
+        raise HTTPException(404, "Figure unavailable")
+    try:
+        image = request.app.state.storage.get(f"figure-{digest}.png")
+    except FileNotFoundError:
+        raise HTTPException(404, "Figure unavailable") from None
+    if (len(image) > 5_000_000 or not image.startswith(b"\x89PNG\r\n\x1a\n")
+            or sha256_bytes(image) != digest):
+        raise HTTPException(404, "Figure unavailable")
+    return Response(image, media_type="image/png", headers={"X-Content-SHA256": digest})
 
 
 class Acknowledge(BaseModel):
@@ -472,9 +526,9 @@ def acknowledge(
 
 
 @router.get("/api/v1/profile-content/{link_id}/operations")
-def pending_operations(link_id: UUID, local_profile_id: str, session: DB, device: DeviceActor):
+def pending_operations(link_id: UUID, local_profile_id: str, session: DB, device: DeviceActor,
+                       pack_schema: int = Query(default=1, ge=1, le=2)):
     import hashlib
-    import json
 
     link = device_link(session, device, link_id, local_profile_id)
     rows = session.execute(select(ProfileContentDelivery, LibrarySelection).join(
@@ -485,7 +539,8 @@ def pending_operations(link_id: UUID, local_profile_id: str, session: DB, device
     removals = [{"id": str(d.id), "revision": d.revision, "set_id": s.set_id,
                  "status": d.status} for d, s in rows if d.operation == "remove" and d.status != "removed"]
     packs = session.scalars(latest_packs(link.student_account_id).where(
-        QuestionPack.set_id.in_([s.set_id for d, s in rows if s.status == "active" and d.operation == "install"]))).all()
+        QuestionPack.set_id.in_([s.set_id for d, s in rows if s.status == "active" and d.operation == "install"]),
+        QuestionPack.schema_version <= pack_schema)).all()
     current_ids = {p.set_id: p.id for p in packs}
     token = hashlib.sha256(json.dumps({"packs": sorted((p.set_id, p.version, p.sha256) for p in packs),
         "intent": sorted((str(d.id), d.revision, d.operation) for d, _ in rows)}).encode()).hexdigest()
@@ -493,7 +548,8 @@ def pending_operations(link_id: UUID, local_profile_id: str, session: DB, device
             "installations": [{"set_id": s.set_id, "status": d.status if d.acknowledged_pack_id == current_ids.get(s.set_id) else "queued",
                                "id": str(d.id), "revision": d.revision, "desired": "present",
                                "acknowledged_pack_id": d.acknowledged_pack_id}
-                              for d, s in rows if s.status == "active" and d.operation == "install"]}
+                              for d, s in rows if s.status == "active" and d.operation == "install"
+                              and s.set_id in current_ids]}
 
 
 class RemovalProgress(BaseModel):

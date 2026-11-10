@@ -50,8 +50,15 @@ async function proxy(
     }
   }
   try {
+    const target = new URL(`${upstreamUrl.replace(/\/$/, "")}/api/v1/student/${path.join("/")}${request.nextUrl.search}`);
+    if (path[0] === "profiles" && (
+      (path.length === 1 && request.method === "POST") ||
+      (path.length === 2 && request.method === "PATCH")
+    )) {
+      target.searchParams.set("published_stream", "true");
+    }
     const upstream = await fetch(
-      `${upstreamUrl.replace(/\/$/, "")}/api/v1/student/${path.join("/")}${request.nextUrl.search}`,
+      target.toString(),
       {
         method: request.method,
         headers,

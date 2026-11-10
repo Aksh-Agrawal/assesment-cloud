@@ -23,15 +23,18 @@ function harness(route, api) {
   };
   const Component = compile("../components/student-portal.tsx", {
     "@/components/student-institutes": { __esModule: true, default: "student-institutes" },
+    "@/components/jee-main": { __esModule: true, default: "jee-main" },
+    "@/components/student-profile-form": { __esModule: true, default: "student-profile-form" },
+    "./student-auth.module.css": { __esModule: true, default: {} },
+    "./student-analytics.module.css": { __esModule: true, default: {} },
+    "@/components/student-performance": { __esModule: true, default: "student-performance", RECENT_ATTEMPT_LIMIT: 20 },
+    "@/components/student-recovery": { __esModule: true, default: "student-recovery" },
     react: hooks, "@/components/browser-practice": { __esModule: true, default: "browser-practice" },
     "@/components/student-history": { __esModule: true, default: "student-history" }, "@/components/student-library": { __esModule: true, default: "student-library" }, "@/components/student-home": { __esModule: true, default: "student-home" }, "@/components/account-devices": { __esModule: true, default: "account-devices" }, "@/components/profile-links": { __esModule: true, default: "profile-links" }, "next/link": { __esModule: true, default: "a" },
     "@/components/toast": { showToast: () => {}, useToast: () => ({ showToast: () => {} }), ToastBanner: () => null, ToastProvider: ({ children }) => children },
 
     "next/navigation": { useRouter: () => ({ push: path => destinations.push(path) }) },
     "@/lib/api": { ApiError }, "@/lib/student-api": { studentApi: api },
-    "./student-analytics.module.css": { __esModule: true, default: {} },
-    "@/components/student-performance": { __esModule: true, default: "student-performance", RECENT_ATTEMPT_LIMIT: 20 },
-    "@/components/student-recovery": { __esModule: true, default: "student-recovery" },
   }).default;
   function render() { cursor = 0; return Component({ route }); }
   function nodes(tree) {
@@ -62,7 +65,7 @@ test("profile list selects a profile and creation posts no owner ID", async () =
   });
   const tree = await h.load();
   assert.ok(h.nodes(tree).some(n => n.props?.href === "/profiles/p1"));
-  const form = h.nodes(tree).find(n => n.type === "form");
+  const form = h.nodes(tree).find(n => n.type === "student-profile-form");
   const old = globalThis.FormData;
   globalThis.FormData = class { get(key) { return { name: "JEE", exam_context: "JEE" }[key]; } };
   try { form.props.onSubmit({ preventDefault() {}, currentTarget: {} }); await new Promise(r => setTimeout(r, 0)); }
@@ -73,8 +76,9 @@ test("profile list selects a profile and creation posts no owner ID", async () =
 test("selected profile loads detail with edit and archive", async () => {
   const h = harness(["profiles", "p1"], async path => path === "me" ? me : path === "profiles" ? [] :
     { id: "p1", name: "NEET", exam_context: "NEET", status: "active" });
-  const text = h.text(await h.load());
-  assert.ok(text.includes("Save profile"));
+  const tree = await h.load();
+  const text = h.text(tree);
+  assert.ok(h.nodes(tree).some(n => n.type === "student-profile-form" && n.props.profile?.id === "p1"));
   assert.ok(text.includes("Archive profile"));
 });
 test("analytics asks for a study profile before loading recovery", async () => {
@@ -111,7 +115,7 @@ test("staff routes remain separate and root defaults to student", async () => {
   assert.equal((await page({ params: Promise.resolve({ route: ["staff", "login"] }) })).type, "staff-portal");
   assert.equal((await page({ params: Promise.resolve({ route: ["content"] }) })).type, "staff-portal");
 });
-test("student proxy supports PATCH and fixes the upstream namespace", async () => {
+test("student proxy enforces published streams on profile edits", async () => {
   const source = readFileSync(new URL("../app/api/student/[...path]/route.ts", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   const { PATCH, POST } = await import("data:text/javascript;base64," + Buffer.from(compiled).toString("base64"));
@@ -119,12 +123,12 @@ test("student proxy supports PATCH and fixes the upstream namespace", async () =
   process.env.WEB_ORIGIN = "https://student.test";
   process.env.NEXT_PUBLIC_API_URL = "https://api.test";
   globalThis.fetch = async (url, options) => {
-    assert.equal(url, "https://api.test/api/v1/student/profiles/p1");
+    assert.equal(url, "https://api.test/api/v1/student/profiles/p1?published_stream=true");
     assert.equal(options.method, "PATCH");
     assert.equal(options.headers.get("authorization"), null);
     return Response.json({ name: "Saved" });
   };
-  const request = new Request("https://student.test/api/student/profiles/p1", {
+  const request = new Request("https://student.test/api/student/profiles/p1?published_stream=false", {
     method: "PATCH", body: "{}", headers: { Origin: "https://student.test" },
   });
   request.nextUrl = new URL(request.url);

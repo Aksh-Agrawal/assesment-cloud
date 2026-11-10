@@ -162,7 +162,7 @@ class AttemptResponse(Base):
     )
     device_response_id: Mapped[str] = mapped_column(String(255), nullable=False)
     question_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    selected_key: Mapped[str | None] = mapped_column(String(1))
+    selected_key: Mapped[str | None] = mapped_column(String(64))
     confidence: Mapped[str | None] = mapped_column(String(16))
     is_correct: Mapped[bool | None] = mapped_column(Boolean)
     response_time_ms: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -525,10 +525,12 @@ class MobileUploadSession(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
-    short_code_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
-    student_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    study_profile_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    short_code_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    student_account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("student_accounts.id", ondelete="RESTRICT"), nullable=False)
+    study_profile_id: Mapped[UUID] = mapped_column(
+        ForeignKey("study_profiles.id", ondelete="RESTRICT"), nullable=False)
     device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="RESTRICT"), nullable=False)
     link_id: Mapped[UUID] = mapped_column(ForeignKey("profile_device_links.id", ondelete="RESTRICT"), nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="waiting_for_phone", nullable=False)

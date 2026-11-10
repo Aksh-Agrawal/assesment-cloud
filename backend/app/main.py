@@ -24,6 +24,7 @@ from backend.app.api.routes import (
     health,
     heartbeat,
     institutes,
+    jee_main,
     library,
     mobile_upload,
     pairing,
@@ -189,6 +190,7 @@ def create_app(
     application.include_router(mobile_upload.router)
     application.include_router(profile_links.router)
     application.include_router(library.router)
+    application.include_router(jee_main.router)
     application.include_router(practice.router)
     application.include_router(institutes.router)
     application.include_router(heartbeat.router)

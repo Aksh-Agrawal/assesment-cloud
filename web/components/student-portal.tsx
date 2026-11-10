@@ -3,6 +3,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
 import StudentHome from "@/components/student-home";
+import StudentProfileForm from "@/components/student-profile-form";
+import authStyles from "./student-auth.module.css";
+import JeeMain from "@/components/jee-main";
 import AccountDevices from "@/components/account-devices";
 import StudentLibrary from "@/components/student-library";
 import BrowserPractice from "@/components/browser-practice";
@@ -33,6 +36,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const profileId = section === "profiles" ? route[1] : undefined;
   const analyticsId = section === "analytics" ? route[1] : undefined;
   const authPage = section === "login" || section === "register";
+  const isHome = section === "" || section === "home";
 
   const [rememberedProfile, setRememberedProfile] = useState("");
   const routeProfile = ["profiles", "library", "practice", "analytics", "institute"].includes(section)
@@ -61,6 +65,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [analytics, setAnalytics] = useState<{
     profileId: string;
     recovery: RecoveryConcept[];
@@ -68,7 +73,6 @@ export default function StudentPortal({ route }: { route: string[] }) {
   } | null>(null);
   const [analyticsLoad, setAnalyticsLoad] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [deviceOnline, setDeviceOnline] = useState(false);
 
   async function refreshProfiles() {
     try {
@@ -112,19 +116,13 @@ export default function StudentPortal({ route }: { route: string[] }) {
         if (!active) return;
         setAccount(me);
         if (authPage) {
-          window.location.replace("/profiles");
+          window.location.replace("/");
           return;
         }
         const available = await studentApi<StudyProfile[]>("profiles");
         if (!active) return;
         setProfiles(available);
-        studentApi<{ online?: boolean }[]>("devices")
-          .then((devs) => {
-            if (active && Array.isArray(devs)) {
-              setDeviceOnline(devs.some((d) => Boolean(d.online)));
-            }
-          })
-          .catch(() => {});
+        setError("");
         const preferred = routeProfile || (typeof localStorage !== "undefined" ? localStorage.getItem("study-profile") : null);
         const selected =
           available.find((p) => p.id === preferred && p.status === "active") ||
@@ -134,7 +132,6 @@ export default function StudentPortal({ route }: { route: string[] }) {
           localStorage.setItem("study-profile", selected.id);
         }
         if (analyticsId) {
-          setError("");
           setLoading(false);
           const base = "profiles/" + encodeURIComponent(analyticsId);
           const [recovery, history] = await Promise.all([
@@ -150,9 +147,6 @@ export default function StudentPortal({ route }: { route: string[] }) {
           if (profileId) {
             const detail = await studentApi<StudyProfile>("profiles/" + encodeURIComponent(profileId));
             if (active) setProfile(detail);
-          } else {
-            const list = await studentApi<StudyProfile[]>("profiles");
-            if (active) setProfiles(list);
           }
         }
       } catch (e) {
@@ -184,7 +178,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
       } else {
         const msg = e instanceof Error ? e.message : "Unable to save. Please try again.";
         setError(msg);
-        showToast(msg, "error");
+        if (!authPage) showToast(msg, "error");
       }
     } finally {
       setBusy(false);
@@ -200,7 +194,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
         password: data.get("password"),
         ...(section === "register" ? { display_name: data.get("display_name") } : {}),
       });
-      window.location.replace("/profiles");
+      window.location.replace("/");
     });
   }
 
@@ -208,10 +202,11 @@ export default function StudentPortal({ route }: { route: string[] }) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     void perform(async () => {
+      const stream = data.get("exam_context");
       const saved = await studentApi<StudyProfile>(
         profile ? "profiles/" + profile.id : "profiles",
         profile ? "PATCH" : "POST",
-        { name: data.get("name"), exam_context: data.get("exam_context") },
+        { name: data.get("name"), ...(stream ? { exam_context: stream } : {}) },
       );
       const msg = profile ? "Study Profile saved." : "Study Profile created.";
       setMessage(msg);
@@ -224,8 +219,14 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const activeProfiles = profiles.filter((p) => p.status === "active");
   const isLimitReached = activeProfiles.length >= 3;
   const currentSelectedProfile =
-    profiles.find((p) => p.id === navigationProfile) ||
+    activeProfiles.find((p) => p.id === navigationProfile) ||
     activeProfiles[0];
+
+  function profileCreated(saved: StudyProfile) {
+    setProfiles((current) => [...current, saved]);
+    setRememberedProfile(saved.id);
+    localStorage.setItem("study-profile", saved.id);
+  }
 
   return (
     <div className="student-site">
@@ -237,11 +238,14 @@ export default function StudentPortal({ route }: { route: string[] }) {
       <header className="student-header">
         <div className="header-inner">
           <div className="header-brand-group">
-            {!authPage && (
+            {!authPage && account && (
               <button
                 type="button"
                 className="mobile-nav-toggle"
+                id="student-menu-toggle"
                 aria-label="Toggle navigation menu"
+                aria-expanded={mobileMenuOpen}
+                aria-controls="student-mobile-navigation"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               >
                 ☰
@@ -258,8 +262,8 @@ export default function StudentPortal({ route }: { route: string[] }) {
             <nav className="desktop-primary-nav" aria-label="Primary navigation">
               <Link
                 href={studentPath("")}
-                className={`nav-tab ${(section === "" || section === "home") ? "active" : ""}`}
-                aria-current={(section === "" || section === "home") ? "page" : undefined}
+                className={`nav-tab ${isHome ? "active" : ""}`}
+                aria-current={isHome ? "page" : undefined}
               >
                 Home
               </Link>
@@ -275,7 +279,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                 className={`nav-tab ${section === "practice" ? "active" : ""}`}
                 aria-current={section === "practice" ? "page" : undefined}
               >
-                Practice <span className="visually-hidden">&amp; Downloads</span>
+                Practice
               </Link>
               <Link
                 href={studentPath("history")}
@@ -320,57 +324,40 @@ export default function StudentPortal({ route }: { route: string[] }) {
                 </div>
               )}
 
-              <Link href="/account" className="device-pill-indicator" title="Connected Assessment Device">
-                <span
-                  className={`device-dot ${deviceOnline ? "dot-online" : "dot-offline"}`}
-                  aria-hidden="true"
-                />
-                <span>Device</span>
-              </Link>
-
-              <Link
-                href="/profiles"
-                className={`utility-link ${section === "profiles" ? "utility-link-active" : ""}`}
-                aria-current={section === "profiles" ? "page" : undefined}
-              >
-                Profiles
-              </Link>
-              <Link
-                href="/account"
-                className={`utility-link ${section === "account" ? "utility-link-active" : ""}`}
-                aria-current={section === "account" ? "page" : undefined}
-              >
-                Account &amp; Devices
-              </Link>
-              <Link
-                href={studentPath("institute")}
-                className={`utility-link ${section === "institute" ? "utility-link-active" : ""}`}
-                aria-current={section === "institute" ? "page" : undefined}
-              >
-                Institute
-              </Link>
-              <Link
-                href={studentPath("analytics")}
-                className={`utility-link ${section === "analytics" ? "utility-link-active" : ""}`}
-                aria-current={section === "analytics" ? "page" : undefined}
-              >
-                Analytics
-              </Link>
-              <div className="header-divider" aria-hidden="true" />
-              <Link href="/teaching" className="utility-link external-portal-link">
-                Teaching
-              </Link>
-              <Link href="/staff/login" className="utility-link external-portal-link">
-                Staff
-              </Link>
+              <details className="student-more" onKeyDown={(event) => {
+                if (event.key !== "Escape" || !event.currentTarget.open) return;
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }}>
+                <summary>More <span aria-hidden="true">▾</span></summary>
+                <nav aria-label="More student pages" className="student-more-menu">
+                  {[
+                    ["profiles", "Profiles"],
+                    ["analytics", "Analytics"],
+                    ["account", "Account & Devices"],
+                    ["institute", "Institute"],
+                    ["teaching", "Teaching"],
+                    ["staff/login", "Staff portal"],
+                  ].map(([path, label]) => (
+                    <Link key={path} href={studentPath(path)} aria-current={section === path ? "page" : undefined}
+                      onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}>{label}</Link>
+                  ))}
+                </nav>
+              </details>
             </div>
           )}
         </div>
       </header>
 
       {/* Mobile Drawer Navigation (Only displayed when open on mobile/tablet) */}
-      {!authPage && (
+      {!authPage && account && (
         <nav
+          id="student-mobile-navigation"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            setMobileMenuOpen(false);
+            document.getElementById("student-menu-toggle")?.focus();
+          }}
           className={`student-mobile-nav ${mobileMenuOpen ? "student-mobile-nav-open" : ""}`}
           aria-label="Student mobile navigation"
         >
@@ -378,8 +365,8 @@ export default function StudentPortal({ route }: { route: string[] }) {
             <Link
               key={path}
               href={studentPath(path)}
-              aria-current={section === path ? "page" : undefined}
-              className={`nav-item ${section === path ? "nav-item-active" : ""}`}
+              aria-current={section === path || (!path && isHome) ? "page" : undefined}
+              className={`nav-item ${section === path || (!path && isHome) ? "nav-item-active" : ""}`}
               onClick={() => setMobileMenuOpen(false)}
             >
               {label}
@@ -403,43 +390,60 @@ export default function StudentPortal({ route }: { route: string[] }) {
       )}
 
       {authPage ? (
-        <main id="student-content" className="student-main auth-container">
-          <div className="auth-card">
-            <h1>{section === "register" ? "Create your student account" : "Student login"}</h1>
-            <p className="auth-subtitle">Keep your study profiles together, wherever you learn.</p>
+        <main id="student-content" className={`student-main ${authStyles.auth}`}>
+          <section className={authStyles.card} aria-labelledby="auth-title">
+            <span className={authStyles.eyebrow}>STUDENT ACCOUNT</span>
+            <h1 id="auth-title">{section === "register" ? "Create your student account" : "Welcome back"}</h1>
+            <p>{section === "register"
+              ? "Set up your study space and start your first practice session."
+              : "Log in to resume practice and see your progress."}</p>
             {error && <p role="alert" className="error-banner">{error}</p>}
-            <form onSubmit={authenticate} className="auth-form">
+            <form onSubmit={authenticate} className={authStyles.form}>
               {section === "register" && (
-                <label>
-                  <span className="field-label">Display name</span>
-                  <input name="display_name" required maxLength={200} autoComplete="name" />
-                </label>
+                <div className={authStyles.field}>
+                  <label htmlFor="student-display-name">Display name</label>
+                  <input id="student-display-name" name="display_name" required maxLength={200} autoComplete="name" />
+                </div>
               )}
-              <label>
-                <span className="field-label">Email</span>
-                <input name="email" type="email" required maxLength={255} autoComplete="email" />
-              </label>
-              <label>
-                <span className="field-label">Password</span>
-                <input
-                  name="password"
-                  type="password"
-                  required
-                  minLength={section === "register" ? 12 : 1}
-                  maxLength={256}
-                  autoComplete={section === "register" ? "new-password" : "current-password"}
-                />
-              </label>
-              <button disabled={busy} className="button primary full-width">
-                {busy ? "Please wait..." : section === "register" ? "Create account" : "Log in"}
+              <div className={authStyles.field}>
+                <label htmlFor="student-email">Email</label>
+                <input id="student-email" name="email" type="email" required maxLength={255}
+                  autoComplete="username" spellCheck={false} />
+              </div>
+              <div className={authStyles.field}>
+                <label htmlFor="student-password">Password</label>
+                <div className={authStyles.password}>
+                  <input id="student-password" name="password" type={showPassword ? "text" : "password"}
+                    required minLength={section === "register" ? 12 : 1} maxLength={256}
+                    autoComplete={section === "register" ? "new-password" : "current-password"}
+                    aria-describedby={section === "register" ? "student-password-hint" : undefined} />
+                  <button type="button" className="button secondary" aria-controls="student-password"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowPassword(!showPassword)}>{showPassword ? "Hide" : "Show"}</button>
+                </div>
+                {section === "register" && <small id="student-password-hint">Use at least 12 characters.</small>}
+              </div>
+              <button type="submit" disabled={busy} className="button primary">
+                {busy ? section === "register" ? "Creating account…" : "Logging in…" : section === "register" ? "Create account" : "Log in"}
               </button>
             </form>
-            <p className="auth-switch-link">
+            <div className={authStyles.switch}>
+              <span>{section === "register" ? "Already have an account?" : "New here?"}</span>
               <Link href={section === "register" ? "/login" : "/register"}>
-                {section === "register" ? "Already have an account? Log in" : "Create a student account"}
+                {section === "register" ? "Log in" : "Create a student account"}
               </Link>
-            </p>
-          </div>
+            </div>
+          </section>
+          <aside className={authStyles.intro} aria-labelledby="auth-intro-title">
+            <span className={authStyles.eyebrow}>YOUR SPACE TO STUDY</span>
+            <h2 id="auth-intro-title">Practise with confidence.</h2>
+            <p>See what you know, where you guessed, and what to revisit before exam day.</p>
+            <ul>
+              <li><span aria-hidden="true">01</span> Choose an available study stream</li>
+              <li><span aria-hidden="true">02</span> Answer questions and rate your confidence</li>
+              <li><span aria-hidden="true">03</span> Review scores and track your progress</li>
+            </ul>
+          </aside>
         </main>
       ) : (
         <div className="student-app-layout">
@@ -453,23 +457,13 @@ export default function StudentPortal({ route }: { route: string[] }) {
             ) : (
               account && (
                 <>
-                  {/* Account / Active Profile summary lines for backwards compatibility */}
-                  <p className="visually-hidden">
-                    Signed in as: {account.display_name} ({account.email})
-                  </p>
-                  {navigationProfile && (
-                    <p className="visually-hidden">
-                      Study Profile:{" "}
-                      {profile?.name ||
-                        profiles.find((p) => p.id === navigationProfile)?.name ||
-                        "Selected in page below"}{" "}
-                      <Link href="/profiles">Change</Link>
-                    </p>
-                  )}
-
-                  {(section === "" || section === "home") && (
-                    <StudentHome account={account} onProfileChange={setRememberedProfile} />
-                  )}
+                  {isHome && (error ? (
+                    <button type="button" className="button secondary" onClick={() => window.location.reload()}>Reload Home</button>
+                  ) : (
+                    <StudentHome account={account} profile={currentSelectedProfile}
+                      hasArchivedProfiles={profiles.some((entry) => entry.status === "archived")}
+                      onProfileCreated={profileCreated} />
+                  ))}
 
                   {section === "profiles" && !profileId && (
                     <div className="profiles-page-container">
@@ -579,25 +573,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                           <p className="text-muted">
                             You have {3 - activeProfiles.length} active profile slot{3 - activeProfiles.length > 1 ? "s" : ""} remaining.
                           </p>
-                          <form key="new" onSubmit={saveProfile} className="create-profile-form">
-                            <label>
-                              <span className="field-label">Profile name</span>
-                              <input name="name" required maxLength={200} disabled={busy} placeholder="e.g. NEET Prep" />
-                            </label>
-                            <label>
-                              <span className="field-label">Exam context</span>
-                              <input
-                                name="exam_context"
-                                required
-                                maxLength={100}
-                                placeholder="For example, NEET"
-                                disabled={busy}
-                              />
-                            </label>
-                            <button disabled={busy} className="button primary">
-                              {busy ? "Please wait..." : "Create profile"}
-                            </button>
-                          </form>
+                          <StudentProfileForm key="new" busy={busy} onSubmit={saveProfile} className="create-profile-form" />
                         </section>
                       )}
                     </div>
@@ -612,32 +588,8 @@ export default function StudentPortal({ route }: { route: string[] }) {
                       )}
 
                       {profile.status !== "archived" && (
-                        <form key={profile.id} onSubmit={saveProfile} className="edit-profile-form">
-                          <label>
-                            Profile name
-                            <input
-                              name="name"
-                              required
-                              maxLength={200}
-                              defaultValue={profile.name}
-                              disabled={busy}
-                            />
-                          </label>
-                          <label>
-                            Exam context
-                            <input
-                              name="exam_context"
-                              required
-                              maxLength={100}
-                              placeholder="For example, NEET"
-                              defaultValue={profile.exam_context}
-                              disabled={busy}
-                            />
-                          </label>
-                          <button disabled={busy} className="button primary">
-                            {busy ? "Saving..." : "Save profile"}
-                          </button>
-                        </form>
+                        <StudentProfileForm key={profile.id} profile={profile} busy={busy}
+                          onSubmit={saveProfile} className="edit-profile-form" />
                       )}
 
                       <div className="profile-management-actions">
@@ -799,6 +751,8 @@ export default function StudentPortal({ route }: { route: string[] }) {
                     />
                   )}
 
+                  {section === "jee-main" && <JeeMain initialChapterId={route[1]} libraryHref={studentPath("library")} />}
+
                   {section === "practice" && (
                     <StudentLibrary
                       personal={true}
@@ -824,7 +778,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                     </div>
                   )}
 
-                  {section !== "web-practice" && !navigation.some(([path]) => path === section) && (
+                  {!isHome && section !== "web-practice" && section !== "jee-main" && !navigation.some(([path]) => path === section) && (
                     <div className="not-found-state">
                       <h1>Page not found</h1>
                       <p>The requested page could not be found.</p>

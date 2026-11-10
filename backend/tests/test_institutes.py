@@ -359,6 +359,15 @@ def test_assignment_fixed_version_after_new_publication(client):
     m = join(client, i)
     a = assigned(client, i, m, pack)
     publish(client, version=2)
+    base = BASE + "/profiles/" + p["id"] + "/practice"
+    params = {"set_id": "biology-cell-practice-01", "institute_assignment_id": a["id"]}
+    setup_info = client.get(base + "/setup", params=params).json()
+    assert setup_info["version"] == 1
+    assert setup_info["question_count"] == 20 and setup_info["facets"] == []
+    assert client.post(base + "/start", headers=ORIGIN, json={
+        **params, "attempt_id": str(uuid4()),
+        "configuration": {"pack_version": 1, "question_count": 5},
+    }).status_code == 422
     result = complete(client, p, a)
     assert result["version"] == 1
     assert client.get(BASE + "/profiles/" + p["id"] + "/institute-work").json()[0]["version"] == 1
@@ -410,13 +419,13 @@ def test_populated_institute_migration_refuses_destructive_downgrade(client):
     assert len(client.get(S).json()) == 1
 
 
-def test_analytics_placeholders_enforce_owner_and_institute_scope(client):
+def test_analytics_enforces_owner_and_institute_scope(client):
     _, profile, other, institute, foreign, _ = setup(client)
     for p in (profile, other):
         response = client.get(BASE + "/profiles/" + p["id"] + "/analytics")
         assert response.status_code == 200
         assert response.json()["study_profile_id"] == p["id"]
-        assert response.json()["metrics"] == []
+        assert response.json()["recovery"] == []
     response = client.get(S + "/" + institute["id"] + "/analytics")
     assert response.status_code == 200
     assert response.json()["institute_id"] == institute["id"]

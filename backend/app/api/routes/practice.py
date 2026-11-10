@@ -1,10 +1,13 @@
 """Student-owned browser drafts and unified completed web/device history."""
 
 import json
+from collections import Counter
+from random import Random
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -18,6 +21,7 @@ from backend.app.db.models import (
     QuestionPack,
     StudyProfile,
 )
+from backend.app.schemas.attempts import ANSWER_PATTERN
 from backend.app.services.library import latest
 from backend.app.services.pairing import _aware
 from backend.app.services.practice import (
@@ -25,73 +29,157 @@ from backend.app.services.practice import (
     history_view,
     owned_attempt_query,
     practice_view,
+    question_figure_key,
     questions,
     require_history,
     require_practice,
+    retained_content,
     score_practice,
 )
 from backend.app.services.recovery import recovery_concepts
+from shared.hashing import sha256_bytes
+from shared.models import is_decimal_answer
 from shared.validator import validate_pack_bytes
 
 router = APIRouter(prefix="/api/v1/student", tags=["student practice and history"])
+MAX_PRACTICE_QUESTIONS = 10_000
 
 
 class StrictInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+Difficulty = Literal["foundation", "standard", "challenge"]
+QuestionType = Literal["multiple_choice", "numerical"]
+
+
+class Configuration(StrictInput):
+    pack_version: int = Field(ge=1)
+    question_count: int | None = Field(default=None, ge=1, le=MAX_PRACTICE_QUESTIONS)
+    difficulty: Difficulty | None = None
+    topic: str | None = Field(default=None, min_length=1, max_length=200)
+    question_type: QuestionType | None = None
+    shuffle: bool = False
+
+
 class Start(StrictInput):
     attempt_id: UUID
     set_id: str = Field(min_length=1, max_length=100)
     institute_assignment_id: UUID | None = None
+    configuration: Configuration | None = None
+
+
+def available_pack(session, account, profile, set_id, assignment_id, now):
+    if profile.status != "active":
+        raise HTTPException(404, "Selected practice content not found")
+    if assignment_id is not None:
+        from backend.app.services.institutes import recipient
+        assignment, _, pack, _ = recipient(session, profile.id, assignment_id, now)
+        if pack.set_id != set_id:
+            raise HTTPException(404, "Assignment content not found")
+        return pack, assignment
+    selected = session.scalar(
+        select(LibrarySelection.id).where(
+            LibrarySelection.study_profile_id == profile.id,
+            LibrarySelection.student_account_id == account.id,
+            LibrarySelection.set_id == set_id,
+            LibrarySelection.status == "active",
+        )
+    )
+    pack = latest(session, set_id, account.id) if selected else None
+    if pack is None:
+        raise HTTPException(404, "Selected practice content not found")
+    return pack, None
+
+
+def question_facets(question):
+    difficulty = ("foundation", "foundation", "standard", "challenge", "challenge")
+    return (question["topic"], difficulty[question["difficulty"] - 1],
+            "multiple_choice" if question["options"] else "numerical")
+
+
+@router.get("/profiles/{profile_id}/practice/setup")
+def setup(profile_id: UUID, request: Request, session: DB, account: Student,
+          set_id: str = Query(min_length=1, max_length=100),
+          institute_assignment_id: UUID | None = None):
+    profile = owned(session, account, profile_id)
+    pack, assignment = available_pack(session, account, profile, set_id, institute_assignment_id,
+                                      request.app.state.clock())
+    facets = Counter()
+    if assignment is None:
+        snapshot = read_practice_pack(request, pack)
+        facets.update(question_facets(q) for q in snapshot["questions"])
+    return {
+        "title": assignment.title if assignment else pack.title,
+        "subject": pack.subject,
+        "chapter": pack.chapter,
+        "profile_name": profile.name,
+        "version": pack.version,
+        "question_count": pack.question_count,
+        "instructions": assignment.instructions if assignment else None,
+        "facets": [
+            {"topic": topic, "difficulty": difficulty, "question_type": question_type, "count": count}
+            for (topic, difficulty, question_type), count in facets.items()
+        ],
+    }
+
+
+def configured_snapshot(snapshot, configuration, attempt_id):
+    if configuration.pack_version != snapshot["set"]["version"]:
+        raise HTTPException(409, "This question set was updated. Reload the setup to see what's available.")
+    eligible = []
+    for question in questions(snapshot):
+        topic, difficulty, question_type = question_facets(question)
+        if (configuration.topic in (None, topic)
+                and configuration.difficulty in (None, difficulty)
+                and configuration.question_type in (None, question_type)):
+            eligible.append(question)
+    count = configuration.question_count or len(eligible)
+    if not 1 <= count <= min(len(eligible), MAX_PRACTICE_QUESTIONS):
+        raise HTTPException(422, "Choose a question count that fits the available questions.")
+    if configuration.shuffle:
+        Random(attempt_id.int).shuffle(eligible)
+    return {
+        **snapshot,
+        "questions": [dict(q, position=i) for i, q in enumerate(eligible[:count], 1)],
+        "practice_configuration": configuration.model_dump(),
+    }
+
+
+def match_start(row, profile, body):
+    if row.student_account_id != profile.account_id or row.study_profile_id != profile.id:
+        raise HTTPException(409, "Practice identity unavailable")
+    configuration = body.configuration.model_dump() if body.configuration else None
+    if (row.recovery_concept or row.content_snapshot["set"]["id"] != body.set_id
+            or row.institute_assignment_id != body.institute_assignment_id
+            or row.content_snapshot.get("practice_configuration") != configuration):
+        raise HTTPException(409, "Practice identity conflicts with another setup")
+    return practice_view(row)
 
 
 @router.post("/profiles/{profile_id}/practice/start", status_code=201)
 def start(profile_id: UUID, body: Start, request: Request, session: DB, account: Student):
     profile = owned(session, account, profile_id)
+    if body.institute_assignment_id and body.configuration is not None:
+        raise HTTPException(422, "Institute assignments use the assigned question set.")
     previous = session.get(PracticeSession, body.attempt_id)
     if previous is not None:
-        if previous.student_account_id != account.id or previous.study_profile_id != profile.id:
-            raise HTTPException(409, "Practice identity unavailable")
-        if (previous.recovery_concept or previous.content_snapshot["set"]["id"] != body.set_id
-                or previous.institute_assignment_id != body.institute_assignment_id):
-            raise HTTPException(409, "Practice identity conflicts with another pack")
-        return practice_view(previous)
+        return match_start(previous, profile, body)
     if session.scalar(select(Attempt.id).where(Attempt.device_attempt_id == body.attempt_id)):
         raise HTTPException(409, "Practice identity unavailable")
-    selected = session.scalar(
-        select(LibrarySelection).where(
-            LibrarySelection.study_profile_id == profile.id,
-            LibrarySelection.student_account_id == account.id,
-            LibrarySelection.set_id == body.set_id,
-            LibrarySelection.status == "active",
-        )
-    )
-    pack = latest(session, body.set_id, account.id)
-    if body.institute_assignment_id:
-        from backend.app.services.institutes import recipient
-        _, _, pack, _ = recipient(session, profile.id, body.institute_assignment_id, request.app.state.clock())
-        if pack.set_id != body.set_id:
-            raise HTTPException(404, "Assignment content not found")
-    if profile.status != "active" or pack is None or (selected is None and body.institute_assignment_id is None):
-        raise HTTPException(404, "Selected practice content not found")
+    now = request.app.state.clock()
+    pack, _ = available_pack(session, account, profile, body.set_id, body.institute_assignment_id, now)
     snapshot = read_practice_pack(request, pack)
-    row = new_draft(profile, pack, snapshot, body.attempt_id, request.app.state.clock(),
+    if body.configuration is not None:
+        snapshot = configured_snapshot(snapshot, body.configuration, body.attempt_id)
+    row = new_draft(profile, pack, snapshot, body.attempt_id, now,
                     assignment_id=body.institute_assignment_id)
     session.add(row)
     try:
         session.commit()
     except IntegrityError:
         session.rollback()
-        existing = require_practice(session, account, body.attempt_id)
-        if (
-            existing.recovery_concept
-            or existing.study_profile_id != profile.id
-            or existing.content_snapshot["set"]["id"] != body.set_id
-            or existing.institute_assignment_id != body.institute_assignment_id
-        ):
-            raise HTTPException(409, "Practice identity conflict") from None
-        return practice_view(existing)
+        return match_start(require_practice(session, account, body.attempt_id), profile, body)
     return practice_view(row)
 
 
@@ -191,7 +279,7 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
 
 class Answer(StrictInput):
     question_id: str = Field(min_length=1, max_length=255)
-    selected_key: Literal["A", "B", "C", "D"] | None
+    selected_key: str | None = Field(max_length=64, pattern=ANSWER_PATTERN)
     confidence: Literal["sure", "not_sure", "guessing", "unrated"] | None
     marked_review: bool
     response_time_ms: int = Field(ge=0, le=604800000)
@@ -206,7 +294,7 @@ class Answer(StrictInput):
 class Progress(StrictInput):
     current_index: int = Field(ge=0)
     phase: Literal["question", "confidence", "submit_confirm"]
-    responses: list[Answer] = Field(min_length=1, max_length=10000)
+    responses: list[Answer] = Field(min_length=1, max_length=MAX_PRACTICE_QUESTIONS)
 
 
 class Save(StrictInput):
@@ -247,6 +335,38 @@ def get_practice(attempt_id: UUID, session: DB, account: Student):
     return practice_view(require_practice(session, account, attempt_id))
 
 
+@router.get("/practice/{attempt_id}/questions/{question_id}/figure", response_class=Response)
+def practice_figure(attempt_id: UUID, question_id: str, request: Request, session: DB,
+                    account: Student):
+    row = require_practice(session, account, attempt_id)
+    question = next((q for q in row.content_snapshot["questions"] if q["id"] == question_id), {})
+    return stored_figure(request, question_figure_key(question))
+
+
+def stored_figure(request, key):
+    if key is None:
+        raise HTTPException(404, "Question figure not found")
+    try:
+        data = request.app.state.storage.get(key)
+    except FileNotFoundError:
+        raise HTTPException(404, "Question figure not found") from None
+    digest = key.removeprefix("figure-").removesuffix(".png")
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or sha256_bytes(data) != digest:
+        raise HTTPException(404, "Question figure not found")
+    return Response(data, media_type="image/png")
+
+
+@router.get("/history/{attempt_id}/questions/{question_id}/figure", response_class=Response)
+def history_figure(attempt_id: UUID, question_id: str, request: Request, session: DB,
+                   account: Student, solution: bool = False):
+    attempt = require_history(session, account, attempt_id)
+    snapshot, order = retained_content(session, attempt)
+    if snapshot is None or question_id not in order:
+        raise HTTPException(404, "Question figure not found")
+    question = next((q for q in snapshot["questions"] if q["id"] == question_id), {})
+    return stored_figure(request, question_figure_key(question, "solution_ref" if solution else "media_ref"))
+
+
 @router.patch("/practice/{attempt_id}")
 def save(attempt_id: UUID, body: Save, request: Request, session: DB, account: Student):
     row = require_practice(session, account, attempt_id)
@@ -267,6 +387,13 @@ def save(attempt_id: UUID, body: Save, request: Request, session: DB, account: S
     ):
         raise HTTPException(422, "Progress does not match the pinned question order")
     by_id = {a["question_id"]: a for a in state["responses"]}
+    for question in questions(row.content_snapshot):
+        answer = by_id[question["id"]]["selected_key"]
+        if answer is not None and (
+            answer not in {opt["key"] for opt in question["options"]}
+            if question["options"] else not is_decimal_answer(answer)
+        ):
+            raise HTTPException(422, "Answer does not match the question format")
     state["responses"] = [by_id[qid] for qid in row.question_order]
     if (
         state["phase"] == "confidence"
@@ -362,7 +489,7 @@ def submit(attempt_id: UUID, body: Submit, request: Request, session: DB, accoun
             question_id=a.question_id,
             selected_key=a.selected_key,
             confidence=a.confidence.value if a.confidence else None,
-            is_correct=a.selected_key == by_id[a.question_id].correct_key
+            is_correct=by_id[a.question_id].is_correct(a.selected_key)
             if a.selected_key
             else None,
             response_time_ms=a.response_time_ms,

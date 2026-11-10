@@ -84,7 +84,7 @@ def save_pack(session, storage, content, now, *, owner_id=None, existing=None):
         title=meta.title,
         subject=meta.subject,
         chapter=meta.chapter,
-        schema_version=1,
+        schema_version=valid.schema_version,
         question_count=len(meta.questions),
         sha256=valid.sha256,
         size_bytes=len(data),

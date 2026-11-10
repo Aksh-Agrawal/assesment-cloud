@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -98,12 +99,16 @@ export default function StudentHistory({ route }: { route: string[] }) {
         <Link href={"/analytics/" + detail.study_profile_id}>View Analytics</Link></div>
       {review !== "none" && <section aria-label="Answer review"><h2>{review === "confident" ? "Confident mistakes" : review === "wrong" ? "Review Wrong" : "Review All"}</h2>
         {reviewed?.map((q, i) => <article key={q.question_id} className="student-link">
-          <h3>{i + 1}. {q.question_text || "Question text unavailable for this retained device result."}</h3>
+          <h3 className="practice-question">{i + 1}. {q.question_text || "Question text unavailable for this retained device result."}</h3>
+          {q.figure_url && <Image src={q.figure_url} alt="Figures and notation for this question"
+            width={720} height={480} unoptimized className="question-figure" />}
           {q.options.map(option => <p key={option.key}>{option.key}. {option.text}</p>)}
           <p>Selected answer: {q.selected_key || "Skipped"}</p><p>Correct answer: {q.correct_key || "Not available"}</p>
           <p>Confidence: {q.confidence?.replace("_", " ") || "No answer"}</p>
           <p>{q.is_correct === true ? "Correct" : q.is_correct === false ? "Wrong" : "Skipped"}</p>
           {q.marked_review && <p>Marked for review</p>}{q.explanation && <p>Explanation: {q.explanation}</p>}
+          {q.solution_figure_url && <Image src={q.solution_figure_url} alt="Figures and notation for the solution"
+            width={720} height={480} unoptimized className="question-figure" />}
         </article>)}
         {review === "wrong" && !reviewed?.length && <p>No wrong answers.</p>}
         {review === "confident" && !reviewed?.length && <p>No confident mistakes.</p>}

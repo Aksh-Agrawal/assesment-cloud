@@ -5,7 +5,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -33,7 +33,8 @@ def _artifact_name(validated: ValidatedPack) -> str:
 
 def resolve_storage_path(storage_root: Path, storage_name: str) -> Path:
     """Resolve only a server-generated basename beneath the configured root."""
-    if not storage_name or storage_name != Path(storage_name).name:
+    if (not storage_name or storage_name != Path(storage_name).name
+            or storage_name != PureWindowsPath(storage_name).name):
         raise ValueError("Unsafe content storage path")
     root = storage_root.resolve()
     candidate = (root / storage_name).resolve()

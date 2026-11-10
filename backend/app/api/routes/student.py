@@ -22,6 +22,7 @@ from backend.app.db.models import (
     StudyProfile,
 )
 from backend.app.services.auth import token_hash
+from backend.app.services.library import published_profile_streams
 from backend.app.services.recovery import recovery_concepts
 from backend.app.services.student_auth import COOKIE, current_student, start_session
 
@@ -179,8 +180,22 @@ def profiles(session: DB, account: Student):
     ]
 
 
+@router.get("/profile-streams")
+def profile_streams(request: Request, session: DB, _account: Student):
+    return {"streams": published_profile_streams(session, request.app.state.storage)}
+
+
+def require_published_stream(request, session, stream):
+    if stream not in published_profile_streams(session, request.app.state.storage):
+        raise HTTPException(422, "Choose a study stream that is currently available.")
+
+
 @router.post("/profiles", status_code=201)
-def create_profile(body: NewProfile, request: Request, session: DB, account: Student):
+def create_profile(
+    body: NewProfile, request: Request, session: DB, account: Student, published_stream: bool = False,
+):
+    if published_stream:
+        require_published_stream(request, session, body.exam_context)
     # Serialize profile creation per owner (including concurrent web/device requests).
     session.execute(update(StudentAccount).where(StudentAccount.id == account.id)
                     .values(updated_at=request.app.state.clock()))
@@ -211,11 +226,14 @@ def get_profile(profile_id: UUID, session: DB, account: Student):
 
 @router.patch("/profiles/{profile_id}")
 def update_profile(
-    profile_id: UUID, body: UpdateProfile, request: Request, session: DB, account: Student
+    profile_id: UUID, body: UpdateProfile, request: Request, session: DB, account: Student,
+    published_stream: bool = False,
 ):
     profile = owned(session, account, profile_id)
     if profile.status == "archived":
         raise HTTPException(409, "Archived profiles cannot be edited")
+    if published_stream and body.exam_context is not None and body.exam_context != profile.exam_context:
+        require_published_stream(request, session, body.exam_context)
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(profile, key, value)
     profile.updated_at = request.app.state.clock()

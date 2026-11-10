@@ -13,7 +13,7 @@ from jsonschema.exceptions import SchemaError, ValidationError
 from shared.hashing import sha256_bytes
 from shared.models import MarkingScheme, Option, OptionKey, Question, QuestionSet
 
-SUPPORTED_SCHEMA_VERSION = 1
+SUPPORTED_SCHEMA_VERSION = 2
 DEFAULT_MAX_PACK_BYTES = 25 * 1024 * 1024
 DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas" / "pack.schema.json"
 OPTION_KEYS = ("A", "B", "C", "D")
@@ -230,7 +230,7 @@ def _semantic_issues(pack: dict[str, Any]) -> list[ValidationIssue]:
 
         options = question["options"]
         keys = tuple(option["key"] for option in options)
-        if keys != OPTION_KEYS:
+        if keys and keys != OPTION_KEYS:
             issues.append(
                 ValidationIssue(
                     PackErrorCode.INVALID_OPTION_KEYS,
@@ -247,7 +247,7 @@ def _semantic_issues(pack: dict[str, Any]) -> list[ValidationIssue]:
                         "Option text must not be blank",
                     )
                 )
-        if question["correct_key"] not in keys:
+        if keys and question["correct_key"] not in keys:
             issues.append(
                 ValidationIssue(
                     PackErrorCode.INVALID_CORRECT_KEY,
@@ -294,9 +294,10 @@ def _to_domain(pack: dict[str, Any]) -> QuestionSet:
                 Option(key=cast(OptionKey, option["key"]), text=option["text"])
                 for option in item["options"]
             ),
-            correct_key=cast(OptionKey, item["correct_key"]),
+            correct_key=item["correct_key"],
             explanation=item.get("explanation"),
             media_ref=item["media_ref"],
+            solution_ref=item.get("solution_ref"),
         )
         for item in pack["questions"]
     )

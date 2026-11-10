@@ -10,6 +10,19 @@ from backend.tests.test_student_identity import BASE, ORIGIN, create, register
 from backend.tools.seed_demo_library import seed
 
 
+def test_neet_preview_uses_demo_fixtures_without_publishing_them(client):
+    preview = BASE + "/library/streams/neet"
+    assert client.get(preview).status_code == 401
+    register(client)
+
+    response = client.get(preview)
+    assert response.status_code == 200
+    content = json.loads(Path("content/sample_set_1.json").read_bytes())
+    assert response.json() == {"questions": [question["question_text"] for question in content["questions"]]}
+    assert client.get(BASE + "/library").json()["items"] == []
+    assert "NEET" not in client.get(BASE + "/profile-streams").json()["streams"]
+
+
 def test_four_demo_roles_and_non_destructive_remove(client, auth_headers):
     register(client)
     a, b = create(client, "NEET"), create(client, "JEE")

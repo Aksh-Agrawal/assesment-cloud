@@ -38,6 +38,7 @@ function harness(personal, api) {
     "next/navigation": { useRouter: () => ({ push() {} }) },
     "@/components/student-history": { ContinuePractice: "continue-practice" },
     "@/components/student-uploads": { __esModule: true, default: "student-uploads" },
+    "@/components/neet-preview": { __esModule: true, default: "neet-preview" },
     "@/components/assessment-device-status": statusModule.exports,
     "./assessment-device-status": statusModule.exports,
     "next/link": { __esModule: true, default: "a" },
@@ -79,7 +80,10 @@ function mock() {
   return { calls, api: async (path, method, body) => {
     calls.push({ path, method, body });
     if (path === "profiles") return [profile];
-    if (path.startsWith("library?")) return { items: path.includes("saved=true") && !saved ? [] : [{ ...pack, saved }], next_offset: null };
+    if (path.startsWith("library?")) {
+      const empty = path.includes("category=iat") || (path.includes("saved=true") && !saved);
+      return { items: empty ? [] : [{ ...pack, saved }], next_offset: null };
+    }
     if (path.startsWith("collection/")) { saved = method === "PUT"; return { saved }; }
     if (path.endsWith("/versions")) return [pack];
     if (path.endsWith("/links")) return [{ link_id: "l1", status: "linked", device_name: "Pi", local_profile_id: "local" }];
@@ -179,9 +183,54 @@ test("saved collection removes and re-adds independently of Practice", async () 
   button(h, tree, "Remove from My Library").props.onClick();
   tree = await h.flush();
   assert.ok(!h.text(tree).includes("Cell"));
-  button(h, tree, "All").props.onClick();
+  button(h, tree, "General").props.onClick();
   tree = await h.flush();
   assert.ok(h.text(tree).includes("Cell"));
   assert.equal(button(h, tree, "Add to Practice") !== undefined, true);
   assert.ok(!m.calls.some(c => c.path.startsWith("profiles/") && c.method === "DELETE"));
+});
+
+test("JEE Main archive chapters appear when the published practice pack list is empty", async () => {
+  const h = harness(false, async (path) => {
+    if (path === "profiles") return [{ ...profile, exam_context: "JEE Main" }];
+    if (path.startsWith("library?")) return { items: [], next_offset: null };
+    if (path === "jee-main") return {
+      total: 208,
+      chapters: [{ id: "physics-chapter", subject: "Physics", title: "Laws of Motion", count: 208 }],
+    };
+    return [];
+  });
+  const view = await h.flush();
+  assert.match(h.text(view), /JEE Main previous-year questions/);
+  assert.match(h.text(view), /Laws of Motion/);
+  assert.ok(h.nodes(view).some((node) => node.props?.href === "/jee-main/physics-chapter"));
+  assert.doesNotMatch(h.text(view), /no practice sets available|Previous page|Next page/i);
+});
+
+test("IAT profiles open the compact IAT panel and can find both exam banks in General", async () => {
+  const h = harness(false, async (path) => {
+    if (path === "profiles") return [{ ...profile, exam_context: "IAT" }];
+    if (path.startsWith("library?")) return {
+      items: path.includes("category=iat") ? [{ ...pack, title: "IAT Biology · Cell Theory", chapter: "Cell Theory" }] : [pack],
+      next_offset: null,
+    };
+    if (path === "jee-main") return {
+      total: 208,
+      chapters: [{ id: "physics-chapter", subject: "Physics", title: "Laws of Motion", count: 208 }],
+    };
+    return [];
+  });
+  const iatView = await h.flush();
+  assert.equal(button(h, iatView, "IAT").props["aria-pressed"], true);
+  assert.match(h.text(iatView), /IAT previous-year questions/);
+  assert.match(h.text(iatView), /Cell Theory 20 questions/);
+  assert.doesNotMatch(h.text(iatView), /IAT Biology · Cell Theory/);
+  assert.doesNotMatch(h.text(iatView), /JEE Main previous-year questions/);
+  button(h, iatView, "General").props.onClick();
+  const generalView = await h.flush();
+  assert.match(h.text(generalView), /JEE Main previous-year questions/);
+  assert.match(h.text(generalView), /IAT previous-year questions/);
+  assert.doesNotMatch(h.text(generalView), /IAT Biology · Cell Theory/);
+  button(h, generalView, "IAT question bank").props.onClick();
+  assert.equal(button(h, await h.flush(), "IAT").props["aria-pressed"], true);
 });

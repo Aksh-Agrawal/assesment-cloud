@@ -100,6 +100,29 @@ def test_discovery_is_explicit_and_published_only(client, auth_headers):
     assert client.get(BASE + "/library").json()["items"] == []
 
 
+def test_iat_category_filters_before_pagination(client):
+    pack = json.loads(Path("content/sample_biology.json").read_text())
+    publish(client, pack=pack)
+    general_id = pack["set"]["id"]
+    pack["set"].update(id="iat-chemistry-test", subject="Chemistry")
+    publish(client, pack=pack)
+    pack["set"].update(id="legacy-biology-test", subject="Biology", title="IAT Biology fixture")
+    publish(client, pack=pack)
+
+    register(client)
+    path = BASE + "/library"
+    first = client.get(path, params={"category": "iat", "limit": 1}).json()
+    assert [item["set_id"] for item in first["items"]] == ["legacy-biology-test"]
+    assert first["next_offset"] == 1
+    second = client.get(path, params={"category": "iat", "offset": 1, "limit": 1}).json()
+    assert [item["set_id"] for item in second["items"]] == ["iat-chemistry-test"]
+    assert second["next_offset"] is None
+    chemistry = client.get(path, params={"category": "iat", "subject": "Chemistry"}).json()
+    assert [item["set_id"] for item in chemistry["items"]] == ["iat-chemistry-test"]
+    general = client.get(path, params={"category": "general"}).json()
+    assert [item["set_id"] for item in general["items"]] == [general_id]
+
+
 def test_selection_delivery_and_download_are_profile_scoped(client, auth_headers):
     row, data = publish(client)
     a = register(client)

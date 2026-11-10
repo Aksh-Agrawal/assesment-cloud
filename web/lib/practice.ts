@@ -7,7 +7,7 @@ export type Practice = {
   attempt_id: string; study_profile_id: string; status: string; revision: number;
   set_id: string; version: number; title: string; subject: string; chapter: string;
   question_order: string[]; progress: Progress;
-  questions: { id: string; question_text: string; options: { key: string; text: string }[]; has_media: boolean }[];
+  questions: { id: string; question_text: string; options: { key: string; text: string }[]; has_media: boolean; figure_url?: string | null }[];
 };
 export type Result = {
   score: number; maximum_score: number | null; correct: number; wrong: number; skipped: number;
@@ -19,7 +19,7 @@ export type HistoryAttempt = {
   assignment_title?: string; institute_name?: string; institute_assignment_id?: string | null; context?: "personal" | "institute";
   attempt_id: string; study_profile_id: string; source: "web" | "device"; title: string;
   set_id: string; version: number; completed_at: string; result: Result;
-  review?: { question_id: string; question_text: string | null; options: { key: string; text: string }[];
+  review?: { question_id: string; question_text: string | null; figure_url?: string | null; solution_figure_url?: string | null; options: { key: string; text: string }[];
     selected_key: string | null; correct_key: string | null; confidence: string | null;
     is_correct: boolean | null; marked_review: boolean; explanation: string | null }[];
 };

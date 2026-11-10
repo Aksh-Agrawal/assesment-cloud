@@ -248,3 +248,54 @@ def test_delete_profile_with_history_rejected_preferring_archive(client):
     with client.app.state.session_factory() as session:
         session.execute(delete(Attempt).where(Attempt.study_profile_id == UUID(p_id)))
         session.commit()
+
+
+def test_web_profiles_can_choose_only_published_streams(client, request):
+    import json
+    from pathlib import Path
+
+    from backend.app.db.models import ContentVersion, StudentLibraryPublication
+    from backend.app.services.library import JEE_MAIN_INDEX_KEY
+    from backend.tests.test_library import publish
+
+    assert client.get(BASE + "/profile-streams").status_code == 401
+    register(client)
+    assert client.get(BASE + "/profile-streams").json() == {"streams": []}
+    legacy = create(client, "NEET")
+    restricted = BASE + "/profiles?published_stream=true"
+
+    unavailable = client.post(restricted, headers=ORIGIN, json={
+        "name": "Unavailable", "exam_context": "NEET",
+    })
+    assert unavailable.status_code == 422
+
+    pack = json.loads(Path("content/sample_biology.json").read_bytes())
+    pack["set"].update(id="iat-stream-fixture", title="IAT Biology")
+    published, _ = publish(client, pack=pack, visible=False)
+
+    def remove_publication():
+        with client.app.state.session_factory() as session:
+            pack_id = select(ContentVersion.pack_id).where(ContentVersion.id == published["id"])
+            session.execute(delete(StudentLibraryPublication).where(
+                StudentLibraryPublication.pack_id.in_(pack_id),
+            ))
+            session.commit()
+
+    request.addfinalizer(remove_publication)
+    assert client.get(BASE + "/profile-streams").json() == {"streams": []}
+    client.app.state.storage.put(JEE_MAIN_INDEX_KEY, b'{"total":1,"chapters":[{"id":"chapter"}]}')
+    assert client.get(BASE + "/profile-streams").json() == {"streams": ["JEE Main"]}
+
+    path = f"/api/v1/admin/content/versions/{published['id']}/student-library"
+    assert client.put(path, headers=ORIGIN, json={"enabled": True}).status_code == 200
+    assert client.get(BASE + "/profile-streams").json() == {"streams": ["IAT", "JEE Main"]}
+    assert client.post(restricted, headers=ORIGIN, json={
+        "name": "IAT prep", "exam_context": "IAT",
+    }).status_code == 201
+
+    legacy_url = BASE + "/profiles/" + legacy["id"] + "?published_stream=true"
+    renamed = client.patch(legacy_url, headers=ORIGIN, json={"name": "Keep earlier profile"})
+    assert renamed.status_code == 200 and renamed.json()["exam_context"] == "NEET"
+    assert client.patch(legacy_url, headers=ORIGIN, json={"exam_context": "JEE Advanced"}).status_code == 422
+    moved = client.patch(legacy_url, headers=ORIGIN, json={"exam_context": "JEE Main"})
+    assert moved.status_code == 200 and moved.json()["exam_context"] == "JEE Main"

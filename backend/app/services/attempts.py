@@ -10,9 +10,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.api.dependencies import AuthenticatedDevice
-from backend.app.db.models import Attempt, AttemptResponse, PracticeSession
+from backend.app.db.models import (
+    Attempt,
+    AttemptResponse,
+    ContentVersion,
+    PracticeSession,
+    QuestionSet,
+)
 from backend.app.schemas.attempts import AttemptUpload
 from backend.app.services.profile_links import require_device_profile_link
+from shared.validator import validate_pack_bytes
 
 
 class ConflictingAttempt(RuntimeError):
@@ -86,6 +93,47 @@ def store_attempt(
                 or payload.started_at < _aware(assignment.available_from)):
             raise InvalidAttempt("Assignment content or membership mismatch")
     question_set = payload.question_set
+    if payload.payload_version == 2:
+        if verified_link is None:
+            raise InvalidAttempt("Numerical practice requires a linked study profile")
+        data = session.scalar(
+            select(ContentVersion.data).join(QuestionSet, QuestionSet.set_id == ContentVersion.set_id)
+            .where(ContentVersion.set_id == question_set.set_id,
+                   ContentVersion.version == question_set.set_version,
+                   ContentVersion.pack_id.is_not(None),
+                   (QuestionSet.owner_account_id.is_(None)
+                    | (QuestionSet.owner_account_id == verified_link.student_account_id)))
+        )
+        if data is None:
+            raise InvalidAttempt("Numerical practice content is unavailable")
+        pinned = validate_pack_bytes(data)
+        if pinned.schema_version != 2:
+            raise InvalidAttempt("Content does not support numerical practice")
+        questions = {q.id: q for q in pinned.question_set.questions}
+        response_ids = {r.question_id for r in payload.responses}
+        if not response_ids <= questions.keys() or len(response_ids) != len(payload.responses):
+            raise InvalidAttempt("Responses do not match the delivered pack")
+        marking = pinned.question_set.marking
+        if (question_set.marking.correct, question_set.marking.wrong, question_set.marking.skip) != (
+            marking.correct, marking.wrong, marking.skip,
+        ):
+            raise InvalidAttempt("Marks do not match the delivered pack")
+        correct = wrong = 0
+        skipped = len(questions) - len(payload.responses)
+        for response in payload.responses:
+            question = questions[response.question_id]
+            if response.selected_key is None:
+                skipped += 1
+                continue
+            if not question.accepts_answer(response.selected_key):
+                raise InvalidAttempt("Answer does not match the question format")
+            expected = question.is_correct(response.selected_key)
+            if response.is_correct != expected:
+                raise InvalidAttempt("Correctness does not match the delivered pack")
+            correct += int(expected)
+            wrong += int(not expected)
+        if payload.result.score != correct * marking.correct + wrong * marking.wrong + skipped * marking.skip:
+            raise InvalidAttempt("Score does not match the delivered pack")
     profile = payload.profile
     attempt = Attempt(
         device_attempt_id=external_id,

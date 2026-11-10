@@ -6,6 +6,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator, model_validator
 
+from shared.models import DECIMAL_PATTERN
+
+ANSWER_PATTERN = "^(?:[ABCD]|" + DECIMAL_PATTERN + ")$"
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -35,7 +39,7 @@ class ResultPayload(StrictModel):
 class ResponsePayload(StrictModel):
     response_id: str = Field(min_length=1, max_length=255)
     question_id: str = Field(min_length=1, max_length=255)
-    selected_key: Literal["A", "B", "C", "D"] | None
+    selected_key: str | None = Field(max_length=64, pattern=ANSWER_PATTERN)
     confidence: Literal["sure", "not_sure", "guessing", "unrated"] | None
     is_correct: bool | None
     response_time_ms: int = Field(ge=0)
@@ -62,7 +66,7 @@ class OwnershipPayload(StrictModel):
 class AttemptUpload(StrictModel):
     institute_assignment_id: UUID | None = None
     ownership: OwnershipPayload | None = None
-    payload_version: Literal[1]
+    payload_version: Literal[1, 2]
     attempt_id: UUID
     device_id: str | None = Field(default=None, min_length=1, max_length=255)
     profile: ProfilePayload
@@ -84,6 +88,8 @@ class AttemptUpload(StrictModel):
     def validate_timeline(self) -> "AttemptUpload":
         if self.completed_at < self.started_at:
             raise ValueError("completed_at must not precede started_at")
+        if self.payload_version == 1 and any(r.selected_key not in (None, "A", "B", "C", "D") for r in self.responses):
+            raise ValueError("numerical answers require upload version 2")
         return self
 
 

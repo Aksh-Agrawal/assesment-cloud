@@ -4,6 +4,9 @@ import json
 import os
 import sys
 import time
+from base64 import b64decode
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,7 +20,7 @@ from app.api.client import DeviceApi
 from app.assessment import AssessmentApplication
 from app.auth.credentials import CredentialStore, DeviceCredential
 from app.config import AppConfig
-from app.core.models import Profile
+from app.core.models import Confidence, Profile
 from app.data.repo import Repository
 from app.sync import service
 from app.sync.scheduler import AutoSyncScheduler
@@ -29,7 +32,8 @@ from backend.app.db.models import AccountDeviceLink, Device
 from backend.tests.conftest import DEVICE_UUID, TOKEN, issue_test_credential
 from backend.tests.test_library import publish, select_pack
 from backend.tests.test_practice import confirm, start
-from backend.tests.test_student_identity import BASE, ORIGIN, create, register
+from backend.tests.test_student_identity import BASE, ORIGIN, PASSWORD, create, register
+from shared.hashing import sha256_bytes
 
 
 @pytest.fixture
@@ -43,7 +47,8 @@ def setup_sync(client, tmp_path, monkeypatch):
             device_id=device.id, status="active", created_at=client.app.state.clock()))
         session.commit()
     config = AppConfig(database_path=tmp_path / "pi.db", api_base_url="https://cloud.test",
-        credential_path=tmp_path / "credential.json", content_download_directory=tmp_path)
+        credential_path=tmp_path / "credential.json", content_download_directory=tmp_path,
+        media_directory=tmp_path / "figures")
     store = CredentialStore(config.credential_path)
     store.save(DeviceCredential(str(DEVICE_UUID), TOKEN))
     with Repository(config.database_path, device_id=str(DEVICE_UUID)):
@@ -70,12 +75,119 @@ def setup_sync(client, tmp_path, monkeypatch):
     return config, store, profiles, mappings, requests, faults
 
 
-def deliver(client, profile, mapping):
-    selection = select_pack(client, profile)
+def deliver(client, profile, mapping, set_id="biology-cell-practice-01"):
+    selection = select_pack(client, profile, set_id=set_id)
     path = BASE + "/profiles/" + profile["id"] + "/library/" + selection["id"]
     assert client.post(path + "/deliveries", headers=ORIGIN,
         json={"link_id": mapping["link_id"]}).status_code == 201
     return path
+
+
+def test_device_figure_and_delayed_recovery(client, setup_sync):
+    config, _, profiles, mappings, _, faults = setup_sync
+    profile = profiles[0]
+    mapping = next(m for m in mappings if m["id"] == profile["id"])
+    local = mapping["local_profile_id"]
+    now = datetime.now(UTC)
+    png = b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE9sAAAAASUVORK5CYII="
+    )
+    digest = sha256_bytes(png)
+    path = config.media_directory / "media" / f"{digest}.png"
+    pack = json.loads(Path("content/sample_biology.json").read_bytes())
+    question = pack["questions"][0]
+    pack["set"]["id"] = "pi-figure-recovery"
+    pack["questions"] = [dict(question, media_ref=f"media/{digest}.png")]
+    publish(client, pack=pack)
+    delivery = deliver(client, profile, mapping, pack["set"]["id"])
+    faults["/figures/"] = httpx.ConnectError("offline during figure transfer")
+    service.run_cycle(config, refresh=True)
+    with Repository(config.database_path) as repo:
+        assert not repo.get_question_set(pack["set"]["id"], 1)
+    assert not path.exists()
+    faults.clear()
+    client.app.state.storage.put(f"figure-{digest}.png", png)
+    service.run_cycle(config, refresh=True)
+    assert path.read_bytes() == png
+    assert client.get(delivery.rsplit("/", 1)[0]).json()[0]["deliveries"][0]["status"] == "installed"
+
+    def answer(set_id, choice, confidence, started):
+        with Repository(config.database_path) as repo:
+            app = AssessmentApplication(repo, wall_clock=lambda: started)
+            app.start_test(local, set_id, 1)
+            app.select_answer(choice)
+            app.set_confidence(confidence)
+            app.request_submit()
+            app.submit()
+            return app.engine.attempt.id
+
+    mistake = answer(pack["set"]["id"], "B", Confidence.SURE, now)
+    service.run_cycle(config, refresh=True)
+    analytics = BASE + f"/profiles/{profile['id']}/analytics"
+    [waiting] = client.get(analytics).json()["recovery"]
+    assert waiting["status"] == "waiting"
+    assert waiting["mistake_attempt_id"] == mistake
+    send = f"{analytics}/recovery/{waiting['id']}/send-to-pi"
+    assert client.post(send, headers=ORIGIN).status_code == 409
+
+    pack["set"]["id"] = "pi-fresh-recovery"
+    pack["questions"] = [dict(question, id="new-cell-theory", question_text="How are new cells formed?")]
+    publish(client, pack=pack)
+    later = now + timedelta(days=7, seconds=1)
+    client.app.state.clock = lambda: later
+    assert client.post(BASE + "/auth/login", headers=ORIGIN, json={
+        "email": "a@example.com", "password": PASSWORD,
+    }).status_code == 200
+    [ready] = client.get(analytics).json()["recovery"]
+    assert ready["can_send_to_pi"]
+    queued = client.post(send, headers=ORIGIN)
+    assert queued.status_code == 201, queued.text
+    assert client.post(send, headers=ORIGIN).json() == queued.json()
+    service.run_cycle(config, refresh=True)
+    assert client.get(analytics).json()["recovery"][0]["pi_status"] == "installed"
+    retest = answer(queued.json()["set_id"], "A", Confidence.NOT_SURE, later)
+    service.run_cycle(config, refresh=True)
+    [recovered] = client.get(analytics).json()["recovery"]
+    assert recovered["status"] == "recovered"
+    assert recovered["verified_attempt_id"] == retest
+    assert [(item["confidence"], item["is_correct"]) for item in recovered["confidence_history"]] == [
+        ("sure", False), ("not_sure", True),
+    ]
+
+
+def test_numerical_pack_offline_and_upload(client, setup_sync):
+    config, _, profiles, mappings, _, _ = setup_sync
+    profile = profiles[0]
+    mapping = next(m for m in mappings if m["id"] == profile["id"])
+    local = mapping["local_profile_id"]
+    pack = json.loads(Path("content/sample_biology.json").read_bytes())
+    pack["schema_version"] = 2
+    pack["set"].update(id="pi-jee-numeric", subject="JEE Main Mathematics")
+    pack["questions"] = [dict(pack["questions"][0], question_text="Give the value of x.",
+                              options=[], correct_key="-2.50")]
+    publish(client, pack=pack)
+    deliver(client, profile, mapping, pack["set"]["id"])
+    old = client.get(f"/api/v1/profile-content/{mapping['link_id']}/catalog",
+                     params={"local_profile_id": local}, headers={"Authorization": "Bearer " + TOKEN})
+    assert old.status_code == 200 and old.json()["packs"] == []
+    service.run_cycle(config, refresh=True)
+    with Repository(config.database_path) as repo:
+        app = AssessmentApplication(repo)
+        app.start_test(local, "pi-jee-numeric", 1)
+        with pytest.raises(ValueError, match="format"):
+            app.select_answer("A")
+        app.select_answer("-2.500")
+        app.set_confidence(Confidence.SURE)
+        app.request_submit()
+        app.submit()
+        attempt_id = app.engine.attempt.id
+        assert repo.get_attempt(attempt_id).score == 4
+    result = service.run_cycle(config, refresh=True)
+    assert not (result.permanent_failures or result.stage_failures)
+    review = client.get(BASE + "/history/" + attempt_id).json()
+    assert review["result"]["score"] == 4
+    [answer] = review["review"]
+    assert (answer["selected_key"], answer["correct_key"], answer["is_correct"]) == ("-2.500", "-2.50", True)
 
 
 def test_remove_readd_offline_online_and_cached_reenable(client, setup_sync):

@@ -38,8 +38,13 @@ function harness(file, props, api) {
   const Component = compile(file, { react: hooks, "next/link": { __esModule: true, default: "a" },
     "next/navigation": { useRouter: () => router }, "@/lib/student-api": { studentApi: api },
     "@/lib/api": { ApiError: class extends Error {} }, "@/lib/practice": { ...domain, practiceClock: () => 1000 },
+    "@/components/practice-setup": { __esModule: true, default: "practice-setup" },
   }).default;
-  function render() { cursor = effectCursor = 0; return Component(props); }
+  function render() {
+    cursor = effectCursor = 0;
+    const tree = Component(props);
+    return typeof tree?.type === "function" ? tree.type(tree.props) : tree;
+  }
   function nodes(tree) {
     if (tree == null || typeof tree === "boolean") return [];
     if (Array.isArray(tree)) return tree.flatMap(nodes);

@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { seedJeeMainStream } from "./browser-stream-fixture.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const axePath = require.resolve("axe-core/axe.min.js");
 const root = resolve("..");
 const temporary = mkdtempSync(join(tmpdir(), "practice-history-"));
 const webOrigin = "http://localhost:3108";
@@ -29,24 +31,30 @@ async function ready(url) {
 }
 try {
   await ready(apiOrigin + "/health"); await ready(webOrigin + "/register");
+  seedJeeMainStream(root, python, env);
   browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge" });
   const context = await browser.newContext();
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
+  const consoleErrors = [];
+  const recordConsoleError = message => {
+    if (message.type() === "error") consoleErrors.push({ text: message.text(), url: message.location().url });
+  };
   await page.goto(webOrigin + "/register");
   await page.getByLabel("Display name").fill("Practice Student");
   await page.getByLabel("Email", { exact: true }).fill("student-a@example.test");
   await page.getByLabel("Password", { exact: true }).fill("browser-test-password");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await page.waitForURL("**/profiles");
+  await page.waitForURL(webOrigin + "/");
+  await page.goto(webOrigin + "/profiles");
   await page.getByLabel("Profile name").fill("NEET");
-  await page.getByLabel("Exam context").fill("NEET");
+  await page.getByLabel("Study stream").selectOption("JEE Main");
   await page.getByRole("button", { name: "Create profile", exact: true }).click();
   await page.waitForURL(/\/profiles\/[a-f0-9-]+$/);
   const profileId = page.url().split("/").at(-1);
   const publicationScript = [
-    "import os",
+    "import json, os",
     "from pathlib import Path",
     "from fastapi.testclient import TestClient",
     "from backend.app.main import create_app",
@@ -59,7 +67,9 @@ try {
     "  s.add(AdminUser(email='browser-staff@test',role='admin',password_hash=password_hash('browser-staff-password'))); s.commit()",
     " c.headers['Origin']=os.environ['WEB_ORIGIN']",
     " assert c.post('/api/v1/admin/auth/login',json={'email':'browser-staff@test','password':'browser-staff-password'}).status_code==200",
-    " row=c.post('/api/v1/admin/content/upload',content=Path('content/sample_biology.json').read_bytes()).json()",
+    " pack=json.loads(Path('content/sample_biology.json').read_text())",
+    " for question in pack['questions'][:4]: question['difficulty']=4",
+    " row=c.post('/api/v1/admin/content/upload',content=json.dumps(pack).encode()).json()",
     " base='/api/v1/admin/content/versions/'+str(row['id'])",
     " assert c.post(base+'/validate').status_code==200",
     " assert c.post(base+'/publish').status_code==200",
@@ -71,18 +81,56 @@ try {
   await page.getByRole("button", { name: "Add to Practice", exact: true }).click();
   await page.getByText("Added to Practice.", { exact: true }).waitFor();
   await page.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
+  page.on("console", recordConsoleError);
   await page.getByRole("link", { name: "Practice on Web", exact: true }).click();
-  await page.getByRole("heading", { name: "Test Setup", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Start Practice", exact: true }).click();
+  await page.getByRole("heading", { name: "Set up your practice", exact: true }).waitFor();
+  await page.getByRole("radio", { name: "Challenge 4 questions" }).check();
+  const startButton = page.getByRole("button", { name: "Start practice", exact: true });
+  assert.equal(await startButton.isDisabled(), true);
+  await page.getByRole("button", { name: "Use 4 questions" }).click();
+  assert.equal(await page.getByRole("spinbutton", { name: "Custom question count" }).inputValue(), "4");
+  await page.getByRole("spinbutton", { name: "Custom question count" }).fill("3");
+  await page.getByText("More options", { exact: true }).click();
+  await page.getByLabel("Question order").selectOption("shuffle");
+  await page.addScriptTag({ path: axePath });
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.equal(await page.evaluate(() => {
+      const setup = document.querySelector("section[aria-labelledby='practice-setup-heading']");
+      return document.documentElement.scrollWidth <= innerWidth &&
+        [...setup.querySelectorAll("button, input, select, label, summary")].every(element => {
+          const { left, right } = element.getBoundingClientRect();
+          return left >= 0 && right <= innerWidth;
+        });
+    }), true);
+    const violations = await page.evaluate(async () => (await window.axe.run("section[aria-labelledby='practice-setup-heading']")).violations);
+    assert.deepEqual(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)]), []);
+    await page.screenshot({ path: join(temporary, "practice-setup-" + width + ".png"), fullPage: true });
+  }
+  assert.deepEqual(consoleErrors, []);
+  page.off("console", recordConsoleError);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  let lostStart = false;
+  const startRoute = "**/api/student/profiles/" + profileId + "/practice/start";
+  await context.route(startRoute, async route => {
+    if (!lostStart) { lostStart = true; await route.fetch(); await route.abort("failed"); }
+    else await route.continue();
+  });
+  await startButton.click();
+  await page.getByRole("alert").getByText(/couldn’t confirm/).waitFor();
+  await context.unroute(startRoute);
+  await startButton.click();
   await page.waitForURL(/\/web-practice\/[a-f0-9-]+$/);
   const attemptUrl = page.url(), webAttemptId = page.url().split("/").at(-1);
+  const drafts = await page.request.get(webOrigin + "/api/student/profiles/" + profileId + "/practice");
+  assert.deepEqual((await drafts.json()).map(draft => draft.question_count), [3]);
   await page.locator("fieldset").first().getByRole("button").first().click();
   await page.getByRole("button", { name: "Sure", exact: true }).click();
   await page.getByRole("button", { name: "Mark for review", exact: true }).click();
   await page.getByRole("button", { name: "Next", exact: true }).click();
-  await page.getByText("Question 2 of 20 / 1 answered", { exact: true }).waitFor();
+  await page.getByText("Question 2 of 3 / 1 answered", { exact: true }).waitFor();
   await page.reload();
-  await page.getByText("Question 2 of 20 / 1 answered", { exact: true }).waitFor();
+  await page.getByText("Question 2 of 3 / 1 answered", { exact: true }).waitFor();
   assert.equal(page.url(), attemptUrl);
   assert.match(await page.getByRole("button", { name: "Question 1", exact: true }).innerText(), /\*/);
   let interrupted = false;
@@ -114,6 +162,8 @@ try {
   await page.getByRole("button", { name: "Retry submission", exact: true }).click();
   await page.waitForURL("**/history/" + webAttemptId);
   await page.getByRole("heading", { name: "Attempt Result", exact: true }).waitFor();
+  const webResult = await page.request.get(webOrigin + "/api/student/history/" + webAttemptId);
+  assert.equal((await webResult.json()).result.maximum_score, 12);
   await page.getByRole("button", { name: "Review All", exact: true }).click();
   await page.getByRole("region", { name: "Answer review", exact: true }).waitFor();
   await page.screenshot({ path: join(temporary, "web-result.png"), fullPage: true });
@@ -179,7 +229,7 @@ try {
   assert.deepEqual(new Set(history.map(h => h.source)), new Set(["web", "device"]));
   assert.ok(history.every(h => h.device_id === undefined && h.authenticated_device_id === undefined));
   const newProfile = await page.request.post(webOrigin + "/api/student/profiles", { headers: { Origin: webOrigin },
-    data: { name: "JEE", exam_context: "JEE" } });
+    data: { name: "JEE", exam_context:"JEE Main" } });
   assert.equal(newProfile.status(), 201);
   const otherProfile = await newProfile.json();
   await page.goto(webOrigin + "/history/profile/" + otherProfile.id);
@@ -193,7 +243,7 @@ try {
   await other.getByLabel("Email", { exact: true }).fill("student-b@example.test");
   await other.getByLabel("Password", { exact: true }).fill("browser-test-password");
   await other.getByRole("button", { name: "Create account", exact: true }).click();
-  await other.waitForURL("**/profiles");
+  await other.waitForURL(webOrigin + "/");
   for (const item of history) {
     await other.goto(webOrigin + "/history/" + item.attempt_id);
     await other.getByRole("alert").getByText("Attempt not found", { exact: true }).waitFor();

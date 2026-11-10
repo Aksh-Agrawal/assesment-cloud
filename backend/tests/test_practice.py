@@ -1,3 +1,4 @@
+from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import timedelta
@@ -21,6 +22,7 @@ from backend.app.db.models import (
 from backend.tests.test_library import publish
 from backend.tests.test_student_identity import BASE, ORIGIN, PASSWORD, create, register
 from backend.tests.test_student_identity import client as student_client
+from shared.hashing import sha256_bytes
 
 
 @pytest.fixture(params=["sqlite", "postgres"])
@@ -93,6 +95,60 @@ def test_start_eligibility_pin_and_autosave_resume(client):
     assert start(client, profile)["version"] == 2
     stale = {**body, "mutation_id": str(uuid4())}
     assert client.patch(BASE + "/practice/" + draft["attempt_id"], headers=ORIGIN, json=stale).status_code == 409
+
+
+def test_configured_practice_pins_matching_questions_and_scores_only_those(client):
+    pack = loads(Path("content/sample_biology.json").read_text())
+    pack["schema_version"] = 2
+    numerical = pack["questions"][::3][:3]
+    for question in numerical:
+        question.update(topic="Cell structure", difficulty=4, options=[], correct_key="2.5")
+    pack["questions"][1].update(topic="Cell structure", difficulty=4)
+    pack["questions"][2].update(topic="Cell structure", difficulty=3, options=[], correct_key="2.5")
+    publish(client, pack=pack)
+    register(client)
+    profile = create(client)
+    base = BASE + "/profiles/" + profile["id"]
+    set_id = pack["set"]["id"]
+    setup_url = base + "/practice/setup"
+    assert client.get(setup_url, params={"set_id": set_id}).status_code == 404
+    assert client.post(base + "/library", headers=ORIGIN, json={"set_id": set_id}).status_code == 201
+
+    setup = client.get(setup_url, params={"set_id": set_id}).json()
+    assert setup["question_count"] == 20
+    assert {"topic": "Cell structure", "difficulty": "challenge", "question_type": "numerical",
+            "count": 3} in setup["facets"]
+    assert "correct_key" not in str(setup)
+    config = {"pack_version": 1, "question_count": 2, "difficulty": "challenge",
+              "topic": "Cell structure", "question_type": "numerical", "shuffle": True}
+    body = {"attempt_id": str(uuid4()), "set_id": set_id, "configuration": config}
+    start_url = base + "/practice/start"
+    for override, status in [({"question_count": 4}, 422), ({"topic": "No match"}, 422),
+                             ({"pack_version": 2}, 409)]:
+        invalid = {**body, "configuration": {**config, **override}}
+        assert client.post(start_url, headers=ORIGIN, json=invalid).status_code == status
+    response = client.post(start_url, headers=ORIGIN, json=body)
+    assert response.status_code == 201, response.text
+    draft = response.json()
+    assert len(draft["question_order"]) == len(set(draft["question_order"])) == 2
+    assert set(draft["question_order"]) <= {q["id"] for q in numerical}
+    assert client.post(start_url, headers=ORIGIN, json=body).json() == draft
+    conflict = {**body, "configuration": {**config, "shuffle": False}}
+    assert client.post(start_url, headers=ORIGIN, json=conflict).status_code == 409
+    assert client.get(BASE + "/practice/" + draft["attempt_id"]).json() == draft
+    assert client.get(base + "/practice").json()[0]["question_count"] == 2
+
+    progress = deepcopy(draft["progress"])
+    progress["phase"] = "submit_confirm"
+    progress["responses"][0].update(selected_key="2.50", confidence="sure")
+    saved, _ = save(client, draft, progress)
+    submitted = client.post(BASE + "/practice/" + draft["attempt_id"] + "/submit", headers=ORIGIN,
+                            json={"revision": saved["revision"]})
+    assert submitted.status_code == 200, submitted.text
+    result = submitted.json()
+    assert result["result"]["maximum_score"] == 8
+    assert result["result"]["correct"] == 1 and result["result"]["skipped"] == 1
+    assert [item["question_id"] for item in result["review"]] == draft["question_order"]
 
 
 def test_server_scoring_result_review_retry_and_conflict(client):
@@ -209,7 +265,12 @@ def test_practice_data_prevents_downgrade_and_save_conflict_is_safe(client):
         command.stamp(config, "head")
     with pytest.raises(RuntimeError, match="Practice data exists"):
         command.downgrade(config, "20261029_01")
-    assert client.get(BASE + "/practice/" + draft["attempt_id"]).json()["revision"] == saved["revision"]
+    # SQLite may already have applied unrelated downgrade DDL when the guard fires.
+    with client.app.state.session_factory() as session:
+        revision = session.scalar(select(PracticeSession.revision).where(
+            PracticeSession.id == UUID(draft["attempt_id"]),
+        ))
+    assert revision == saved["revision"]
 
 
 def test_device_upload_cannot_take_a_reserved_browser_uuid(client, payload, auth_headers):
@@ -330,3 +391,29 @@ def test_verified_recovery_requires_a_delayed_fresh_check(client):
     register(client, "other@example.com")
     assert client.get(analytics).status_code == 404
     assert client.post(endpoint, json=body, headers=ORIGIN).status_code == 404
+
+
+def test_practice_figure_uses_the_owned_snapshot_and_checks_integrity(client):
+    png = b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE9sAAAAASUVORK5CYII="
+    )
+    digest = sha256_bytes(png)
+    storage_key = f"figure-{digest}.png"
+    pack = loads(Path("content/sample_biology.json").read_bytes())
+    pack["questions"][0]["media_ref"] = f"media/{digest}.png"
+    publish(client, pack=pack)
+    client.app.state.storage.put(storage_key, png)
+    register(client)
+    profile = create(client)
+    path = f"{BASE}/profiles/{profile['id']}/library"
+    assert client.post(path, json={"set_id": pack["set"]["id"]}, headers=ORIGIN).status_code == 201
+    draft = start(client, profile)
+    figure_path = draft["questions"][0]["figure_url"].replace("/api/student", BASE, 1)
+    assert draft["questions"][1]["figure_url"] is None
+    figure = client.get(figure_path)
+    assert (figure.status_code, figure.headers["content-type"], figure.content) == (200, "image/png", png)
+    client.app.state.storage.put(storage_key, png + b"changed")
+    assert client.get(figure_path).status_code == 404
+    client.app.state.storage.put(storage_key, png)
+    register(client, "other@example.com")
+    assert client.get(figure_path).status_code == 404

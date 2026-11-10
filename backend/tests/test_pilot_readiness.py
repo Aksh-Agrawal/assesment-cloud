@@ -9,6 +9,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
+from backend.app.api.routes.health import ALEMBIC_HEAD
 from backend.tools.backup_database import backup, pg_environment
 from backend.tools.inventory import inventory
 
@@ -27,7 +28,7 @@ def test_full_upgrade_matrix_sqlite_and_read_only_inventory(tmp_path):
         command.upgrade(config, "head")
         command.upgrade(config, "head")
         after = inventory(engine)
-        assert after["revision"] == ["20261031_01"]
+        assert after["revision"] == [ALEMBIC_HEAD]
         assert all(after["counts"][name] == count for name, count in before["counts"].items() if count is not None)
         assert inventory(engine)["counts"] == after["counts"]
         engine.dispose()
@@ -50,7 +51,7 @@ def test_postgres_upgrade_matrix_and_dump_restore(tmp_path):
         command.upgrade(config, "head")
         command.check(config)
         after = inventory(engine)
-        assert after["revision"] == ["20261031_01"]
+        assert after["revision"] == [ALEMBIC_HEAD]
         assert all(after["counts"][name] == count for name, count in before["counts"].items() if count is not None)
     with engine.begin() as connection:
         connection.execute(text("INSERT INTO devices(device_id, display_name, status, created_at) VALUES ('11111111-1111-4111-8111-111111111111','pilot fixture','active',CURRENT_TIMESTAMP)"))

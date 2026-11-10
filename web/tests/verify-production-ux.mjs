@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { seedJeeMainStream } from "./browser-stream-fixture.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -129,6 +130,7 @@ async function checkTouchTargetsAndOverflow(page, screenName, viewportName) {
 try {
   await ready(apiOrigin + "/health");
   await ready(webOrigin + "/login");
+  seedJeeMainStream(root, python, env);
 
   browser = await chromium.launch({
     headless: true,
@@ -183,11 +185,12 @@ try {
   await page.getByLabel("Email", { exact: true }).fill("alex@student.test");
   await page.getByLabel("Password", { exact: true }).fill("student-password-123");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await page.waitForURL("**/profiles");
+  await page.waitForURL(webOrigin + "/");
+  await page.goto(webOrigin + "/profiles");
 
   // Create Profile 1: Primary 6
   await page.getByLabel("Profile name").fill("Alex");
-  await page.getByLabel("Exam context").fill("Primary 6");
+  await page.getByLabel("Study stream").selectOption("JEE Main");
   await page.getByRole("button", { name: "Create profile", exact: true }).click();
   await page.waitForURL(/\/profiles\/[a-f0-9-]+$/);
   const profileId = page.url().split("/").at(-1);
