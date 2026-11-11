@@ -176,6 +176,6 @@ function PracticeRunner({ attemptId }: { attemptId: string }) {
       if (!draftRef.current) return;
       await persist(structuredClone(draftRef.current.progress));
       if (!pending.current) router.push("/practice/" + draft.study_profile_id);
-    }}>Save and return to My Library</button></p>
+    }}>Save and return to Practice</button></p>
   </section>;
 }
