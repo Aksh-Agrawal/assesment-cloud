@@ -46,9 +46,9 @@ function AccuracyTrend({ attempts }: { attempts: HistoryAttempt[] }) {
     : (index === 0 || points[index - 1].y === null ? "M" : "L") + x + "," + y).join(" ");
   const range = formatDate.formatRange(new Date(attempts[0].completed_at), new Date(attempts[attempts.length - 1].completed_at));
 
-  return <section className={`${styles.panel} ${styles.trend}`} aria-labelledby="accuracy-trend">
+  return <section className={styles.panel} aria-labelledby="accuracy-trend">
     <div className={styles.panelHeader}>
-      <div><h2 id="accuracy-trend">Accuracy trend</h2><p>Correct answers across recent attempts</p></div>
+      <h2 id="accuracy-trend">Accuracy trend</h2>
       <span className={styles.badge}>{range}</span>
     </div>
     {points.some(point => point.y !== null) ? (
@@ -69,25 +69,55 @@ function AccuracyTrend({ attempts }: { attempts: HistoryAttempt[] }) {
         </div>
       </div>
     ) : <div className={styles.chartEmpty}>Complete an attempt with graded answers to plot your accuracy.</div>}
-    <div className={styles.inspect}>
-      <label>Inspect an attempt
-        <select value={attempt.attempt_id} onChange={event => setSelectedId(event.target.value)}>
-          {attempts.map(({ attempt_id, completed_at, title }, index) =>
-            <option key={attempt_id} value={attempt_id}>{index + 1}. {formatDate.format(new Date(completed_at))} · {title}</option>)}
-        </select>
-      </label>
-      <div className={styles.attemptDetail} aria-live="polite">
-        <strong>{percent(attempt.result.correct, attempt.result.correct + attempt.result.wrong)}</strong>
-        <span>{attempt.result.correct} correct · {attempt.result.wrong} incorrect · {attempt.result.skipped} skipped</span>
+    <details className={styles.inspectPanel}>
+      <summary>Inspect an attempt</summary>
+      <div className={styles.inspect}>
+        <div className={styles.inspectControl}>
+          <label htmlFor="analytics-inspect-attempt">Attempt</label>
+          <select id="analytics-inspect-attempt" value={attempt.attempt_id} onChange={event => setSelectedId(event.target.value)}>
+            {attempts.map(({ attempt_id, completed_at, title }, index) =>
+              <option key={attempt_id} value={attempt_id}>{index + 1}. {formatDate.format(new Date(completed_at))} · {title}</option>)}
+          </select>
+        </div>
+        <div className={styles.attemptDetail} aria-live="polite">
+          <strong>{percent(attempt.result.correct, attempt.result.correct + attempt.result.wrong)}</strong>
+          <span>{attempt.result.correct} correct · {attempt.result.wrong} incorrect · {attempt.result.skipped} skipped</span>
+        </div>
+        <Link href={"/history/" + attempt.attempt_id}>View result</Link>
       </div>
-      <Link href={"/history/" + attempt.attempt_id}>View result</Link>
-    </div>
+    </details>
   </section>;
 }
 
-export default function StudentPerformance({ attempts, profileId }: {
+function RecentAttempts({ attempts, profileId, search }: {
   attempts: HistoryAttempt[];
   profileId: string;
+  search: string;
+}) {
+  const query = search.trim().toLowerCase();
+  const matches = attempts.filter(attempt => attempt.title.toLowerCase().includes(query));
+  return <section className={styles.panel} aria-labelledby="recent-attempts">
+    <div className={styles.panelHeader}>
+      <h2 id="recent-attempts">Recent attempts</h2>
+      <Link className={styles.viewAll} href={"/history/profile/" + profileId}>View all attempts</Link>
+    </div>
+    {matches.length ? <table className={styles.attemptTable}>
+      <thead><tr><th scope="col">Practice set</th><th scope="col">Completed</th><th scope="col">Source</th><th scope="col">Accuracy</th><th scope="col">Result</th></tr></thead>
+      <tbody>{matches.slice(0, 5).map(attempt => <tr key={attempt.attempt_id}>
+        <th scope="row">{attempt.title}</th>
+        <td><time dateTime={attempt.completed_at}>{formatDate.format(new Date(attempt.completed_at))}</time></td>
+        <td><span className={styles.badge} data-source={attempt.source}>{attempt.source === "device" ? "Pi" : "Web"}</span></td>
+        <td>{percent(attempt.result.correct, attempt.result.correct + attempt.result.wrong)}</td>
+        <td><Link href={"/history/" + attempt.attempt_id} aria-label={"Review " + attempt.title}>Review</Link></td>
+      </tr>)}</tbody>
+    </table> : <p role="status" className={styles.quiet}>No recent attempts match your search.</p>}
+  </section>;
+}
+
+export default function StudentPerformance({ attempts, profileId, search }: {
+  attempts: HistoryAttempt[];
+  profileId: string;
+  search: string;
 }) {
   const [windowSize, setWindowSize] = useState(RECENT_ATTEMPT_LIMIT);
   const recent = attempts.slice(0, windowSize).reverse();
@@ -107,21 +137,22 @@ export default function StudentPerformance({ attempts, profileId }: {
       return counts;
     }, { correct: 0, wrong: 0 }),
   }));
-  const largestBucket = Math.max(...confidence.map(bucket => bucket.correct + bucket.wrong));
+  const largestBucket = Math.max(...confidence.flatMap(({ correct, wrong }) => [correct, wrong]));
+  const tickStep = Math.max(1, Math.ceil(largestBucket / 4));
+  const confidenceTicks = [4, 3, 2, 1, 0].map(tick => tick * tickStep);
 
-  if (!attempts.length) return <section className={styles.panel} aria-labelledby="performance-heading">
-    <h2 id="performance-heading">Performance</h2>
-    <p>Your performance analytics will appear here.</p>
-    <Link className="button primary" href={"/practice/" + profileId}>Open Practice</Link>
-  </section>;
+  if (!attempts.length) return <>
+    <h1>Analytics overview</h1>
+    <section className={styles.panel} aria-label="Performance">
+      <p>Your performance analytics will appear here.</p>
+      <Link className="button primary" href={"/practice/" + profileId}>Open Practice</Link>
+    </section>
+  </>;
 
-  return <section className={styles.performance} aria-labelledby="performance-heading">
-    <div className={styles.sectionHeader}>
-      <div>
-        <h2 id="performance-heading">Performance</h2>
-        <p>Showing {recent.length} recent {recent.length === 1 ? "attempt" : "attempts"} across web and Pi</p>
-      </div>
-      <label>Attempt range
+  return <section className={styles.performance} aria-label="Performance">
+    <div className={styles.rangeControl}>
+      <h1>Analytics overview</h1>
+      <label><span className="visually-hidden">Attempt range</span>
         <select value={windowSize} onChange={event => setWindowSize(Number(event.target.value))}>
           <option value={5}>Last 5 attempts</option>
           <option value={10}>Last 10 attempts</option>
@@ -129,50 +160,65 @@ export default function StudentPerformance({ attempts, profileId }: {
         </select>
       </label>
     </div>
-
-    <dl className={styles.metrics}>
-      <div><dt>Completed attempts</dt><dd>{formatCount.format(recent.length)}</dd>
-        <dd className={styles.metricNote}>{recent.length - counts.device} web · {counts.device} Pi</dd></div>
-      <div><dt>Overall accuracy</dt><dd>{percent(counts.correct, graded)}</dd>
-        <dd className={styles.metricNote}>Across graded answers</dd></div>
-      <div><dt>Graded answers</dt><dd>{formatCount.format(graded)}</dd>
-        <dd className={styles.metricNote}>{formatCount.format(counts.correct)} correct</dd></div>
-      <div><dt>Practice time</dt><dd>{displayDuration(counts.duration)}</dd>
-        <dd className={styles.metricNote}>Recorded across these attempts</dd></div>
-    </dl>
+    <div className={styles.metrics}>
+      <section className={styles.panel} aria-labelledby="completed-attempts">
+        <h2 id="completed-attempts">Completed attempts</h2>
+        <svg className={styles.metricIcon} viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5v17h14V4h-3 M9 3h6v4H9z M8 13l3 3 5-6" /></svg>
+        <strong>{formatCount.format(recent.length)}</strong>
+        <dl className={styles.metricDetails}>
+          <div><dt>Web</dt><dd>{formatCount.format(recent.length - counts.device)}</dd></div>
+          <div><dt>Raspberry Pi</dt><dd>{formatCount.format(counts.device)}</dd></div>
+        </dl>
+      </section>
+      <section className={styles.panel} aria-labelledby="overall-accuracy">
+        <h2 id="overall-accuracy">Overall accuracy</h2>
+        <svg className={styles.metricIcon} viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z M8 12l3 3 5-6" /></svg>
+        <strong>{percent(counts.correct, graded)}</strong>
+        <dl className={styles.metricDetails}>
+          {outcomes.map(({ key, label }) => <div key={key} data-result={key}>
+            <dt>{label}</dt><dd>{formatCount.format(counts[key])}</dd>
+          </div>)}
+        </dl>
+      </section>
+      <section className={`${styles.panel} ${styles.timeCard}`} aria-labelledby="practice-time">
+        <h2 id="practice-time">Practice time</h2>
+        <svg className={styles.metricIcon} viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z M12 7v5l3 2" /></svg>
+        <strong>{displayDuration(counts.duration)}</strong>
+        <p className={styles.quiet}>{formatCount.format(graded)} graded {graded === 1 ? "answer" : "answers"}</p>
+      </section>
+    </div>
 
     <div className={styles.charts}>
-      <AccuracyTrend attempts={recent} />
-      <div className={styles.sideCharts}>
-        <section className={styles.panel} aria-labelledby="answer-breakdown">
-          <h2 id="answer-breakdown">Answer breakdown</h2>
-          <div className={styles.stacked} aria-hidden="true">
-            {outcomes.map(({ key }) => <span key={key} data-outcome={key} style={{ flexGrow: counts[key] }} />)}
-          </div>
-          <ul className={styles.outcomes}>
-            {outcomes.map(({ key, label }) => <li key={key}>
-              <span data-outcome={key} aria-hidden="true" />
-              <div>{label}<strong>{formatCount.format(counts[key])}</strong></div>
+      <section className={styles.panel} aria-labelledby="confidence-breakdown">
+        <div className={styles.panelHeader}>
+          <h2 id="confidence-breakdown">Confidence vs. results</h2>
+          <ul className={styles.legend}>
+            {outcomes.slice(0, 2).map(({ key, label }) => <li key={key}>
+              <span data-outcome={key} aria-hidden="true" />{label}
             </li>)}
           </ul>
-        </section>
-        <section className={styles.panel} aria-labelledby="confidence-breakdown">
-          <h2 id="confidence-breakdown">Confidence vs. results</h2>
-          <p>Graded answers at each confidence level</p>
-          {largestBucket === 0
-            ? <p className={styles.quiet}>No confidence results in these attempts.</p>
-            : <ul className={styles.confidenceBars}>
-              {confidence.map(({ key, label, correct, wrong }) => <li key={key}>
-                <div className={styles.barLabel}><span>{label}</span>
-                  <span>{correct + wrong ? `${correct} correct · ${wrong} incorrect` : "No answers"}</span></div>
-                <div className={styles.stacked} aria-hidden="true">
-                  <span data-outcome="correct" style={{ width: correct / largestBucket * 100 + "%" }} />
-                  <span data-outcome="wrong" style={{ width: wrong / largestBucket * 100 + "%" }} />
-                </div>
-              </li>)}
-            </ul>}
-        </section>
-      </div>
+        </div>
+        {largestBucket ? <>
+          <div className={styles.chart} aria-hidden="true">
+            <div className={styles.chartAxis}>{confidenceTicks.map(value => <span key={value}>{value}</span>)}</div>
+            <div className={styles.chartBody}>
+              <div className={styles.gridLines}>{confidenceTicks.map(value => <i key={value} />)}</div>
+              <div className={styles.barGroups}>
+                {confidence.map(({ key, correct, wrong }) => <div key={key}>
+                  <span data-outcome="correct" style={{ height: correct / confidenceTicks[0] * 100 + "%" }} />
+                  <span data-outcome="wrong" style={{ height: wrong / confidenceTicks[0] * 100 + "%" }} />
+                </div>)}
+              </div>
+            </div>
+            <div className={styles.barLabels}>{confidence.map(({ key, label }) => <span key={key}>{label}</span>)}</div>
+          </div>
+          <ul className="visually-hidden">
+            {confidence.map(({ key, label, correct, wrong }) => <li key={key}>{label}, {correct} correct, {wrong} incorrect</li>)}
+          </ul>
+        </> : <div className={styles.chartEmpty}>No confidence results in these attempts.</div>}
+      </section>
+      <AccuracyTrend attempts={recent} />
     </div>
+    <RecentAttempts attempts={attempts} profileId={profileId} search={search} />
   </section>;
 }

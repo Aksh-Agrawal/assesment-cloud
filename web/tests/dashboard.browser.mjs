@@ -185,7 +185,30 @@ try {
   await page.goto(webOrigin + "/");
   await page.getByRole("button", { name: "Start practice", exact: true }).click();
   await page.waitForURL(/\/web-practice\/setup\//);
+  await page.getByRole("button", { name: "Start practice", exact: true }).waitFor();
+  await verifyLayout("practice-setup");
   await page.getByRole("button", { name: "Start practice", exact: true }).click();
+  await page.getByRole("group", { name: "Choose one answer" }).waitFor();
+  await verifyLayout("practice-runner");
+  const practiceControls = page.getByRole("group", { name: "Practice controls" });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const controls = await practiceControls.getByRole("button").evaluateAll(buttons =>
+      buttons.map(button => ({
+        top: Math.round(button.getBoundingClientRect().top),
+        labelVisible: getComputedStyle(button.querySelector(".paging-label")).display !== "none",
+        hasIcon: getComputedStyle(button, "::before").maskImage !== "none",
+      })),
+    );
+    assert.equal(controls.length, 3);
+    assert.equal(new Set(controls.map(control => control.top)).size, 1);
+    assert.ok(controls.every(control => control.labelVisible === (width > 560) && control.hasIcon === (width <= 560)));
+  }
+  await practiceControls.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByText(/^Question 2 of /).waitFor();
+  await practiceControls.getByRole("button", { name: "Previous", exact: true }).click();
+  await page.getByText(/^Question 1 of /).waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("group", { name: "Choose one answer" }).getByRole("button").first().click();
   const rated = page.waitForResponse((response) =>
     response.request().method() === "PATCH" && response.url().includes("/api/student/practice/") && response.ok());
@@ -197,6 +220,8 @@ try {
   await page.getByRole("button", { name: "Review and submit", exact: true }).click();
   await page.getByRole("button", { name: "Submit Assessment", exact: true }).click();
   await page.getByRole("heading", { name: "Attempt Result" }).waitFor();
+  await page.getByText("Confidence breakdown", { exact: true }).waitFor();
+  await verifyLayout("attempt-result");
   await page.getByRole("link", { name: "Home", exact: true }).click();
   await page.getByRole("heading", { name: "Latest practice score" }).waitFor();
   await page.getByRole("link", { name: "Review IAT Biology · Cell theory" }).waitFor();
@@ -229,11 +254,24 @@ try {
   await page.goto(webOrigin + "/analytics/" + currentProfile);
   await page.getByRole("heading", { name: "Accuracy trend" }).waitFor();
   await page.getByRole("heading", { name: "Confidence vs. results" }).waitFor();
+  const dashboardNav = page.getByRole("navigation", { name: "Study workspace" });
+  assert.equal(await dashboardNav.getByRole("link", { name: "Analytics" }).getAttribute("aria-current"), "page");
+  const search = page.getByRole("searchbox", { name: "Search attempts" });
+  const attempts = page.getByRole("region", { name: "Recent attempts" });
+  await search.fill("no matching practice set");
+  await attempts.getByText("No recent attempts match your search.").waitFor();
+  await search.fill(firstAttempt.title);
+  await attempts.getByRole("link", { name: "Review " + firstAttempt.title }).first().waitFor();
+  await search.clear();
+  await search.blur();
   await page.getByLabel("Attempt range").selectOption("5");
-  const inspector = page.getByLabel("Inspect an attempt");
+  const inspect = page.getByText("Inspect an attempt", { exact: true });
+  await inspect.click();
+  const inspector = page.getByLabel("Attempt", { exact: true });
   assert.equal(await inspector.inputValue(), draft.attempt_id);
   await inspector.selectOption(firstAttempt.attempt_id);
   assert.equal(await page.getByRole("link", { name: "View result", exact: true }).getAttribute("href"), "/history/" + firstAttempt.attempt_id);
+  await inspect.click();
   await verifyLayout("analytics");
   page.off("console", captureAnalyticsErrors);
   assert.deepEqual(analyticsErrors, []);
@@ -256,9 +294,9 @@ try {
   await page.getByRole("heading", { name: "Latest practice score" }).waitFor();
 
   await page.locator(".student-more summary").press("Enter");
-  await page.getByRole("link", { name: "Profiles", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Teaching", exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  assert.equal(await page.getByRole("link", { name: "Profiles", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Teaching", exact: true }).count(), 0);
   await page.setViewportSize({ width: 390, height: 900 });
   const toggle = page.getByRole("button", { name: "Toggle navigation menu" });
   await toggle.click();
@@ -281,7 +319,21 @@ try {
   await page.getByRole("button", { name: "Save profile" }).click();
   await page.getByRole("heading", { name: "Renamed earlier profile" }).waitFor();
   assert.equal(await legacyStreams.inputValue(), "NEET");
+  await page.goto(webOrigin + "/practice/" + currentProfile);
+  await page.getByRole("link", { name: "Practice on Web", exact: true }).waitFor();
+  await verifyLayout("practice-downloads");
+  await page.goto(webOrigin + "/history/profile/" + currentProfile);
+  await page.getByRole("link", { name: "View result" }).first().waitFor();
+  await verifyLayout("history");
+  await page.goto(webOrigin + "/institute/" + currentProfile);
+  await page.getByRole("heading", { name: "Institute Work" }).waitFor();
+  await verifyLayout("institute");
+  await page.goto(webOrigin + "/profiles");
+  await page.getByRole("heading", { name: "Your Study Profiles" }).waitFor();
+  await verifyLayout("profiles");
   await page.goto(webOrigin + "/account");
+  await page.getByRole("button", { name: "Log out", exact: true }).waitFor();
+  await verifyLayout("account");
   await page.getByRole("button", { name: "Log out", exact: true }).click();
   await page.waitForURL(webOrigin + "/login");
   await page.getByLabel("Email", { exact: true }).fill("mira@example.test");

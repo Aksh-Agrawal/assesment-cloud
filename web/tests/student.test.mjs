@@ -27,6 +27,7 @@ function harness(route, api) {
     "@/components/student-profile-form": { __esModule: true, default: "student-profile-form" },
     "./student-auth.module.css": { __esModule: true, default: {} },
     "./student-analytics.module.css": { __esModule: true, default: {} },
+    "./student-shell.module.css": { __esModule: true, default: {} },
     "@/components/student-performance": { __esModule: true, default: "student-performance", RECENT_ATTEMPT_LIMIT: 20 },
     "@/components/student-recovery": { __esModule: true, default: "student-recovery" },
     react: hooks, "@/components/browser-practice": { __esModule: true, default: "browser-practice" },

@@ -118,7 +118,7 @@ try {
   await page.getByRole("button", { name: "Filter library", exact: true }).click();
   await page.getByRole("heading", { name: /^Cell Practice 1/ }).waitFor();
   await page.getByRole("button", { name: "View details", exact: true }).click();
-  await page.getByRole("region", { name: "Pack details", exact: true }).waitFor();
+  await page.getByRole("dialog", { name: "Pack details", exact: true }).waitFor();
   await page.getByRole("button", { name: "Close details", exact: true }).click();
   await page.getByRole("button", { name: "Add to Practice", exact: true }).click();
   await page.getByText("Added to Practice.", { exact: true }).waitFor();
@@ -126,7 +126,7 @@ try {
   await page.getByRole("heading", { name: "Practice & Downloads", exact: true }).waitFor();
   await assertPageUsable(page);
   await page.getByRole("button", { name: "Send to Pi", exact: true }).click();
-  await page.getByText(/^Queued/).waitFor();
+  await page.getByText(/^(Queued|Waiting for device)$/).waitFor();
   const deviceHeaders = { Authorization: "Bearer " + credential };
   const catalogResponse = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/catalog?local_profile_id=cloud-" + profileUrl.split("/").at(-1) + "", { headers: deviceHeaders });
   assert.equal(catalogResponse.status, 200);
@@ -191,12 +191,10 @@ try {
   await page.getByLabel("Profile name").fill("NEET preparation");
   await page.getByRole("button", { name: "Save profile", exact: true }).click();
   await page.getByRole("heading", { name: "NEET preparation", exact: true }).waitFor();
-  await page.locator(".student-more summary").click();
   await page.getByRole("link", { name: "Profiles", exact: true }).click();
   await page.getByRole("heading", { name: "NEET preparation", exact: true }).waitFor();
   await page.getByRole("link", { name: "Open", exact: true }).click();
   await page.getByRole("heading", { name: "NEET preparation", exact: true }).waitFor();
-  await page.locator(".student-more summary").click();
   await page.getByRole("link", { name: "Analytics", exact: true }).click();
   await page.getByText("Your performance analytics will appear here.", { exact: true }).waitFor();
   assert.match(await page.getByLabel("Study Profile", { exact: true }).locator("option:checked").innerText(), /NEET preparation/);
@@ -223,7 +221,6 @@ try {
   await page.getByRole("link",{name:"View History",exact:true}).waitFor();
   assert.equal(await page.getByLabel("Study Profile", { exact: true }).inputValue(), neetId);
   await page.screenshot({ path: join(temporary, "analytics.png"), fullPage: true });
-  await page.locator(".student-more summary").click();
   await page.getByRole("link", { name: "Account & Devices", exact: true }).click();
   await page.getByRole("button", { name: "Log out", exact: true }).click();
   await page.waitForURL("**/login");
@@ -240,7 +237,6 @@ try {
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", {name: "Archive profile", exact: true}).click();
   await page.getByRole("button", {name: "Restore profile", exact: true}).waitFor();
-  await page.locator(".student-more summary").click();
   await page.getByRole("link", {name: "Profiles", exact: true}).click();
   await page.getByLabel("Profile name").fill("Replacement");
   await page.getByLabel("Study stream").selectOption("JEE Main");

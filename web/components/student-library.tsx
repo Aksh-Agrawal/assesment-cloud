@@ -794,7 +794,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                       <div className="pi-delivery-box">
                         <h3>Assessment Device</h3>
                         {!links.length && !selection.deliveries.length && (
-                          <p className="connect-device-hint">Connect your Raspberry Pi in <Link href="/account">Account &amp; Devices</Link>.</p>
+                          <Link className="button secondary" href="/account">Connect a Raspberry Pi</Link>
                         )}
                         {getDeviceRecipients(links, selection).map(({ device, delivery }) => (
                           <AssessmentDeviceStatus key={device.device_id || device.link_id}
@@ -851,22 +851,26 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
 
           {/* Pagination Controls for Discovery */}
           {!personal && (next !== null || offset > 0) && (
-            <div className="pagination-bar">
+            <div className="paging-actions" role="group" aria-label="Library pages">
               <button
                 type="button"
                 className="button secondary"
+                data-paging-icon="previous"
+                aria-label="Previous page"
                 disabled={busy || offset === 0}
                 onClick={() => setOffset(Math.max(0, offset - pageSize))}
               >
-                Previous page
+                <span className="paging-label">Previous page</span>
               </button>
               <button
                 type="button"
                 className="button secondary"
+                data-paging-icon="next"
+                aria-label="Next page"
                 disabled={busy || next === null}
                 onClick={() => setOffset(next || 0)}
               >
-                Next page
+                <span className="paging-label">Next page</span>
               </button>
             </div>
           )}

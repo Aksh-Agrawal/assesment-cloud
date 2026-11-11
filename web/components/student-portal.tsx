@@ -14,6 +14,7 @@ import StudentHistory from "@/components/student-history";
 import StudentPerformance, { RECENT_ATTEMPT_LIMIT } from "@/components/student-performance";
 import StudentRecovery, { type RecoveryConcept } from "@/components/student-recovery";
 import analyticsStyles from "./student-analytics.module.css";
+import shellStyles from "./student-shell.module.css";
 import { ToastBanner, showToast } from "@/components/toast";
 import { ApiError } from "@/lib/api";
 import type { HistoryAttempt } from "@/lib/practice";
@@ -29,6 +30,17 @@ const navigation = [
   ["analytics", "Analytics"],
   ["account", "Account & Devices"],
 ];
+
+const workspaceNavigation = [
+  ["", "Home", "m3 11 9-8 9 8 M5 10v11h14V10 M10 21v-6h4v6"],
+  ["library", "Library", "M4 4h4v16H4z M10 4h4v16h-4z M16 5l4-1 4 15-4 1z"],
+  ["practice", "Practice", "M8 4H5v17h14V4h-3 M9 3h6v4H9z M8 13l3 3 5-6"],
+  ["history", "History", "M3 12a9 9 0 1 1 3 7 M3 7v5h5 M12 7v5l3 2"],
+  ["analytics", "Analytics", "M3 3h7v7H3z M14 3h7v4h-7z M3 14h7v7H3z M14 11h7v10h-7z"],
+  ["profiles", "Profiles", "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 5 0 0 1 16 0v2"],
+  ["institute", "Institute", "m2 9 10-5 10 5-10 5z M6 11v6c3 3 9 3 12 0v-6"],
+  ["account", "Account & Devices", "M3 4h18v12H3z M8 21h8 M12 16v5"],
+] as const;
 
 export default function StudentPortal({ route }: { route: string[] }) {
   const router = useRouter();
@@ -72,6 +84,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
     attempts: HistoryAttempt[];
   } | null>(null);
   const [analyticsLoad, setAnalyticsLoad] = useState(0);
+  const [attemptSearch, setAttemptSearch] = useState({ profileId: "", query: "" });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   async function refreshProfiles() {
@@ -228,12 +241,8 @@ export default function StudentPortal({ route }: { route: string[] }) {
     localStorage.setItem("study-profile", saved.id);
   }
 
-  return (
-    <div className="student-site">
-      <a className="skip-link" href="#student-content">
-        Skip to content
-      </a>
-
+  const workspace = (
+    <>
       {/* Top Header */}
       <header className="student-header">
         <div className="header-inner">
@@ -252,44 +261,10 @@ export default function StudentPortal({ route }: { route: string[] }) {
               </button>
             )}
             <Link href="/" className="brand-lockup">
+              <span className={shellStyles.brandMark} aria-hidden="true">A</span>
               <span className="brand-title">Assessment</span>
-              <span className="brand-tagline">Your space to study</span>
             </Link>
           </div>
-
-          {/* Desktop Primary Navigation */}
-          {!authPage && account && (
-            <nav className="desktop-primary-nav" aria-label="Primary navigation">
-              <Link
-                href={studentPath("")}
-                className={`nav-tab ${isHome ? "active" : ""}`}
-                aria-current={isHome ? "page" : undefined}
-              >
-                Home
-              </Link>
-              <Link
-                href={studentPath("library")}
-                className={`nav-tab ${section === "library" ? "active" : ""}`}
-                aria-current={section === "library" ? "page" : undefined}
-              >
-                Library
-              </Link>
-              <Link
-                href={studentPath("practice")}
-                className={`nav-tab ${section === "practice" ? "active" : ""}`}
-                aria-current={section === "practice" ? "page" : undefined}
-              >
-                Practice
-              </Link>
-              <Link
-                href={studentPath("history")}
-                className={`nav-tab ${section === "history" ? "active" : ""}`}
-                aria-current={section === "history" ? "page" : undefined}
-              >
-                History
-              </Link>
-            </nav>
-          )}
 
           {authPage && (
             <div className="header-utility-cluster">
@@ -332,10 +307,6 @@ export default function StudentPortal({ route }: { route: string[] }) {
                 <summary>More <span aria-hidden="true">▾</span></summary>
                 <nav aria-label="More student pages" className="student-more-menu">
                   {[
-                    ["profiles", "Profiles"],
-                    ["analytics", "Analytics"],
-                    ["account", "Account & Devices"],
-                    ["institute", "Institute"],
                     ["teaching", "Teaching"],
                     ["staff/login", "Staff portal"],
                   ].map(([path, label]) => (
@@ -704,14 +675,20 @@ export default function StudentPortal({ route }: { route: string[] }) {
                   {section === "analytics" && (
                     <div className={analyticsStyles.page}>
                       <header className={analyticsStyles.pageHeader}>
-                        <div>
-                          <p className={analyticsStyles.eyebrow}>Study progress</p>
-                          <h1>Analytics</h1>
-                          <p>Track how you answer, how confident you feel, and what to revisit.</p>
-                        </div>
+                        {analytics?.profileId === analyticsId && !error && Boolean(analytics?.attempts.length) && (
+                          <label className={analyticsStyles.search}>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0" /></svg>
+                            <span className="visually-hidden">Search attempts</span>
+                            <input type="search" placeholder="Search attempts" value={attemptSearch.profileId === analyticsId ? attemptSearch.query : ""}
+                              onChange={(event) => setAttemptSearch({ profileId: analyticsId || "", query: event.target.value })} />
+                          </label>
+                        )}
                         <div className={analyticsStyles.pageControls}>
+                          {analytics && analytics.profileId === analyticsId && !error && (
+                            <Link className={`button primary ${analyticsStyles.historyLink}`} href={studentPath("history")}>View History</Link>
+                          )}
                           <div className={analyticsStyles.profileControl}>
-                            <label htmlFor="analytics-profile">Study Profile</label>
+                            <label className="visually-hidden" htmlFor="analytics-profile">Study Profile</label>
                             <select
                               id="analytics-profile"
                               value={analyticsId || ""}
@@ -723,16 +700,15 @@ export default function StudentPortal({ route }: { route: string[] }) {
                               ))}
                             </select>
                           </div>
-                          {analytics && analytics.profileId === analyticsId && !error && (
-                            <Link className="button secondary" href={"/history/profile/" + analytics.profileId}>View History</Link>
-                          )}
                         </div>
                       </header>
+                      {(!analyticsId || error || analytics?.profileId !== analyticsId) && <h1>Analytics</h1>}
                       {!analyticsId && <div className={analyticsStyles.panel}><p>Choose a study profile to see your recovery progress.</p></div>}
                       {error && <button className="button" type="button" onClick={() => setAnalyticsLoad(analyticsLoad + 1)}>Retry Analytics</button>}
                       {analyticsId && !error && (analytics?.profileId === analyticsId ? (
                         <div className={analyticsStyles.content} key={analyticsId}>
-                          <StudentPerformance profileId={analyticsId} attempts={analytics.attempts} />
+                          <StudentPerformance profileId={analyticsId} attempts={analytics.attempts}
+                            search={attemptSearch.profileId === analyticsId ? attemptSearch.query : ""} />
                           <StudentRecovery profileId={analyticsId} concepts={analytics.recovery}
                             onRefresh={() => setAnalyticsLoad(analyticsLoad + 1)} />
                         </div>
@@ -793,6 +769,36 @@ export default function StudentPortal({ route }: { route: string[] }) {
           </main>
         </div>
       )}
+    </>
+  );
+
+  return (
+    <div className={`student-site ${shellStyles.shell}`}>
+      <a className="skip-link" href="#student-content">
+        Skip to content
+      </a>
+
+      <div className={`${shellStyles.frame} ${!authPage && account ? shellStyles.authenticated : ""} ${section === "analytics" ? shellStyles.analytics : ""}`}>
+        {!authPage && account && (
+          <aside className={shellStyles.sidebar}>
+            <Link href="/" className={shellStyles.brand}>
+              <span className={shellStyles.brandMark} aria-hidden="true">A</span> Assessment
+            </Link>
+            <nav aria-label="Study workspace">
+              {workspaceNavigation.map(([path, label, icon]) => {
+                const selected = path ? section === path || (path === "practice" && section === "web-practice") ||
+                  (path === "library" && section === "jee-main") : isHome;
+                return <Link key={path} href={studentPath(path)} aria-current={selected ? "page" : undefined}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
+                  {label}
+                </Link>;
+              })}
+            </nav>
+          </aside>
+        )}
+
+        {workspace}
+      </div>
       <ToastBanner />
     </div>
   );

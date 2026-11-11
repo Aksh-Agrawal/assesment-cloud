@@ -214,11 +214,16 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
           <p><strong>{result.correct ? "Correct" : "Incorrect"}</strong> · Answer: {result.answer}</p>
           {result.solution && <RichText text={result.solution} />}
         </div>}
-        <div className="practice-actions">
-          <button type="button" className="button" disabled={checking || index === 0}
-            onClick={() => move({ chapterId, year, index: index - 1 })}>Previous question</button>
-          <button type="button" className={result ? "button primary" : "button"} disabled={checking || index + 1 >= page.total}
-            onClick={() => move({ chapterId, year, index: index + 1 })}>Next question</button>
+        <div className="paging-actions" role="group" aria-label="Question navigation">
+          <button type="button" className="button secondary" data-paging-icon="previous" aria-label="Previous question"
+            disabled={checking || index === 0} onClick={() => move({ chapterId, year, index: index - 1 })}>
+            <span className="paging-label">Previous question</span>
+          </button>
+          <button type="button" className={result ? "button primary" : "button secondary"} data-paging-icon="next"
+            aria-label="Next question" disabled={checking || index + 1 >= page.total}
+            onClick={() => move({ chapterId, year, index: index + 1 })}>
+            <span className="paging-label">Next question</span>
+          </button>
         </div>
       </article>}
     </section>

@@ -116,21 +116,37 @@ export default function StudentHistory({ route }: { route: string[] }) {
     </>}
     {error && <button onClick={() => setRevision(v => v + 1)}>Retry history</button>}
   </section>;
-  return <section><h1>History</h1><p>Completed web and Raspberry Pi attempts for your study profile.</p>
+  return <section className="student-history"><h1>History</h1>
+    <div className="history-filters">
     <label>History study profile<select value={profileId} onChange={e => { const id = e.target.value; if (id) router.push("/history/profile/" + id); setProfileId(id); setItems([]); setOffset(0); }}>
       <option value="">Choose a study profile</option>{profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     <label>Source<select value={source} onChange={e => { setSource(e.target.value); setOffset(0); }}><option value="">All sources</option><option value="web">Web</option><option value="device">Raspberry Pi</option></select></label>
-    <button disabled={busy} onClick={() => setRevision(v => v + 1)}>Refresh History</button>
+    <button className="button secondary" disabled={busy} onClick={() => setRevision(v => v + 1)}>Refresh History</button>
+    </div>
     {error && <p role="alert">{error}</p>}{busy && <p>Loading history...</p>}
     {profileId && !error && <ContinuePractice key={profileId + revision} profileId={profileId} />}
     {!busy && !error && !items.length && <p>No completed attempts for this profile.</p>}
-    <div className="student-profiles">{items.map(item => <article key={item.attempt_id}>
-      <h2>{item.title}</h2><p>{item.institute_assignment_id ? "Institute Assignment / " + item.institute_name + " / " + item.assignment_title : "Personal Practice"}</p><p>{item.result.score}{item.result.maximum_score !== null ? " / " + item.result.maximum_score : ""}</p>
-      <p>{item.source === "web" ? "Web" : "Raspberry Pi"} / {item.source === "web" ? "Completed" : "Synced"}</p>
-      <p>Version {item.version} / {new Date(item.completed_at).toLocaleString()}</p>
-      <Link href={"/history/" + item.attempt_id}>View result</Link>
+    <div className="student-profiles">{items.map(item => <article key={item.attempt_id} className="history-card">
+      <div className="history-card-header">
+        <h2>{item.title}</h2>
+        <span className="badge badge-meta">{item.source === "web" ? "Web" : "Raspberry Pi"} / {item.source === "web" ? "Completed" : "Synced"}</span>
+      </div>
+      <p>{item.institute_assignment_id ? "Institute Assignment / " + item.institute_name + " / " + item.assignment_title : "Personal Practice"}</p>
+      <div className="history-card-result">
+        <div><p>Score</p><strong>{item.result.score}{item.result.maximum_score !== null ? " / " + item.result.maximum_score : ""}</strong></div>
+        <Link className="button secondary" href={"/history/" + item.attempt_id}>View result</Link>
+      </div>
+      <time dateTime={item.completed_at}>{new Date(item.completed_at).toLocaleString()}</time>
     </article>)}</div>
-    <p><button disabled={busy || offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous history page</button>{" "}
-      <button disabled={busy || next === null} onClick={() => setOffset(next || 0)}>Next history page</button></p>
+    <div className="paging-actions" role="group" aria-label="History pages">
+      <button type="button" className="button secondary" data-paging-icon="previous" aria-label="Previous history page"
+        disabled={busy || offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>
+        <span className="paging-label">Previous history page</span>
+      </button>
+      <button type="button" className="button secondary" data-paging-icon="next" aria-label="Next history page"
+        disabled={busy || next === null} onClick={() => setOffset(next || 0)}>
+        <span className="paging-label">Next history page</span>
+      </button>
+    </div>
   </section>;
 }

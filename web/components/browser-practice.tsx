@@ -108,7 +108,7 @@ function PracticeRunner({ attemptId }: { attemptId: string }) {
   const locked = busy || retryAvailable;
   const confidence = draft.progress.phase === "confidence";
   return <section className="practice-runner">
-    <p>{draft.subject} / {draft.chapter} / Version {draft.version}</p>
+    <p>{draft.subject} · {draft.chapter}</p>
     <h1>{draft.title}</h1>
     <p>Question {index + 1} of {draft.questions.length} / {counts.answered} answered</p>
     <progress value={counts.answered} max={draft.questions.length} aria-label="Answered progress" />
@@ -118,7 +118,7 @@ function PracticeRunner({ attemptId }: { attemptId: string }) {
       <button disabled={busy} onClick={() => { if (window.confirm("Reload the last confirmed server progress? Unconfirmed changes will be discarded.")) setLoadVersion(v => v + 1); }}>Reload confirmed progress</button></>}
     {draft.progress.phase === "submit_confirm" ? <>
       <h2>Submit confirmation</h2><p>Answered: {counts.answered}</p><p>Unanswered: {counts.unanswered}</p><p>Marked for Review: {counts.marked}</p>
-      <button disabled={locked} onClick={() => change(p => { p.phase = "question"; })}>Continue Practice</button>
+      <button className="button secondary" disabled={locked} onClick={() => change(p => { p.phase = "question"; })}>Continue Practice</button>
       <button disabled={locked} onClick={() => void execute({ kind: "submit", body: { revision: draft.revision } })}>Submit Assessment</button>
     </> : <>
       <h2 className="practice-question">{question.question_text}</h2>
@@ -139,29 +139,40 @@ function PracticeRunner({ attemptId }: { attemptId: string }) {
           change(p => { p.responses[index].selected_key = value; p.responses[index].confidence = "unrated"; p.phase = "confidence"; });
         }}>Save answer</button>
       </fieldset> : <fieldset disabled={locked || confidence}><legend>Choose one answer</legend>
-        {question.options.map(option => <button key={option.key} aria-pressed={answer.selected_key === option.key}
+        {question.options.map(option => <button key={option.key} className="button secondary" aria-pressed={answer.selected_key === option.key}
           onClick={() => change(p => { p.responses[index].selected_key = option.key; p.responses[index].confidence = "unrated"; p.phase = "confidence"; })}>
           {option.key}. {option.text}</button>)}
       </fieldset>}
       {confidence && <fieldset disabled={locked}><legend>How confident are you?</legend>
         {[["sure", "Sure"], ["not_sure", "Not Sure"], ["guessing", "Guessing"], ["unrated", "Continue unrated"]].map(([value, label]) =>
-          <button key={value} onClick={() => change(p => { p.responses[index].confidence = value; p.phase = "question"; })}>{label}</button>)}
+          <button key={value} className="button secondary" onClick={() => change(p => { p.responses[index].confidence = value; p.phase = "question"; })}>{label}</button>)}
       </fieldset>}
       {!confidence && <p>Confidence: {answer.confidence?.replace("_", " ") || "No answer"}</p>}
-      <button disabled={locked} aria-pressed={answer.marked_review} onClick={() => change(p => { p.responses[index].marked_review = !p.responses[index].marked_review; })}>
-        {answer.marked_review ? "Unmark review" : "Mark for review"}</button>
-      <button disabled={locked || confidence || !answer.selected_key} onClick={() => change(p => { p.responses[index].selected_key = null; p.responses[index].confidence = null; })}>Clear answer</button>
-      <div className="practice-actions">
-        <button disabled={locked || confidence || index === 0} onClick={() => change(p => { p.current_index--; })}>Previous</button>
-        <button disabled={locked || confidence || index === draft.questions.length - 1} onClick={() => change(p => { p.current_index++; })}>Next</button>
-        <button disabled={locked || confidence} onClick={() => change(p => { p.phase = "submit_confirm"; })}>Review and submit</button>
+      <div className="practice-answer-actions">
+        <button className="button secondary" disabled={locked} aria-pressed={answer.marked_review} onClick={() => change(p => { p.responses[index].marked_review = !p.responses[index].marked_review; })}>
+          {answer.marked_review ? "Unmark review" : "Mark for review"}</button>
+        <button className="button secondary" disabled={locked || confidence || !answer.selected_key} onClick={() => change(p => { p.responses[index].selected_key = null; p.responses[index].confidence = null; })}>Clear answer</button>
+      </div>
+      <div className="paging-actions" role="group" aria-label="Practice controls">
+        <button type="button" className="button secondary" data-paging-icon="previous" aria-label="Previous"
+          disabled={locked || confidence || index === 0} onClick={() => change(p => { p.current_index--; })}>
+          <span className="paging-label">Previous</span>
+        </button>
+        <button type="button" className="button primary" data-paging-icon="next" aria-label="Next"
+          disabled={locked || confidence || index === draft.questions.length - 1} onClick={() => change(p => { p.current_index++; })}>
+          <span className="paging-label">Next</span>
+        </button>
+        <button type="button" className="button secondary" data-paging-icon="review" aria-label="Review and submit"
+          disabled={locked || confidence} onClick={() => change(p => { p.phase = "submit_confirm"; })}>
+          <span className="paging-label">Review and submit</span>
+        </button>
       </div>
       <nav className="question-navigator" aria-label="Question navigator">{draft.questions.map((q, i) =>
-        <button key={q.id} disabled={locked || confidence} aria-current={i === index ? "step" : undefined}
+        <button key={q.id} className="button secondary" disabled={locked || confidence} aria-current={i === index ? "step" : undefined}
           aria-label={"Question " + (i + 1)} onClick={() => change(p => { p.current_index = i; })}>
           {i + 1}{draft.progress.responses[i].marked_review ? " *" : ""}{draft.progress.responses[i].selected_key ? " answered" : ""}</button>)}</nav>
     </>}
-    <p><button disabled={locked} onClick={async () => {
+    <p><button className="button secondary" disabled={locked} onClick={async () => {
       if (!draftRef.current) return;
       await persist(structuredClone(draftRef.current.progress));
       if (!pending.current) router.push("/practice/" + draft.study_profile_id);

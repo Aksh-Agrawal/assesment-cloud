@@ -181,7 +181,6 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
     <div className={styles.dashboard}>
       <div className={styles.onboarding}>
         <section className={styles.welcome} aria-labelledby="welcome-title">
-          <div className={styles.eyebrow}><span className={styles.mark} aria-hidden="true" /> STUDENT WORKSPACE</div>
           <h1 id="welcome-title">Welcome, {account.display_name}.</h1>
           <p>Build a practice routine that shows what you know and where you’re still guessing.</p>
           <div className={styles.confidencePreview}>
@@ -192,7 +191,6 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
           </div>
         </section>
         <section className={styles.setup} aria-labelledby="setup-title">
-          <span className={styles.eyebrow}>STEP 1 OF 3</span>
           <h2 id="setup-title">Create your study profile</h2>
           <p>Choose an available stream to keep your practice and results together.</p>
           <StudentProfileForm className={styles.form} busy={busy} onSubmit={createProfile}
@@ -214,7 +212,6 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
   return (
     <div className={styles.dashboard}>
       <div className={styles.intro}>
-        <span className={styles.eyebrow}><span className={styles.mark} aria-hidden="true" /> YOUR STUDY SPACE</span>
         <h1 ref={welcomeHeading} tabIndex={-1}>Welcome, {account.display_name}.</h1>
         <p><strong>{profile.name}</strong> <span aria-hidden="true">·</span> {profile.exam_context}</p>
       </div>
@@ -224,7 +221,6 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
       </div>}
       <div className={styles.overview}>
         <section className={styles.next} aria-labelledby="next-title" aria-busy={!data}>
-          <span className={styles.eyebrow}>NEXT UP</span>
           {!data ? <>
             <h2 id="next-title">Getting your study space ready</h2>
             <p role="status">Loading practice and recent results…</p>
@@ -251,7 +247,6 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
           {actionError?.profileId === profile.id && <p role="alert" className={styles.heroError}>{actionError.message}</p>}
         </section>
         <section className={styles.progress} aria-labelledby="progress-title">
-          <span className={styles.eyebrow}>YOUR PROGRESS</span>
           <h2 id="progress-title">{latest ? "Latest practice score" : "Get to know your confidence"}</h2>
           {latest ? <><div className={styles.score}>{scoreLabel(latest)}</div><p>{latest.title}</p></> :
             <p>After a practice set, Analytics shows where confidence matched accuracy and which concepts to revisit.</p>}
@@ -275,7 +270,6 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
           {data?.error && !latest && <Link className={styles.textLink} href={historyPath}>Open History <Arrow /></Link>}
         </section>
         <section className={styles.panel} aria-labelledby="device-title">
-          <span className={styles.eyebrow}>OFFLINE PRACTICE</span>
           <h2 id="device-title">Raspberry Pi <span className={styles.deviceStatus} data-online={device?.online}>{device ? device.online ? "Online" : "Offline" : "Optional"}</span></h2>
           {device ? <p><strong>{device.name}</strong>{device.last_seen_at && ` · Last seen ${formatRelativeTime(device.last_seen_at).toLowerCase()}`}</p> :
             <p>{data && !data.deviceAvailable ? "Device status is temporarily unavailable." : "Pair a Raspberry Pi to download sets and practice offline. You can start in your browser right away."}</p>}

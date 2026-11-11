@@ -36,11 +36,12 @@ export default function StudentInstitutes({ initialProfileId }: { initialProfile
     try { await action(); } catch (e) { setError(e instanceof Error ? e.message : "Please retry."); }
     finally { setBusy(false); }
   }
-  return <section><h1>Institute</h1>
+  return <section className="student-institute"><h1>Institute</h1>
     <p>Institute membership is optional. Your personal library, profiles and practice stay yours.</p>
     {error && <p role="alert">{error}</p>}
     {!members.some(m => m.status === "active") && <p>You’re not connected to an institute.</p>}
-    <h2>Join Institute</h2>
+    <section className="institute-join" aria-labelledby="join-institute-heading">
+    <h2 id="join-institute-heading">Join Institute</h2>
     <form onSubmit={e => { e.preventDefault(); void perform(async () => {
       setPreview(await studentApi<Preview>("institute-invitations/preview", "POST", { code }));
     }); }}><label>Enrollment code<input value={code} onChange={e => { setCode(e.target.value); setPreview(null); }} required /></label>
@@ -54,6 +55,7 @@ export default function StudentInstitutes({ initialProfileId }: { initialProfile
       <button disabled={busy} onClick={() => void perform(async () => {
         await studentApi("institute-invitations/reject", "POST", { code }); setPreview(null); setCode(""); setRevision(v => v + 1);
       })}>Reject invitation</button></article>}
+    </section>
     <h2>Memberships</h2>{members.map(m => <article key={m.id} className="student-link"><h3>{m.institute_name}</h3>
       <p>{profiles.find(p => p.id === m.study_profile_id)?.name} / {m.status}</p>
       {m.status === "active" && <button disabled={busy} onClick={() => {
@@ -67,7 +69,7 @@ export default function StudentInstitutes({ initialProfileId }: { initialProfile
     {work.map(w => <article key={w.assignment_id} className="student-link"><h3>{w.title}</h3><p>{w.institute_name} / Version {w.version}</p>
       <p>{w.instructions}</p><p>Due: {w.due_at ? new Date(w.due_at).toLocaleString() : "No due date"}</p>
       <p>{w.attempts.length ? "Completed" : "Not started"}</p>
-      <Link href={"/web-practice/setup/" + profileId + "/" + w.set_id + "/" + w.assignment_id}>Start assignment</Link>
+      <Link className="button primary" href={"/web-practice/setup/" + profileId + "/" + w.set_id + "/" + w.assignment_id}>Start assignment</Link>
       {w.attempts.map(id => <p key={id}><Link href={"/history/" + id}>View assignment result</Link></p>)}
       <p>Linked Raspberry Pi profiles receive this work through Institute Work refresh.</p></article>)}
   </section>;
