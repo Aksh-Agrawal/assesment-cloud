@@ -6,10 +6,12 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
+from sqlalchemy import select
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.app.api.routes.student import Student
-from backend.app.services.library import JEE_MAIN_INDEX_KEY, jee_main_catalog
+from backend.app.api.routes.student import DB, Student
+from backend.app.db.models import QuestionPack
+from backend.app.services.library import JEE_MAIN_INDEX_KEY, jee_main_catalog, latest_packs
 
 router = APIRouter(prefix="/api/v1/student/jee-main", tags=["JEE Main"])
 INDEX_KEY = JEE_MAIN_INDEX_KEY
@@ -26,8 +28,20 @@ class AnswerInput(BaseModel):
 
 
 @router.get("")
-def catalog(request: Request, _account: Student):
+def catalog(request: Request, session: DB, account: Student):
     archive = jee_main_catalog(request.app.state.storage)
+    published = list(session.scalars(
+        latest_packs(account.id).where(QuestionPack.set_id.like('jee-main-pi-%'))
+    ))
+    by_chapter = {}
+    for pack in published:
+        chapter_key = pack.set_id.removeprefix('jee-main-pi-')[:24]
+        if not re.fullmatch(r'[a-f0-9]{24}', chapter_key):
+            continue
+        by_chapter.setdefault(chapter_key, []).append({
+            'set_id': pack.set_id, 'title': pack.title,
+            'question_count': pack.question_count,
+        })
     chapters = []
     for chapter in archive.get("chapters", []):
         original_years = chapter.get("years", [])
@@ -39,7 +53,9 @@ def catalog(request: Request, _account: Student):
             count = sum(int(count) for year, count in by_year.items() if int(year) >= MIN_JEE_YEAR)
         else:
             count = chapter.get("count") if len(years) == len(original_years) else None
-        chapters.append({**chapter, "years": years, "count": count})
+        chapters.append({**chapter, "years": years, "count": count,
+                         "library_packs": sorted(by_chapter.get(chapter["id"], []),
+                                                 key=lambda item: item["set_id"])})
     # Older archives may have only aggregate counts, without per-year counts.
     # Return unknown instead of falsely reporting zero questions.
     total = (sum(chapter["count"] for chapter in chapters)
