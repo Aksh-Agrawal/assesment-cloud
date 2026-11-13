@@ -13,6 +13,7 @@ from backend.app.services.library import JEE_MAIN_INDEX_KEY, jee_main_catalog
 
 router = APIRouter(prefix="/api/v1/student/jee-main", tags=["JEE Main"])
 INDEX_KEY = JEE_MAIN_INDEX_KEY
+MIN_JEE_YEAR = 2018
 ChapterId = Annotated[str, Path(pattern=r"^[a-f0-9]{24}$")]
 DECIMAL_INPUT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 
@@ -26,19 +27,33 @@ class AnswerInput(BaseModel):
 
 @router.get("")
 def catalog(request: Request, _account: Student):
-    return jee_main_catalog(request.app.state.storage)
+    archive = jee_main_catalog(request.app.state.storage)
+    chapters = []
+    has_legacy_years = False
+    for chapter in archive.get("chapters", []):
+        original_years = chapter.get("years", [])
+        years = [year for year in original_years if year >= MIN_JEE_YEAR]
+        if original_years and not years:
+            continue
+        has_legacy_years |= len(years) != len(original_years)
+        chapters.append({**chapter, "years": years})
+    # Older archives have only aggregate counts, not per-year counts. Never
+    # advertise an inaccurate total until a filtered index is republished.
+    total = 0 if has_legacy_years else archive.get("total", 0)
+    return {**archive, "chapters": chapters, "total": total, "min_year": MIN_JEE_YEAR}
 
 
 def chapter_questions(request, chapter_id):
     try:
-        return json.loads(request.app.state.storage.get(f"jee-main-{chapter_id}.json"))
+        rows = json.loads(request.app.state.storage.get(f"jee-main-{chapter_id}.json"))
+        return [row for row in rows if row["year"] >= MIN_JEE_YEAR]
     except FileNotFoundError:
         raise HTTPException(404, "JEE Main chapter not found") from None
 
 
 @router.get("/chapters/{chapter_id}/question")
 def question(chapter_id: ChapterId, request: Request, _account: Student,
-             year: int | None = Query(default=None, ge=1900, le=2100),
+             year: int | None = Query(default=None, ge=MIN_JEE_YEAR, le=2100),
              index: int = Query(default=0, ge=0)):
     rows = chapter_questions(request, chapter_id)
     if year is not None:
