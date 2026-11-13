@@ -30,7 +30,19 @@ type BankChapter = {
   subject: string;
   title: string;
   count: number | null;
+  library_packs?: Pack[];
 } & ({ href: string } | { open: () => void });
+
+type JeePackGroup = { pack: Pack; versions: Pack[] };
+type JeeChapterDetails = {
+  id: string;
+  subject: string;
+  title: string;
+  count: number | null;
+  loading: boolean;
+  packs: JeePackGroup[];
+};
+type LibraryDetails = { versions: Pack[]; chapter?: Pack; jeeChapter?: JeeChapterDetails };
 
 function questionCountLabel(count: number | null) {
   if (count === null) return "Question count unavailable";
@@ -106,7 +118,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   const [iatPreview, setIatPreview] = useState<{ path: string; items: Pack[]; failed?: boolean } | null>(null);
   const [selections, setSelections] = useState<Selection[]>([]);
   const [links, setLinks] = useState<DeviceLink[]>([]);
-  const [details, setDetails] = useState<{ versions: Pack[]; chapter?: Pack } | null>(null);
+  const [details, setDetails] = useState<LibraryDetails | null>(null);
   const [filter, setFilter] = useState({ search: "", subject: "", chapter: "" });
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
@@ -322,13 +334,64 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   function viewDetails(pack: Pack) {
     void act(async () => {
       const versions = await studentApi<Pack[]>("library/" + encodeURIComponent(pack.set_id) + "/versions");
-      setDetails({ versions });
+      setDetails({ versions, chapter: pack });
     }, "");
+  }
+
+  function viewJeeChapter(chapter: JeeMainCatalog["chapters"][number]) {
+    setError("");
+    setMessage("");
+    setDetails({
+      versions: [],
+      jeeChapter: {
+        id: chapter.id, subject: chapter.subject, title: chapter.title,
+        count: chapter.count, loading: true, packs: [],
+      },
+    });
+    let historyUnavailable = false;
+    void Promise.all((chapter.library_packs ?? []).map(async (pack): Promise<JeePackGroup> => {
+      try {
+        return {
+          pack,
+          versions: await studentApi<Pack[]>("library/" + encodeURIComponent(pack.set_id) + "/versions"),
+        };
+      } catch {
+        historyUnavailable = true;
+        return { pack, versions: [pack] };
+      }
+    })).then((packs) => {
+      if (historyUnavailable) {
+        setError("Some pack history could not be loaded. The latest published packs are still available.");
+      }
+      setDetails((current) => current?.jeeChapter?.id === chapter.id
+        ? { ...current, jeeChapter: { ...current.jeeChapter, loading: false, packs } }
+        : current);
+    });
   }
 
   function toggleSaved(pack: Pack) {
     void act(async () => {
       await studentApi("collection/" + encodeURIComponent(pack.set_id), pack.saved ? "DELETE" : "PUT");
+      const saved = !pack.saved;
+      setArchive((current) => current && ({
+        ...current,
+        chapters: current.chapters.map((chapter) => ({
+          ...chapter,
+          library_packs: chapter.library_packs?.map((item) =>
+            item.set_id === pack.set_id ? { ...item, saved } : item),
+        })),
+      }));
+      setDetails((current) => current && ({
+        ...current,
+        versions: current.versions.map((item) => item.set_id === pack.set_id ? { ...item, saved } : item),
+        chapter: current.chapter?.set_id === pack.set_id ? { ...current.chapter, saved } : current.chapter,
+        jeeChapter: current.jeeChapter && {
+          ...current.jeeChapter,
+          packs: current.jeeChapter.packs.map((group) => group.pack.set_id === pack.set_id
+            ? { ...group, pack: { ...group.pack, saved }, versions: group.versions.map((version) => ({ ...version, saved })) }
+            : group),
+        },
+      }));
     }, pack.saved ? "Removed from My Library." : "Added to My Library.");
   }
 
@@ -373,9 +436,12 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
         <QuestionBankPanel
           headingId="library-archive-title"
           title="JEE Main previous-year questions"
-          summary={`${questionCountLabel(archive.total)} across ${chapterCountLabel(archive.chapters.length)} from MARKS. Choose a chapter to start practising.`}
+          summary={`${questionCountLabel(archive.total)} across ${chapterCountLabel(archive.chapters.length)} from MARKS. Choose a chapter to view its packs.`}
           matchCount={filtered ? chapters.length : undefined}
-          chapters={chapters.map((chapter) => ({ ...chapter, href: `/jee-main/${encodeURIComponent(chapter.id)}` }))}
+          chapters={chapters.map((chapter) => ({
+            ...chapter,
+            open: () => viewJeeChapter(chapter),
+          }))}
           expanded={showAllChapters}
           onToggle={() => setShowAllChapters(!showAllChapters)}
           action={<Link className="button primary" href="/jee-main">JEE Main question bank</Link>}
@@ -881,8 +947,68 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
             <dialog className="modal-card library-details-dialog" aria-labelledby="library-details-title"
               ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal(); }}
               onClose={() => setDetails(null)}>
-              <h2 id="library-details-title">Pack details</h2>
-              <div className="pack-versions-list">
+              <h2 id="library-details-title">{details.jeeChapter ? "JEE Main chapter details" : "Pack details"}</h2>
+              {details.jeeChapter && (
+                <>
+                  <h3>{details.jeeChapter.title}</h3>
+                  <p>{details.jeeChapter.subject} / {questionCountLabel(details.jeeChapter.count)}</p>
+                  {details.jeeChapter.loading && <p role="status">Loading published packs.</p>}
+                  {!details.jeeChapter.loading && details.jeeChapter.packs.length === 0 && (
+                    <div className="empty-state">
+                      <p>No published JEE pack is available for this chapter yet.</p>
+                      <Link className="button primary" href={"/jee-main/" + encodeURIComponent(details.jeeChapter.id)}>
+                        Browse chapter questions
+                      </Link>
+                    </div>
+                  )}
+                  {error && <p role="alert">{error}</p>}
+                  <div className="pack-versions-list">
+                    {details.jeeChapter.packs.map(({ pack, versions }) => {
+                      const selection = chosenMap.get(pack.set_id);
+                      const selected = Boolean(selection && selection.status !== "removed");
+                      const isAdding = addingId === pack.set_id;
+                      const cardError = cardErrors[pack.set_id];
+                      return (
+                        <article key={pack.set_id} className="version-item">
+                          <h3>{pack.title}</h3>
+                          <p>{pack.subject} / {pack.chapter} / {pack.question_count} questions</p>
+                          {pack.size_bytes > 0 && <p>Size: {Math.round(pack.size_bytes / 1024)} KB</p>}
+                          {versions.length > 1 && <details>
+                            <summary>Previous published versions ({versions.length - 1})</summary>
+                            <ul>{versions.slice(1).map((version) => (
+                              <li key={version.version}>{version.question_count} questions</li>
+                            ))}</ul>
+                          </details>}
+                          {cardError && <p role="alert">{cardError}</p>}
+                          <div className="modal-actions">
+                            {profileId && <Link
+                              href={"/web-practice/setup/" + profileId + "/" + encodeURIComponent(pack.set_id)}
+                              className="button primary btn-sm">
+                              Start browser practice
+                            </Link>}
+                            {selected ? (
+                              <Link className="button secondary btn-sm" href={"/practice/" + profileId}>
+                                Open Practice &amp; Downloads to send to Pi
+                              </Link>
+                            ) : (
+                              <button className="button secondary btn-sm" type="button"
+                                disabled={busy || !profileId || isAdding}
+                                onClick={() => void handleAdd(pack)}>
+                                {isAdding ? "Adding." : "Add to Practice"}
+                              </button>
+                            )}
+                            <button className="button secondary btn-sm" type="button" disabled={busy}
+                              onClick={() => toggleSaved(pack)}>
+                              {pack.saved ? "Remove from My Library" : "Add to My Library"}
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+              {!details.jeeChapter && <div className="pack-versions-list">
                 {details.versions.map((p) => (
                   <article key={p.version} className="version-item">
                     <h3>
@@ -906,7 +1032,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                     )}
                   </article>
                 ))}
-              </div>
+              </div>}
               {activeChapter && (
                 <>
                   {(error || cardErrors[activeChapter.set_id]) && (

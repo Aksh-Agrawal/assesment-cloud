@@ -10,8 +10,13 @@ from sqlalchemy import select
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.api.routes.student import DB, Student
-from backend.app.db.models import QuestionPack
-from backend.app.services.library import JEE_MAIN_INDEX_KEY, jee_main_catalog, latest_packs
+from backend.app.db.models import QuestionPack, SavedLibraryItem
+from backend.app.services.library import (
+    JEE_MAIN_INDEX_KEY,
+    jee_main_catalog,
+    latest_packs,
+    pack_view,
+)
 
 router = APIRouter(prefix="/api/v1/student/jee-main", tags=["JEE Main"])
 INDEX_KEY = JEE_MAIN_INDEX_KEY
@@ -33,14 +38,16 @@ def catalog(request: Request, session: DB, account: Student):
     published = list(session.scalars(
         latest_packs(account.id).where(QuestionPack.set_id.like('jee-main-pi-%'))
     ))
+    saved_set_ids = set(session.scalars(select(SavedLibraryItem.set_id).where(
+        SavedLibraryItem.account_id == account.id, SavedLibraryItem.status == "saved"
+    )))
     by_chapter = {}
     for pack in published:
         chapter_key = pack.set_id.removeprefix('jee-main-pi-')[:24]
         if not re.fullmatch(r'[a-f0-9]{24}', chapter_key):
             continue
         by_chapter.setdefault(chapter_key, []).append({
-            'set_id': pack.set_id, 'title': pack.title,
-            'question_count': pack.question_count,
+            **pack_view(pack), "saved": pack.set_id in saved_set_ids,
         })
     chapters = []
     for chapter in archive.get("chapters", []):

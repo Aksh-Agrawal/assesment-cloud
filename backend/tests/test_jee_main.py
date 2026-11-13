@@ -1,5 +1,8 @@
 import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
+from backend.app.api.routes import jee_main
 from backend.app.api.routes.jee_main import INDEX_KEY
 from backend.tests.test_student_identity import BASE, ORIGIN, register
 
@@ -52,3 +55,52 @@ def test_jee_main_filters_and_checks_without_exposing_answers(client):
     assert check(NUMERIC, "2.51").json()["correct"] is False
     assert check(NUMERIC, "NaN").status_code == 422
     assert check(OLD, "A").status_code == 404
+
+
+def test_jee_catalog_includes_published_pack_details_and_saved_state(monkeypatch):
+    set_id = "jee-main-pi-" + CHAPTER
+    pack = SimpleNamespace(
+        set_id=set_id, version=1, title="JEE Main - Laws of Motion",
+        subject="JEE Main Physics", chapter="Laws of Motion", question_count=12,
+        size_bytes=2048, sha256="a" * 64, published_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
+
+    class Query:
+        def where(self, *_args):
+            return self
+
+    class Session:
+        saved_ids = set()
+
+        def __init__(self):
+            self.calls = 0
+
+        def scalars(self, _query):
+            self.calls += 1
+            return iter([pack] if self.calls % 2 else self.saved_ids)
+
+    class Storage:
+        @staticmethod
+        def get(key):
+            assert key == INDEX_KEY
+            return json.dumps({"chapters": [{
+                "id": CHAPTER, "subject": "Physics", "title": "Laws of Motion",
+                "years": [2024], "count": 12,
+            }], "total": 12}).encode()
+
+    monkeypatch.setattr(jee_main, "latest_packs", lambda _account_id: Query())
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(storage=Storage())))
+    session = Session()
+    account = SimpleNamespace(id="student-1")
+
+    catalog = jee_main.catalog(request, session, account)
+    [item] = catalog["chapters"][0]["library_packs"]
+    assert item["set_id"] == set_id
+    assert item["title"] == "JEE Main - Laws of Motion"
+    assert item["version"] == 1 and item["question_count"] == 12
+    assert item["saved"] is False
+
+    session.saved_ids.add(set_id)
+    catalog = jee_main.catalog(request, session, account)
+    [saved_item] = catalog["chapters"][0]["library_packs"]
+    assert saved_item["saved"] is True

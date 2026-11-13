@@ -241,6 +241,76 @@ test("JEE Main labels unknown counts without presenting them as zero", async () 
   assert.doesNotMatch(h.text(view), /0 questions/);
 });
 
+test("JEE chapter opens shared pack details with practice, save, browser, and Pi paths", async () => {
+  const jeePack = {
+    ...pack, set_id: "jee-main-pi-" + "a".repeat(24), title: "JEE Main - Laws of Motion",
+    subject: "JEE Main Physics", chapter: "Laws of Motion", question_count: 12, saved: false,
+  };
+  const calls = [];
+  let selected = false;
+  let saved = false;
+  const h = harness(false, async (path, method, body) => {
+    calls.push({ path, method, body });
+    if (path === "profiles") return [{ ...profile, exam_context: "JEE Main" }];
+    if (path.startsWith("library?")) return { items: [], next_offset: null };
+    if (path === "jee-main") return { total: 12, chapters: [{
+      id: "a".repeat(24), subject: "Physics", title: "Laws of Motion", count: 12, years: [2024],
+      library_packs: [{ ...jeePack, saved }],
+    }] };
+    if (path.endsWith("/versions")) return [{ ...jeePack, saved }];
+    if (path.startsWith("collection/")) { saved = method === "PUT"; return { saved }; }
+    if (path === "profiles/p1/library" && method === "POST") {
+      selected = true;
+      return { id: "selection-jee", set_id: jeePack.set_id, status: "active", pack: jeePack, deliveries: [] };
+    }
+    if (path === "profiles/p1/library") return selected
+      ? [{ id: "selection-jee", set_id: jeePack.set_id, status: "active", pack: jeePack, deliveries: [] }]
+      : [];
+    if (path.endsWith("/links")) return [];
+    return [];
+  });
+  let tree = await h.flush();
+  const chapterButton = h.nodes(tree).find((node) => node?.type === "button" && h.text(node).includes("Laws of Motion"));
+  assert.ok(chapterButton);
+  assert.equal(h.nodes(tree).some((node) => node?.props?.href === "/jee-main/" + "a".repeat(24)), false);
+  chapterButton.props.onClick();
+  tree = await h.flush();
+  assert.match(h.text(tree), /JEE Main chapter details/);
+  assert.match(h.text(tree), /JEE Main - Laws of Motion/);
+  assert.ok(h.nodes(tree).some((node) => node?.props?.href === "/web-practice/setup/p1/" + encodeURIComponent(jeePack.set_id)));
+  assert.ok(button(h, tree, "Add to Practice"));
+  button(h, tree, "Add to Practice").props.onClick();
+  tree = await h.flush();
+  assert.ok(calls.some((call) => call.path === "profiles/p1/library" && call.method === "POST" && call.body.set_id === jeePack.set_id));
+  assert.ok(h.text(tree).includes("Open Practice & Downloads to send to Pi"));
+  assert.ok(h.nodes(tree).some((node) => node?.props?.href === "/practice/p1"));
+  button(h, tree, "Add to My Library").props.onClick();
+  tree = await h.flush();
+  assert.ok(calls.some((call) => call.path === "collection/" + encodeURIComponent(jeePack.set_id) && call.method === "PUT"));
+  assert.ok(button(h, tree, "Remove from My Library"));
+});
+
+test("an unpublished JEE chapter offers question browsing without fake pack actions", async () => {
+  const chapterId = "b".repeat(24);
+  const h = harness(false, async (path) => {
+    if (path === "profiles") return [{ ...profile, exam_context: "JEE Main" }];
+    if (path.startsWith("library?")) return { items: [], next_offset: null };
+    if (path === "jee-main") return { total: null, chapters: [{
+      id: chapterId, subject: "Physics", title: "Electromagnetic Induction", count: null, years: [2024],
+      library_packs: [],
+    }] };
+    return [];
+  });
+  let tree = await h.flush();
+  h.nodes(tree).find((node) => node?.type === "button" && h.text(node).includes("Electromagnetic Induction")).props.onClick();
+  tree = await h.flush();
+  assert.match(h.text(tree), /No published JEE pack is available for this chapter yet/);
+  assert.ok(h.nodes(tree).some((node) => node?.props?.href === "/jee-main/" + chapterId));
+  assert.equal(button(h, tree, "Add to Practice"), undefined);
+  assert.equal(button(h, tree, "Add to My Library"), undefined);
+  assert.equal(button(h, tree, "Send to Pi"), undefined);
+});
+
 test("IAT profiles open the compact IAT panel and can find both exam banks in General", async () => {
   const h = harness(false, async (path) => {
     if (path === "profiles") return [{ ...profile, exam_context: "IAT" }];

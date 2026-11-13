@@ -4,7 +4,7 @@ import Link from "next/link";
 import katex from "katex";
 import sanitizeHtml from "sanitize-html";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { studentApi } from "@/lib/student-api";
+import { studentApi, type Pack } from "@/lib/student-api";
 
 export type JeeMainChapter = {
   id: string;
@@ -12,7 +12,7 @@ export type JeeMainChapter = {
   title: string;
   count: number | null;
   years: number[];
-  library_packs?: { set_id: string; title: string; question_count: number }[];
+  library_packs?: Pack[];
 };
 export type JeeMainCatalog = { chapters: JeeMainChapter[]; total: number | null; min_year?: number };
 type QuestionPage = {

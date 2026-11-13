@@ -71,8 +71,10 @@ test("practice counts use answer and review semantics", () => {
   assert.deepEqual(domain.progressCounts(state), { answered: 1, unanswered: 1, marked: 1 });
   assert.equal(domain.displayDuration(65000), "1m 5s");
 });
-test("answer selection autosaves pending confidence and then exact confidence", async () => {
-  let draft = empty(); const calls = [];
+test("JEE browser practice autosaves Not Sure confidence to the existing attempt", async () => {
+  let draft = empty();
+  draft.set_id = "jee-main-pi-" + "a".repeat(24);
+  const calls = [];
   const h = harness("../components/browser-practice.tsx", { route: ["attempt"] }, async (path, method, body) => {
     calls.push({ path, method, body });
     if (method === "PATCH") draft = { ...draft, revision: draft.revision + 1, progress: body.progress };
@@ -83,9 +85,10 @@ test("answer selection autosaves pending confidence and then exact confidence", 
   tree = await h.flush();
   assert.equal(calls.at(-1).body.progress.phase, "confidence");
   assert.equal(calls.at(-1).body.progress.responses[0].confidence, "unrated");
-  button(h, tree, "Sure").props.onClick();
+  button(h, tree, "Not Sure").props.onClick();
   tree = await h.flush();
-  assert.equal(draft.progress.responses[0].confidence, "sure");
+  assert.equal(draft.progress.responses[0].confidence, "not_sure");
+  assert.equal(calls.at(-1).body.progress.responses[0].confidence, "not_sure");
   assert.ok(h.text(tree).includes("Progress saved"));
   button(h, tree, "Mark for review").props.onClick();
   tree = await h.flush();
