@@ -19,7 +19,8 @@ from shared.validator import validate_pack_bytes
 
 
 def load(session, storage, root):
-    paths = sorted(root.glob("jee-main-pi-*.json"))
+    paths = sorted(path for path in root.glob("jee-main-pi-*.json")
+                   if path.name != "jee-main-pi-publication.json")
     if not paths:
         raise ValueError("No JEE Main chapter packs found")
     prepared = []
