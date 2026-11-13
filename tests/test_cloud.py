@@ -300,6 +300,7 @@ def test_signed_software_release(client, auth_headers):
             "created_at": "2026-10-27T00:00:00Z",
             "min_supported_version": "0.1.0",
             "required_db_schema": 1,
+            "notes": "Test release",
         },
         "artifact": {
             "filename": "assessment-1.2.0.tar.gz",
