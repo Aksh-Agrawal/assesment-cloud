@@ -29,10 +29,11 @@ type BankChapter = {
   id: string;
   subject: string;
   title: string;
-  count: number;
+  count: number | null;
 } & ({ href: string } | { open: () => void });
 
-function questionCountLabel(count: number) {
+function questionCountLabel(count: number | null) {
+  if (count === null) return "Question count unavailable";
   return `${count.toLocaleString()} question${count === 1 ? "" : "s"}`;
 }
 

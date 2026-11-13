@@ -202,9 +202,43 @@ test("JEE Main archive chapters appear when the published practice pack list is 
   });
   const view = await h.flush();
   assert.match(h.text(view), /JEE Main previous-year questions/);
-  assert.match(h.text(view), /Laws of Motion/);
+  assert.match(h.text(view), /208 questions across 1 chapter/);
+  assert.match(h.text(view), /Laws of Motion 208 questions/);
   assert.ok(h.nodes(view).some((node) => node.props?.href === "/jee-main/physics-chapter"));
   assert.doesNotMatch(h.text(view), /no practice sets available|Previous page|Next page/i);
+});
+
+test("JEE Main preserves confirmed zero counts and keeps the chapter navigable", async () => {
+  const h = harness(false, async (path) => {
+    if (path === "profiles") return [{ ...profile, exam_context: "JEE Main" }];
+    if (path.startsWith("library?")) return { items: [], next_offset: null };
+    if (path === "jee-main") return {
+      total: 0,
+      chapters: [{ id: "empty-chapter", subject: "Physics", title: "No eligible questions", count: 0 }],
+    };
+    return [];
+  });
+  const view = await h.flush();
+  assert.match(h.text(view), /0 questions across 1 chapter/);
+  assert.match(h.text(view), /No eligible questions 0 questions/);
+  assert.ok(h.nodes(view).some((node) => node.props?.href === "/jee-main/empty-chapter"));
+});
+
+test("JEE Main labels unknown counts without presenting them as zero", async () => {
+  const h = harness(false, async (path) => {
+    if (path === "profiles") return [{ ...profile, exam_context: "JEE Main" }];
+    if (path.startsWith("library?")) return { items: [], next_offset: null };
+    if (path === "jee-main") return {
+      total: null,
+      chapters: [{ id: "unknown-chapter", subject: "Chemistry", title: "Filtered historical index", count: null }],
+    };
+    return [];
+  });
+  const view = await h.flush();
+  assert.match(h.text(view), /Question count unavailable across 1 chapter/);
+  assert.match(h.text(view), /Filtered historical index Question count unavailable/);
+  assert.ok(h.nodes(view).some((node) => node.props?.href === "/jee-main/unknown-chapter"));
+  assert.doesNotMatch(h.text(view), /0 questions/);
 });
 
 test("IAT profiles open the compact IAT panel and can find both exam banks in General", async () => {

@@ -6,8 +6,15 @@ import sanitizeHtml from "sanitize-html";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { studentApi } from "@/lib/student-api";
 
-type Chapter = { id: string; subject: string; title: string; count: number | null; years: number[]; library_packs?: { set_id: string; title: string; question_count: number }[] };
-export type JeeMainCatalog = { chapters: Chapter[]; total: number | null; min_year?: number };
+export type JeeMainChapter = {
+  id: string;
+  subject: string;
+  title: string;
+  count: number | null;
+  years: number[];
+  library_packs?: { set_id: string; title: string; question_count: number }[];
+};
+export type JeeMainCatalog = { chapters: JeeMainChapter[]; total: number | null; min_year?: number };
 type QuestionPage = {
   total: number;
   question: {
@@ -179,7 +186,9 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
       <Link href={libraryHref}>Back to Library</Link>
       <h1 id="jee-main-title">JEE Main</h1>
       <p>Practise previous-year questions from MARKS, one at a time.</p>
-      {catalog && catalog.total !== null && catalog.total > 0 && <p>{catalog.total.toLocaleString()} questions across {catalog.chapters.length} chapters</p>}
+      {catalog && <p>{catalog.total === null
+        ? `Question total unavailable across ${catalog.chapters.length} chapters`
+        : `${catalog.total.toLocaleString()} questions across ${catalog.chapters.length} chapters`}</p>}
       {loadError && <div>
         <p role="alert">{loadError}</p>
         <button className="button" type="button" onClick={() => { setLoadError(""); setRetry(retry + 1); }}>Try again</button>
