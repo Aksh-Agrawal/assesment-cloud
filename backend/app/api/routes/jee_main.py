@@ -29,17 +29,22 @@ class AnswerInput(BaseModel):
 def catalog(request: Request, _account: Student):
     archive = jee_main_catalog(request.app.state.storage)
     chapters = []
-    has_legacy_years = False
     for chapter in archive.get("chapters", []):
         original_years = chapter.get("years", [])
         years = [year for year in original_years if year >= MIN_JEE_YEAR]
         if original_years and not years:
             continue
-        has_legacy_years |= len(years) != len(original_years)
-        chapters.append({**chapter, "years": years})
-    # Older archives have only aggregate counts, not per-year counts. Never
-    # advertise an inaccurate total until a filtered index is republished.
-    total = 0 if has_legacy_years else archive.get("total", 0)
+        by_year = chapter.get("year_counts")
+        if isinstance(by_year, dict):
+            count = sum(int(count) for year, count in by_year.items() if int(year) >= MIN_JEE_YEAR)
+        else:
+            count = chapter.get("count") if len(years) == len(original_years) else None
+        chapters.append({**chapter, "years": years, "count": count})
+    # Older archives may have only aggregate counts, without per-year counts.
+    # Return unknown instead of falsely reporting zero questions.
+    total = (sum(chapter["count"] for chapter in chapters)
+             if all(isinstance(chapter.get("count"), int) for chapter in chapters)
+             else None)
     return {**archive, "chapters": chapters, "total": total, "min_year": MIN_JEE_YEAR}
 
 
