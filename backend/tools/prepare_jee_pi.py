@@ -179,7 +179,8 @@ def pack_groups(chapter, rows, topic_map, *, max_pack_size):
     missing = []
     for row in rows:
         topic = topic_map.get(row["id"]) or row.get("topic") or row.get("concept")
-        if not isinstance(topic, str) or not topic.strip():
+        if (not isinstance(topic, str) or not topic.strip()
+                or topic.strip().casefold() == chapter["title"].strip().casefold()):
             missing.append(row["id"])
             continue
         topics.setdefault(topic.strip(), []).append(row)
@@ -232,6 +233,8 @@ def prepare(source, cache, output, *, only=None, version=1, topic_map=None,
         if only and chapter["id"] != only:
             continue
         source_rows = json.loads((source / f"jee-main-{chapter['id']}.json").read_bytes())
+        if any(not isinstance(row.get("year"), int) for row in source_rows):
+            raise ValueError(f"Unverified question year in {chapter['title']}")
         rows = [row for row in source_rows
                 if isinstance(row.get("year"), int) and row["year"] >= MIN_JEE_YEAR]
         if not rows:
