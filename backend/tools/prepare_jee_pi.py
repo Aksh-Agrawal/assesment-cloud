@@ -227,6 +227,7 @@ def prepare(source, cache, output, *, only=None, version=1, topic_map=None,
     missing_figures = set()
     total = 0
     generated = 0
+    publication = []
     for chapter in manifest["chapters"]:
         if only and chapter["id"] != only:
             continue
@@ -281,6 +282,12 @@ def prepare(source, cache, output, *, only=None, version=1, topic_map=None,
             raw = json.dumps(document, ensure_ascii=False, allow_nan=False).encode()
             validate_pack_bytes(raw)
             (output / (identity + ".json")).write_bytes(raw)
+            publication.append({
+                "set_id": identity, "sha256": sha256(raw).hexdigest(),
+                "question_count": len(items),
+                "years": sorted({row["year"] for row in group}),
+                "topic_labels": sorted({item["topic"] for item in items}),
+            })
             total += len(items)
             generated += 1
             print(f"{chapter['title']} / {label}: {len(items)} questions", flush=True)
@@ -290,6 +297,10 @@ def prepare(source, cache, output, *, only=None, version=1, topic_map=None,
             f"{len(missing_figures)} figure assets missing; do not publish placeholder figures. "
             "Restore licensed cached images and re-run preparation."
         )
+    (output / "jee-main-pi-publication.json").write_text(json.dumps({
+        "min_year": MIN_JEE_YEAR, "total_questions": total,
+        "pack_count": generated, "packs": publication,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Prepared {total} questions in {generated} packs (year >= {MIN_JEE_YEAR})")
     return total, len(missing_figures)
 
