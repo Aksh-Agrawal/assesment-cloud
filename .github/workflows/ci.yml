@@ -19,9 +19,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - run: pip install -r backend/requirements.lock && pip install -e . --no-deps && pip install pytest ruff PySide6==6.12.0
+      - run: pip install -r backend/requirements.lock && pip install -e . --no-deps && pip install pytest ruff
       - run: ruff check backend shared schemas tests
-      - name: Install PostgreSQL 17 clients and Qt runtime libraries
+      - name: Install PostgreSQL 17 clients
         run: |
           . /etc/os-release
           sudo curl --fail --silent --show-error --location \
@@ -30,7 +30,7 @@ jobs:
           echo "deb [signed-by=/usr/share/keyrings/ci-postgresql.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/ci-postgresql.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client-17 libegl1 libgl1 libxkbcommon0
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
       - run: pytest -q
         env:
           PG_BIN: /usr/lib/postgresql/17/bin

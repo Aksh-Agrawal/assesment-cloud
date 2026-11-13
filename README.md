@@ -1,6 +1,6 @@
 # Assessment Cloud (`assasement-cloud`)
 
-Cloud half of the offline assessment product: migrated FastAPI server, PostgreSQL/Alembic, private object storage, and a Next.js administration portal. The device checkout is separate and is never a runtime dependency.
+Cloud half of the offline assessment product: FastAPI, PostgreSQL/Alembic, private object storage, and a Next.js student and institute portal. The device checkout is separate and is never a runtime dependency.
 
 ## Run locally
 
