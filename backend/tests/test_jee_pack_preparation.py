@@ -1,6 +1,7 @@
 """Year gating, concept grouping and publication preflight for JEE Main packs."""
 
 import json
+from hashlib import sha256
 
 import pytest
 
@@ -86,3 +87,86 @@ def test_preparation_requires_empty_destination(tmp_path):
     (output / "jee-main-pi-old.json").write_text("{}")
     with pytest.raises(ValueError, match="empty directory"):
         prepare(bank, cache, output)
+
+
+def test_chapter_practice_balances_without_concept_labels(tmp_path):
+    bank = tmp_path / "bank"
+    bank.mkdir()
+    (bank / "jee-main-index.json").write_text(json.dumps({"chapters": [CHAPTER]}))
+    numeric = source_question(204, 2024)
+    numeric.update(kind="numeric", options=[], answer="2.50")
+    rows = [source_question(i, 2024) for i in range(204)] + [numeric, source_question(205, 2017)]
+    (bank / f"jee-main-{CHAPTER['id']}.json").write_text(json.dumps(rows))
+    output = tmp_path / "output"
+    assert prepare(bank, tmp_path / "cache", output, chapter_practice=True,
+                   max_pack_size=25) == (205, 0)
+    assert inspect(output) == {"packs": 9, "questions": 205, "figures": 0}
+    manifest = json.loads((output / "jee-main-pi-publication.json").read_bytes())
+    assert sorted(entry["question_count"] for entry in manifest["packs"]) == [22] * 2 + [23] * 7
+    assert all("-practice-" in entry["set_id"] for entry in manifest["packs"])
+    last = json.loads((output / f"{manifest['packs'][-1]['set_id']}.json").read_bytes())
+    assert last["questions"][-1]["correct_key"] == "2.50"
+
+
+def test_quarantines_invalid_duplicate_and_missing_figure_rows(tmp_path):
+    bank = tmp_path / "bank"
+    bank.mkdir()
+    (bank / "jee-main-index.json").write_text(json.dumps({"chapters": [CHAPTER]}))
+    figure = source_question(1, 2024)
+    figure["prompt"] += '<img src="https://cdn.quizrr.in/missing.png">'
+    unknown = source_question(2, None)
+    duplicate = source_question(3, 2024)
+    rows = [figure, unknown, duplicate, duplicate, source_question(4, 2024)]
+    (bank / f"jee-main-{CHAPTER['id']}.json").write_text(json.dumps(rows))
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match="4 rows quarantined"):
+        prepare(bank, tmp_path / "cache", output, chapter_practice=True)
+    inventory = json.loads((output / "jee-archive-inventory.json").read_bytes())
+    assert inventory["chapters"][0]["packable"] == 1
+    assert inventory["chapters"][0]["eligible"] == 4
+    assert inventory["chapters"][0]["unknown_year"] == 1
+    assert len(inventory["missing_figure_hashes"]) == 1
+    assert {entry["reason"] for entry in inventory["quarantined"]} == {
+        "unknown_year", "duplicate_question_id", "missing_figure",
+    }
+    manifest = json.loads((output / "jee-main-pi-publication.json").read_bytes())
+    assert manifest["publication_ready"] is False
+    assert inspect(output) == {"packs": 1, "questions": 1, "figures": 0}
+
+
+def test_approved_figure_exclusion_is_tied_to_inventory_and_absent_from_packs(tmp_path):
+    bank = tmp_path / "bank"
+    bank.mkdir()
+    (bank / "jee-main-index.json").write_text(json.dumps({"chapters": [CHAPTER]}))
+    missing = source_question(1, 2024)
+    missing["solution"] += '<img src="https://cdn.quizrr.in/missing.png">'
+    included = source_question(2, 2024)
+    (bank / f"jee-main-{CHAPTER['id']}.json").write_text(json.dumps([missing, included]))
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match="1 rows quarantined"):
+        prepare(bank, tmp_path / "cache", output, chapter_practice=True)
+
+    inventory_path = output / "jee-archive-inventory.json"
+    inventory_bytes = inventory_path.read_bytes()
+    manifest_path = output / "jee-main-pi-publication.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["quarantine_approval"] = {
+        "question_ids": [missing["id"]],
+        "inventory_sha256": sha256(inventory_bytes).hexdigest(),
+    }
+    manifest_path.write_text(json.dumps(manifest))
+    assert inspect(output) == {"packs": 1, "questions": 1, "figures": 0}
+
+    inventory_path.write_bytes(inventory_bytes + b"\n")
+    with pytest.raises(ValueError, match="does not match the archive inventory"):
+        inspect(output)
+    inventory = json.loads(inventory_bytes)
+    inventory["quarantined"][0]["question_id"] = included["id"]
+    inventory_path.write_text(json.dumps(inventory))
+    manifest["quarantine_approval"].update(
+        question_ids=[included["id"]],
+        inventory_sha256=sha256(inventory_path.read_bytes()).hexdigest(),
+    )
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="present in a release pack"):
+        inspect(output)

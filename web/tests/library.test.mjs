@@ -80,6 +80,7 @@ function mock() {
   return { calls, api: async (path, method, body) => {
     calls.push({ path, method, body });
     if (path === "profiles") return [profile];
+    if (path === "jee-main") return { total: 0, chapters: [] };
     if (path.startsWith("library?")) {
       const empty = path.includes("category=iat") || (path.includes("saved=true") && !saved);
       return { items: empty ? [] : [{ ...pack, saved }], next_offset: null };
@@ -182,7 +183,8 @@ test("saved collection removes and re-adds independently of Practice", async () 
   assert.ok(h.text(tree).includes("Cell"));
   button(h, tree, "Remove from My Library").props.onClick();
   tree = await h.flush();
-  assert.ok(!h.text(tree).includes("Cell"));
+  assert.equal(button(h, tree, "Remove from My Library"), undefined);
+  assert.equal(button(h, tree, "View details"), undefined);
   button(h, tree, "General").props.onClick();
   tree = await h.flush();
   assert.ok(h.text(tree).includes("Cell"));
@@ -200,10 +202,12 @@ test("JEE Main archive chapters appear when the published practice pack list is 
     };
     return [];
   });
-  const view = await h.flush();
+  let view = await h.flush();
   assert.match(h.text(view), /JEE Main previous-year questions/);
   assert.match(h.text(view), /208 questions across 1 chapter/);
   assert.match(h.text(view), /Laws of Motion 208 questions/);
+  h.nodes(view).find((node) => node?.type === "button" && h.text(node).includes("Laws of Motion")).props.onClick();
+  view = await h.flush();
   assert.ok(h.nodes(view).some((node) => node.props?.href === "/jee-main/physics-chapter"));
   assert.doesNotMatch(h.text(view), /no practice sets available|Previous page|Next page/i);
 });
@@ -218,9 +222,11 @@ test("JEE Main preserves confirmed zero counts and keeps the chapter navigable",
     };
     return [];
   });
-  const view = await h.flush();
+  let view = await h.flush();
   assert.match(h.text(view), /0 questions across 1 chapter/);
   assert.match(h.text(view), /No eligible questions 0 questions/);
+  h.nodes(view).find((node) => node?.type === "button" && h.text(node).includes("No eligible questions")).props.onClick();
+  view = await h.flush();
   assert.ok(h.nodes(view).some((node) => node.props?.href === "/jee-main/empty-chapter"));
 });
 
@@ -234,9 +240,11 @@ test("JEE Main labels unknown counts without presenting them as zero", async () 
     };
     return [];
   });
-  const view = await h.flush();
+  let view = await h.flush();
   assert.match(h.text(view), /Question count unavailable across 1 chapter/);
   assert.match(h.text(view), /Filtered historical index Question count unavailable/);
+  h.nodes(view).find((node) => node?.type === "button" && h.text(node).includes("Filtered historical index")).props.onClick();
+  view = await h.flush();
   assert.ok(h.nodes(view).some((node) => node.props?.href === "/jee-main/unknown-chapter"));
   assert.doesNotMatch(h.text(view), /0 questions/);
 });

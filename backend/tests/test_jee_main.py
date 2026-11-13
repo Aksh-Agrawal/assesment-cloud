@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -80,13 +81,23 @@ def test_jee_catalog_includes_published_pack_details_and_saved_state(monkeypatch
             return iter([pack] if self.calls % 2 else self.saved_ids)
 
     class Storage:
+        question_reads = 0
+
         @staticmethod
         def get(key):
-            assert key == INDEX_KEY
-            return json.dumps({"chapters": [{
-                "id": CHAPTER, "subject": "Physics", "title": "Laws of Motion",
-                "years": [2024], "count": 12,
-            }], "total": 12}).encode()
+            if key == INDEX_KEY:
+                return json.dumps({"chapters": [{
+                    "id": CHAPTER, "subject": "Physics", "title": "Laws of Motion",
+                    "years": [2017, 2018, 2024], "count": 3,
+                }], "total": None}).encode()
+            if key == jee_main.VERIFIED_COUNTS_KEY:
+                raise FileNotFoundError(key)
+            if key == f"jee-main-{CHAPTER}.json":
+                Storage.question_reads += 1
+                return json.dumps([
+                    {"year": 2017}, {"year": 2018}, {"year": 2024},
+                ]).encode()
+            raise AssertionError(f"Unexpected archive read: {key}")
 
     monkeypatch.setattr(jee_main, "latest_packs", lambda _account_id: Query())
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(storage=Storage())))
@@ -95,6 +106,9 @@ def test_jee_catalog_includes_published_pack_details_and_saved_state(monkeypatch
 
     catalog = jee_main.catalog(request, session, account)
     [item] = catalog["chapters"][0]["library_packs"]
+    assert catalog["chapters"][0]["years"] == [2018, 2024]
+    assert catalog["chapters"][0]["count"] == 2
+    assert catalog["total"] == 2
     assert item["set_id"] == set_id
     assert item["title"] == "JEE Main - Laws of Motion"
     assert item["version"] == 1 and item["question_count"] == 12
@@ -104,3 +118,68 @@ def test_jee_catalog_includes_published_pack_details_and_saved_state(monkeypatch
     catalog = jee_main.catalog(request, session, account)
     [saved_item] = catalog["chapters"][0]["library_packs"]
     assert saved_item["saved"] is True
+    assert Storage.question_reads == 1
+
+
+def test_jee_catalog_distinguishes_empty_chapters_from_unknown_counts(monkeypatch):
+    unknown_chapter = "b" * 24
+
+    class Query:
+        def where(self, *_args):
+            return self
+
+    class Session:
+        def scalars(self, _query):
+            return iter(())
+
+    class Storage:
+        def get(self, key):
+            if key == INDEX_KEY:
+                return json.dumps({"chapters": [
+                    {"id": CHAPTER, "subject": "Physics", "title": "Empty",
+                     "years": [2018]},
+                    {"id": unknown_chapter, "subject": "Chemistry", "title": "Unknown",
+                     "years": [2018]},
+                ]}).encode()
+            if key == f"jee-main-{CHAPTER}.json":
+                return b"[]"
+            if key in (f"jee-main-{unknown_chapter}.json", jee_main.VERIFIED_COUNTS_KEY):
+                raise FileNotFoundError(key)
+            raise AssertionError(f"Unexpected archive read: {key}")
+
+    monkeypatch.setattr(jee_main, "latest_packs", lambda _account_id: Query())
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(storage=Storage())))
+    account = SimpleNamespace(id="student-1")
+
+    catalog = jee_main.catalog(request, Session(), account)
+
+    assert [chapter["count"] for chapter in catalog["chapters"]] == [0, None]
+    assert catalog["total"] is None
+
+
+def test_catalog_uses_verified_year_counts_from_matching_index(monkeypatch):
+    chapters = [{"id": CHAPTER, "subject": "Physics", "title": "Motion",
+                 "years": [2017, 2018], "count": 12}]
+    fingerprint = hashlib.sha256(json.dumps(
+        chapters, sort_keys=True, separators=(",", ":"),
+    ).encode()).hexdigest()
+
+    class Storage:
+        def get(self, key):
+            if key == INDEX_KEY:
+                return json.dumps({"chapters": chapters}).encode()
+            if key == jee_main.VERIFIED_COUNTS_KEY:
+                return json.dumps({
+                    "source_chapters_sha256": fingerprint,
+                    "chapters": {CHAPTER: {"2017": 8, "2018": 4}},
+                }).encode()
+            raise AssertionError(f"Unexpected archive read: {key}")
+
+    monkeypatch.setattr(jee_main, "latest_packs", lambda _account: SimpleNamespace(
+        where=lambda *_args: None,
+    ))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(storage=Storage())))
+    session = SimpleNamespace(scalars=lambda *_args: iter(()))
+    catalog = jee_main.catalog(request, session, SimpleNamespace(id="student-1"))
+    assert catalog["total"] == 4
+    assert catalog["chapters"][0]["count"] == 4

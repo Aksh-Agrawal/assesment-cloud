@@ -33,10 +33,14 @@ def inspect(root: Path):
     counts = 0
     refs = set()
     question_ids = set()
+    set_ids = set()
     for entry in entries:
         set_id = entry["set_id"]
         if not set_id.startswith("jee-main-pi-"):
             raise ValueError("Unexpected prepared JEE pack ID")
+        if set_id in set_ids:
+            raise ValueError(f"Repeated pack in manifest: {set_id}")
+        set_ids.add(set_id)
         raw = (root / (set_id + ".json")).read_bytes()
         if sha256(raw).hexdigest() != entry["sha256"]:
             raise ValueError(f"Manifest checksum differs for {set_id}")
@@ -45,6 +49,10 @@ def inspect(root: Path):
             raise ValueError(f"Invalid JEE pack identity/schema: {set_id}")
         if entry["question_count"] != len(pack.question_set.questions):
             raise ValueError(f"Question count mismatch: {set_id}")
+        if not 1 <= entry["question_count"] <= 25:
+            raise ValueError(f"Pack size must be 1–25 questions: {set_id}")
+        if entry.get("size_bytes", len(raw)) != len(raw):
+            raise ValueError(f"Download size mismatch: {set_id}")
         if not entry["years"] or min(entry["years"]) < 2018:
             raise ValueError(f"Pre-2018 or unproven JEE content: {set_id}")
         actual_topics = {question.topic for question in pack.question_set.questions}
@@ -72,7 +80,40 @@ def inspect(root: Path):
             raise ValueError(f"Damaged figure asset: {ref}")
     if counts != manifest.get("total_questions") or len(entries) != manifest.get("pack_count"):
         raise ValueError("Manifest total mismatch")
+    approved = approved_exclusions(root, manifest)
+    if question_ids & approved:
+        raise ValueError("An approved exclusion is present in a release pack")
     return {"packs": len(entries), "questions": counts, "figures": len(refs)}
+
+
+def approved_exclusions(root: Path, manifest: dict) -> set[str]:
+    approval = manifest.get("quarantine_approval")
+    if approval is None:
+        return set()
+    if not isinstance(approval, dict):
+        raise ValueError("Invalid quarantine approval")
+    ids = approval.get("question_ids")
+    if (not isinstance(ids, list) or not ids
+            or any(not isinstance(value, str) or not value for value in ids)
+            or len(set(ids)) != len(ids)):
+        raise ValueError("Quarantine approval must list distinct question IDs")
+    inventory_bytes = (root / "jee-archive-inventory.json").read_bytes()
+    if sha256(inventory_bytes).hexdigest() != approval.get("inventory_sha256"):
+        raise ValueError("Quarantine approval does not match the archive inventory")
+    inventory = json.loads(inventory_bytes)
+    rows = inventory["quarantined"]
+    chapters = inventory["chapters"]
+    if (inventory.get("chapter_scope") is not None or inventory.get("min_year") != 2018
+            or not chapters or any(chapter["unknown_year"] for chapter in chapters)
+            or len(ids) != len(rows) or len(ids) != manifest.get("quarantined_rows")
+            or set(ids) != {row["question_id"] for row in rows}
+            or any(row["reason"] != "missing_figure" for row in rows)
+            or sum(chapter["quarantined"] for chapter in chapters) != len(ids)
+            or sum(chapter["packable"] for chapter in chapters) != manifest["total_questions"]
+            or sum(chapter["eligible"] for chapter in chapters)
+            != manifest["total_questions"] + len(ids)):
+        raise ValueError("Quarantine approval must cover every excluded missing-figure question")
+    return set(ids)
 
 
 def main():
@@ -85,10 +126,20 @@ def main():
     args = parser.parse_args()
 
     summary = inspect(args.prepared)
+    manifest = json.loads((args.prepared / "jee-main-pi-publication.json").read_bytes())
+    ready = (manifest.get("publication_ready") is not False
+             and manifest.get("archive_complete") is not False
+             and (not manifest.get("quarantined_rows", 0)
+                  or bool(approved_exclusions(args.prepared, manifest))))
     print(f"Preflight passed: {summary}. Original JEE archive is unchanged.")
     if not args.apply:
+        if not ready:
+            print("Review only. Incomplete or quarantined archive rows block production publication.")
         print("Dry run only. No database or Supabase Storage changes.")
         return
+
+    if not ready:
+        raise SystemExit("Publishing blocked: finish preparation and resolve quarantined archive rows.")
 
     if not args.rights_confirmed:
         raise SystemExit("Publishing blocked: confirm rights to redistribute questions and figures.")

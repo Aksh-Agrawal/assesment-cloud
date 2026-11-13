@@ -11,7 +11,7 @@
 
 ## How the new Library route works
 
-`backend.tools.prepare_jee_pi` converts eligible JEE archive rows to **versioned canonical schema-v2 packs**, retaining their stable question IDs and existing official marking. For chapters with more than 20 eligible questions, the tool groups by verified topic/concept, targeting 15 questions per pack. If labels are missing for such chapters, preparation **fails** rather than inventing topics.
+`backend.tools.prepare_jee_pi` converts eligible JEE archive rows to versioned schema-v2 packs. Use `--chapter-practice --max-pack-size 25` to create balanced chapter practice sets while retaining any existing question topics. The original topic mode still requires verified labels for larger chapters. Preparation writes an inventory, a count file tied to the source index, and a pack manifest. Missing figures and invalid or duplicate eligible rows are listed for review and block production publication.
 
 The existing `backend.tools.publish_jee_pi.load()` registers canonical packs in `QuestionSet`, `QuestionPack`, and `ContentVersion` and enables `StudentLibraryPublication`. After authorized publication, those packs use the existing student Library → Add to Practice → Send to Pi delivery contract. No new student/device API is required.
 
@@ -24,8 +24,15 @@ Use a trusted operator workstation with the backend environment, a verified auth
 ```sh
 # 1. Read-only: export current private Supabase archive
 python -m backend.tools.download_jee_archive /secure/work/jee-archive
+# If interrupted, append --resume to continue against the same source index.
 
-# 2. Export concept-review worksheet for chapters with >20 eligible questions
+# Chapter practice sets. Omit --fetch-figures if the figure cache is already complete.
+python -m backend.tools.prepare_jee_pi \
+  /secure/work/jee-archive /secure/work/authorized-figure-cache \
+  /secure/work/jee-chapter-practice --chapter-practice --max-pack-size 25 --fetch-figures
+python -m backend.tools.publish_jee_pi_cloud /secure/work/jee-chapter-practice
+
+# Optional topic mode: export a concept-review worksheet for chapters with >20 eligible questions
 python -m backend.tools.export_jee_topic_review \
   --bank /secure/work/jee-archive --csv /secure/work/jee-topics.csv
 
@@ -44,7 +51,7 @@ python -m backend.tools.prepare_jee_pi \
 python -m backend.tools.publish_jee_pi_cloud /secure/work/jee-prepared
 ```
 
-**Do not publish until** the source/question/figure rights are confirmed, topic assignments have been reviewed, missing images are resolved, the filtered counts and pack versions are approved, and the target database has a verified backup.
+Before applying to production, review redistribution rights for questions, solutions, and figures, the pack manifest, the destination, and the verified backup. Review topic assignments when releasing concept-based packs. The chapter-practice manifest can be checked in a dry run even when rows are quarantined. A complete archive review can proceed with explicitly approved missing-figure exclusions when the release manifest records those question IDs in `quarantine_approval.question_ids` and pins the original inventory bytes in `quarantine_approval.inventory_sha256`. The approved IDs must match every quarantined row and be absent from the packs. Keep the original review output and record approval in a separate release directory. The generated `jee-main-verified-counts.json` is separate from the original archive index and can be placed in the private bucket during an approved release.
 
 When those conditions are satisfied, use the same trusted environment with production configuration and the explicit apply gate:
 
@@ -73,5 +80,6 @@ Current implementation includes tests for API year gating and local topic-pack p
 
 - IAT Library content and published attempt history are untouched.
 - Numeric questions require a device capable of pack schema v2; preserve schema negotiation and reject incompatible devices rather than silently mis-rendering.
+- Update the device software before delivering numerical packs. Older device builds can advertise schema v2 for solution figures while still accepting only multiple-choice answers.
 - Source question labels are accepted only from existing metadata or a reviewed concept map; never auto-classify an unlabeled question with a guessed concept.
 - Existing catalog JSON archives are immutable source materials, not normal Library packs. Publishing is the separate, controlled step that makes them downloadable.
