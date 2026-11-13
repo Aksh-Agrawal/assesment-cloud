@@ -3,15 +3,76 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import type { HistoryAttempt } from "@/lib/practice";
+import styles from "./institute-analytics.module.css";
 type Institute = { id: string; name: string; role: string };
 type Member = { id: string; profile_name: string; exam_context: string; status: string };
 type Group = { id: string; name: string; members: string[] };
 type Assignment = { id: string; title: string; status: string };
 type Result = { profile_name: string; status: string; attempts: HistoryAttempt[] };
+type ConfidenceCounts = Record<string, { correct: number; incorrect: number }>;
+type AssignmentMetrics = {
+  id: string;
+  title: string;
+  due_at: string | null;
+  assigned_students: number;
+  completed_students: number;
+  completion_rate: number | null;
+  attempts: number;
+  web_attempts: number;
+  device_attempts: number;
+  answered: number;
+  correct: number;
+  incorrect: number;
+  skipped: number;
+  accuracy: number | null;
+  practice_time_ms: number;
+  response_time_ms: number;
+  average_response_time_ms: number | null;
+  confidence: ConfidenceCounts;
+};
+type InstituteAnalytics = {
+  schema_version: number;
+  status: "available";
+  institute_id: string;
+  scope: "assigned_work_only";
+  period: "all_time";
+  totals: {
+    active_students: number;
+    assignments: number;
+    assigned_work: number;
+    completed_work: number;
+    completion_rate: number | null;
+    attempts: number;
+    web_attempts: number;
+    device_attempts: number;
+    answered: number;
+    correct: number;
+    incorrect: number;
+    skipped: number;
+    accuracy: number | null;
+    practice_time_ms: number;
+    response_time_ms: number;
+    average_response_time_ms: number | null;
+    confidence: ConfidenceCounts;
+  };
+  assignments: AssignmentMetrics[];
+};
+
+const formatPercent = (value: number | null) => value === null ? "—" : `${Math.round(value * 100)}%`;
+const formatDuration = (milliseconds: number) => {
+  const minutes = Math.floor(milliseconds / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return hours ? `${hours}h ${remainingMinutes}m` : `${minutes}m`;
+};
+const formatAnswerTime = (milliseconds: number | null) => milliseconds === null ? "-" :
+  milliseconds < 60_000 ? `${Math.round(milliseconds / 1000)} sec` : formatDuration(milliseconds);
+
 export default function InstitutePortal() {
   const [institutes, setInstitutes] = useState<Institute[]>([]);
   const [id, setId] = useState("");
-  const [analyticsScope, setAnalyticsScope] = useState("");
+  const [analytics, setAnalytics] = useState<InstituteAnalytics | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [tab, setTab] = useState("Dashboard");
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -45,9 +106,13 @@ export default function InstitutePortal() {
   }, [id, base, revision]);
   useEffect(() => {
     let active = true;
-    if (tab === "Analytics" && id) api<{ institute_id: string }>(base + "/analytics").then(value => {
-      if (active) setAnalyticsScope(value.institute_id);
-    }).catch(e => { if (active) { setAnalyticsScope(""); setError(e.message); } });
+    if (tab === "Analytics" && id) {
+      api<InstituteAnalytics>(base + "/analytics").then(value => {
+        if (active) setAnalytics(value);
+      }).catch(e => {
+        if (active) setError(e.message);
+      }).finally(() => { if (active) setAnalyticsLoading(false); });
+    }
     return () => { active = false; };
   }, [tab, id, base, revision]);
   async function perform(action: () => Promise<void>) {
@@ -65,15 +130,53 @@ export default function InstitutePortal() {
     {!signedIn ? <form onSubmit={form(async data => {
       await api("auth/login", "POST", { email: field(data,"email"), password: field(data,"password") }); setRevision(v => v + 1);
     })}><label>Staff email<input name="email" type="email" required /></label><label>Staff password<input name="password" type="password" required /></label><button disabled={busy}>Staff sign in</button></form> : <>
-    <label>Institute<select value={id} onChange={e => { setId(e.target.value); setAnalyticsScope(""); setAssignmentId(""); setMembers([]); setGroups([]); setAssignments([]); setResults([]); setDetail(null); setCode(""); }}>
+    <label>Institute<select value={id} onChange={e => { setId(e.target.value); setAnalytics(null); setAnalyticsLoading(Boolean(e.target.value && tab === "Analytics")); setAssignmentId(""); setMembers([]); setGroups([]); setAssignments([]); setResults([]); setDetail(null); setCode(""); }}>
       <option value="">Choose institute</option>{institutes.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select></label>
-    <nav className="student-nav">{["Dashboard","Students","Groups","Assignments","Results","Analytics","Settings"].map(t => <button key={t} onClick={() => { setTab(t); setError(""); }}>{t}</button>)}</nav>
-    {tab === "Analytics" && <><h2>Institute Analytics</h2>
-      {!id ? <p>Choose an institute.</p> : analyticsScope === id && <>
-        <p>{institutes.find(i => i.id === id)?.name}</p><p>Analytics for authorized institute activity will appear here.</p>
-        <p>Detailed metrics have not yet been enabled. Future visibility is restricted to authorized memberships, study profiles and assigned work. Personal practice remains private.</p>
-        <button onClick={() => setTab("Assignments")}>View Assignments</button><button onClick={() => setTab("Results")}>View Results</button>
-      </>}</>}
+    <nav className="student-nav" aria-label="Institute workspace">{["Dashboard","Students","Groups","Assignments","Results","Analytics","Settings"].map(t => <button key={t} aria-current={tab === t ? "page" : undefined} onClick={() => { setTab(t); setError(""); if (t === "Analytics") { setAnalytics(null); setAnalyticsLoading(Boolean(id)); } }}>{t}</button>)}</nav>
+    {tab === "Analytics" && <section aria-labelledby="institute-analytics-title" aria-busy={analyticsLoading}>
+      <h2 id="institute-analytics-title">Institute Analytics</h2>
+      {!id ? <p>Choose an institute to view assigned assessment progress.</p> : analyticsLoading ?
+        <p role="status" className={styles.loading}>Loading institute analytics…</p> :
+        analytics?.institute_id !== id ? <div className={styles.panel}>
+          <p>Analytics could not be loaded for this institute.</p>
+            <button type="button" className="secondary" onClick={() => { setError(""); setAnalyticsLoading(true); setRevision(value => value + 1); }}>Retry Analytics</button>
+        </div> : <>
+          <p className={styles.scopeNote}>Summary of assigned institute work only. Students’ personal practice remains private.</p>
+          <div className={styles.metricGrid} aria-label="Institute overview">
+            <article className={styles.metricCard}><h3>Active students</h3><strong>{analytics.totals.active_students}</strong></article>
+            <article className={styles.metricCard}><h3>Assigned work</h3><strong>{analytics.totals.completed_work} / {analytics.totals.assigned_work}</strong><span>completed</span></article>
+            <article className={styles.metricCard}><h3>Completion</h3><strong>{formatPercent(analytics.totals.completion_rate)}</strong><span>of assigned work</span></article>
+            <article className={styles.metricCard}><h3>Overall accuracy</h3><strong>{formatPercent(analytics.totals.accuracy)}</strong><span>{analytics.totals.correct} correct · {analytics.totals.incorrect} incorrect · {analytics.totals.skipped} skipped</span></article>
+            <article className={styles.metricCard}><h3>Completed attempts</h3><strong>{analytics.totals.attempts}</strong><span>Web {analytics.totals.web_attempts} · Raspberry Pi {analytics.totals.device_attempts}</span></article>
+            <article className={styles.metricCard}><h3>Practice time</h3><strong>{formatDuration(analytics.totals.practice_time_ms)}</strong><span>across assigned attempts</span></article>
+            <article className={styles.metricCard}><h3>Average answer time</h3><strong>{formatAnswerTime(analytics.totals.average_response_time_ms)}</strong><span>for answered questions</span></article>
+          </div>
+          <section className={styles.panel} aria-labelledby="institute-confidence-title">
+            <h3 id="institute-confidence-title">Confidence and answers</h3>
+            <div className={styles.confidenceGrid}>
+              {(["sure", "not_sure", "guessing", "unrated"] as const).map(level => {
+                const value = analytics.totals.confidence[level] || { correct: 0, incorrect: 0 };
+                const label = { sure: "Sure", not_sure: "Not sure", guessing: "Guessing", unrated: "Unrated" }[level];
+                return <div className={styles.confidenceItem} key={level}><strong>{label}</strong><span>{value.correct} correct · {value.incorrect} incorrect</span></div>;
+              })}
+            </div>
+          </section>
+          <section aria-labelledby="assignment-progress-title">
+            <h3 id="assignment-progress-title">Assignment progress</h3>
+            {analytics.assignments.length ? <div className={styles.assignmentList}>
+              {analytics.assignments.map(item => <article className={styles.assignmentCard} key={item.id}>
+                <h4>{item.title}</h4>
+                <p>{item.completed_students} of {item.assigned_students} students completed · {formatPercent(item.completion_rate)}</p>
+                <p>Accuracy {formatPercent(item.accuracy)} · {item.attempts} attempts · Web {item.web_attempts} / Pi {item.device_attempts} · Avg answer {formatAnswerTime(item.average_response_time_ms)}</p>
+                {item.assigned_students > 0 && <button type="button" className="secondary" onClick={() => { setAssignmentId(item.id); setTab("Results"); }}>View assignment results</button>}
+              </article>)}
+            </div> : <div className={styles.panel}>
+              <p>No active assignments to summarize yet.</p>
+              <button type="button" onClick={() => setTab("Assignments")}>Create an assignment</button>
+            </div>}
+          </section>
+        </>}
+    </section>}
     {tab === "Dashboard" && <><h2>Institute Dashboard</h2><p>Manage consenting members and assigned work. Personal student practice is private.</p>
       {!institutes.length && <p>No active institute staff membership.</p>}</>}
     {tab === "Settings" && <><h2>Settings</h2>{platformAdmin && <form onSubmit={form(async data => {

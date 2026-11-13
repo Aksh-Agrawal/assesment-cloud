@@ -261,6 +261,12 @@ def test_add_remove_browser_down_pi_up_dedupe_isolation_and_update_404(client, s
         assert not repo.visible_question_sets("cloud-" + profiles[1]["id"])
         assert repo.get_attempt(draft["attempt_id"]) is None  # Never fake a native attempt.
         assert len(repo.completed_results(local)) == 1
+        [web_history] = repo.completed_results(local)
+        assert web_history["attempt_id"] == draft["attempt_id"]
+        assert web_history["review_available"] is True
+        assert web_history["review"]
+        assert web_history["review"][0]["question_text"]
+        assert web_history["review"][0]["correct_key"]
         app = AssessmentApplication(repo)
         app.start_test(local, "biology-cell-practice-01", 1)
         app.request_submit()
@@ -276,6 +282,12 @@ def test_add_remove_browser_down_pi_up_dedupe_isolation_and_update_404(client, s
         ctrl = UIController(repo, startup=True)
         ctrl.profile_index = next(i for i, p in enumerate(ctrl.profiles) if p.id == local)
         assert len(ctrl.history_items) == 2  # Pi upload down-sync does not duplicate local history.
+        # Reopening SQLite keeps detail and stable UUID reconciliation intact.
+    with Repository(config.database_path) as repo:
+        [web_history] = [item for item in repo.completed_results(local)
+                         if item["source"] == "web"]
+        assert web_history["attempt_id"] == draft["attempt_id"]
+        assert web_history["review"][0]["correct_key"]
         assert repo.get_setting("last_update_check") == "No update available"
         assert repo.get_setting("connectivity_sync") == "Up to date"
     history = client.get(BASE + "/profiles/" + profiles[0]["id"] + "/history").json()["items"]

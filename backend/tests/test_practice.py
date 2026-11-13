@@ -229,6 +229,10 @@ def test_distinct_attempts_concurrent_submit_and_retention(client):
     history = client.get(BASE + "/profiles/" + profile["id"] + "/history").json()
     assert len(history["items"]) == 2 and first["attempt_id"] != second["attempt_id"]
     assert {i["source"] for i in history["items"]} == {"web"}
+    for item in history["items"]:
+        assert item["result"]["answered"] == item["result"]["correct"] + item["result"]["wrong"]
+        assert item["result"]["response_time_ms"] == 0
+        assert item["result"]["average_response_time_ms"] is None
     selection = client.get(BASE + "/profiles/" + profile["id"] + "/library").json()[0]
     client.delete(BASE + "/profiles/" + profile["id"] + "/library/" + selection["id"], headers=ORIGIN)
     assert client.get(BASE + "/history/" + first["attempt_id"]).status_code == 200

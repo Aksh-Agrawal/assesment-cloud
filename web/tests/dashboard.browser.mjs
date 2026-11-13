@@ -254,6 +254,7 @@ try {
   await page.goto(webOrigin + "/analytics/" + currentProfile);
   await page.getByRole("heading", { name: "Accuracy trend" }).waitFor();
   await page.getByRole("heading", { name: "Confidence vs. results" }).waitFor();
+  await page.getByRole("heading", { name: "Average answer time" }).waitFor();
   const dashboardNav = page.getByRole("navigation", { name: "Study workspace" });
   assert.equal(await dashboardNav.getByRole("link", { name: "Analytics" }).getAttribute("aria-current"), "page");
   const search = page.getByRole("searchbox", { name: "Search attempts" });

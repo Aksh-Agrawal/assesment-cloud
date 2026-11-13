@@ -33,7 +33,8 @@ try {
   seedJeeMainStream(root, python, env);
   browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge" });
   const context = await browser.newContext(); const page = await context.newPage();
-  const errors=[];page.on("pageerror",e=>errors.push(e.message));
+  const errors=[],consoleErrors=[];page.on("pageerror",e=>errors.push(e.message));
+  page.on("console",message=>{if(message.type()==="error")consoleErrors.push(message.text());});
   await page.goto(webOrigin+"/register");
   await page.getByLabel("Display name").fill("Institute Student");
   await page.getByLabel("Email",{exact:true}).fill("student-a@example.test");
@@ -68,7 +69,9 @@ try {
   assert.equal(publication.status, 0, publication.stderr);
 
   const staffContext=await browser.newContext();const teacher=await staffContext.newPage();
+  const teacherErrors=[];teacher.on("pageerror",e=>teacherErrors.push(e.message));
   teacher.on("pageerror",e=>errors.push(e.message));
+  teacher.on("console",message=>{if(message.type()==="error")consoleErrors.push(message.text());});
   async function staffLogin(email,password) {
     await teacher.goto(webOrigin+"/teaching");
     await teacher.getByLabel("Staff email",{exact:true}).fill(email);
@@ -87,7 +90,8 @@ try {
   await teacher.getByLabel("Staff email",{exact:true}).waitFor();
   await staffLogin("teacher@test","teacher-password");
   await teacher.getByRole("button",{name:"Analytics",exact:true}).click();
-  await teacher.getByText("Analytics for authorized institute activity will appear here.",{exact:true}).waitFor();
+  await teacher.getByRole("heading",{name:"Institute Analytics",exact:true}).waitFor();
+  await teacher.getByText("No active assignments to summarize yet.",{exact:true}).waitFor();
   await teacher.screenshot({path:join(temporary,"institute-analytics.png"),fullPage:true});
   const deniedAnalytics=await staffContext.request.get(webOrigin+"/api/admin/institutes/11111111-1111-4111-8111-111111111111/analytics");
   assert.equal(deniedAnalytics.status(),404);
@@ -142,6 +146,20 @@ try {
   await teacher.getByRole("button",{name:"View assigned result",exact:true}).click();
   await teacher.getByRole("article",{name:"Assigned result"}).waitFor();
   await teacher.screenshot({path:join(temporary,"teacher-assignment-results.png"),fullPage:true});
+  await teacher.getByRole("button",{name:"Analytics",exact:true}).click();
+  await teacher.getByRole("heading",{name:"Institute Analytics",exact:true}).waitFor();
+  await teacher.getByText("Overall accuracy",{exact:true}).waitFor();
+  await teacher.getByText("Assignment progress",{exact:true}).waitFor();
+  await teacher.getByText("Raspberry Pi 0",{exact:false}).waitFor();
+  await teacher.screenshot({path:join(temporary,"teacher-institute-analytics.png"),fullPage:true});
+  for(const viewport of [{width:1440,height:900},{width:1024,height:768},{width:390,height:844}]) {
+    await teacher.setViewportSize(viewport);
+    assert.equal(await teacher.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true,
+      `Institute Analytics overflows at ${viewport.width}px`);
+  }
+  await teacher.getByRole("button",{name:"View assignment results",exact:true}).click();
+  await teacher.getByRole("heading",{name:"Assignment Results",exact:true}).waitFor();
+  assert.notEqual(await teacher.getByLabel("Assignment",{exact:true}).inputValue(),"");
   const denial=await staffContext.request.get(webOrigin+"/api/admin/results");assert.equal(denial.status(),403);
   await page.goto(webOrigin+"/institute");
   page.once("dialog",dialog=>dialog.accept());
@@ -151,8 +169,8 @@ try {
   await page.getByText("Web / Completed",{exact:true}).waitFor();
   await teacher.getByRole("button",{name:"Load assignment results",exact:true}).click();
   await teacher.getByRole("button",{name:"View assigned result",exact:true}).waitFor({state:"detached"});
-  assert.deepEqual(errors,[]);
-  console.log("PASS: institute teacher login/scope, invitation, student preview/cancel/consent, group assignment, shared web runner, result/history, leave and teacher-access removal.");
+  assert.deepEqual(errors,[]);assert.deepEqual(teacherErrors,[]);assert.deepEqual(consoleErrors,[]);
+  console.log("PASS: institute teacher login/scope, Analytics at desktop/tablet/mobile widths, invitation, student preview/cancel/consent, group assignment, shared web runner, result/history, leave and teacher-access removal.");
   console.log("Screenshots: "+temporary);
 } catch(error) {
   console.log("Screenshots: "+temporary);

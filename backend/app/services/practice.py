@@ -183,7 +183,7 @@ def history_view(session, attempt, *, detail=False):
     by_id = {q["id"]: q for q in questions(snapshot)} if snapshot else {}
     metadata = snapshot["set"] if snapshot else {}
     if attempt.result_snapshot is not None:
-        result = attempt.result_snapshot
+        result = dict(attempt.result_snapshot)
     else:
         # Retain the uploaded score/correctness trust model for device attempts.
         answered = [r for r in attempt.responses if r.selected_key is not None]
@@ -212,6 +212,13 @@ def history_view(session, attempt, *, detail=False):
             },
             "scoring": "device_snapshot",
         }
+    answered = [response for response in attempt.responses if response.selected_key is not None]
+    response_time_ms = sum(response.response_time_ms for response in answered)
+    result["answered"] = len(answered)
+    result["response_time_ms"] = response_time_ms
+    result["average_response_time_ms"] = (
+        round(response_time_ms / len(answered)) if answered else None
+    )
     content_owner = session.get(QuestionSet, attempt.question_set_id)
     response = {
         "attempt_id": attempt.device_attempt_id,

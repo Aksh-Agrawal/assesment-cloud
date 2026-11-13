@@ -29,6 +29,9 @@ from backend.app.db.models import (
     StudentAccount,
     StudyProfile,
 )
+from backend.app.services.institute_analytics import (
+    institute_analytics as build_institute_analytics,
+)
 from backend.app.services.institutes import (
     active_member,
     published_pack,
@@ -611,5 +614,4 @@ def download(
 @router.get(STAFF + "/{institute_id}/analytics")
 def institute_analytics(institute_id: UUID, session: DB, user: User):
     require_staff(session, user, institute_id)
-    return {"status": "not_available", "institute_id": institute_id, "metrics": [],
-            "message": "Analytics for authorized institute activity will appear here."}
+    return build_institute_analytics(session, institute_id)

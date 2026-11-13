@@ -1,0 +1,124 @@
+.scopeNote {
+  max-width: 72ch;
+  margin-block: 0 18px;
+  color: var(--color-text-secondary, var(--muted, #66746d));
+}
+
+.metricGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-block: 18px 24px;
+}
+
+.metricCard,
+.panel,
+.assignmentCard {
+  min-width: 0;
+  padding: clamp(16px, 2vw, 22px);
+  border: 1px solid var(--color-border, var(--line, #dce4dc));
+  border-radius: var(--radius-lg, 10px);
+  background: var(--color-surface-card, #fff);
+  box-shadow: var(--shadow-sm, 0 2px 8px rgb(24 51 46 / 6%));
+}
+
+.metricCard {
+  display: flex;
+  min-height: 132px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.metricCard h3 {
+  margin: 0;
+  color: var(--color-text-secondary, var(--muted, #66746d));
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.metricCard strong {
+  color: var(--color-primary-dark, var(--accent, #11634f));
+  font-size: clamp(24px, 3vw, 34px);
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.metricCard span,
+.confidenceItem span {
+  color: var(--color-text-secondary, var(--muted, #66746d));
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.panel {
+  margin-block: 18px 24px;
+}
+
+.panel h3 {
+  margin-top: 0;
+}
+
+.confidenceGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.confidenceItem {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--radius-sm, 7px);
+  background: var(--color-surface-subtle, #f5f7f2);
+}
+
+.assignmentList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.assignmentCard h4 {
+  margin: 0 0 8px;
+  color: var(--color-text-main, var(--ink, #18332e));
+  font-size: 16px;
+}
+
+.assignmentCard p {
+  margin-block: 0 8px;
+}
+
+.assignmentCard button {
+  margin-top: 8px;
+  min-height: 48px;
+}
+
+.loading {
+  min-height: 132px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--color-border, var(--line, #dce4dc));
+  border-radius: var(--radius-lg, 10px);
+  background: var(--color-surface-card, #fff);
+  color: var(--color-text-secondary, var(--muted, #66746d));
+}
+
+@media (max-width: 900px) {
+  .metricGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .confidenceGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .metricGrid,
+  .assignmentList {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

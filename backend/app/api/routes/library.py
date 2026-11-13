@@ -43,6 +43,7 @@ from shared.hashing import sha256_bytes
 router = APIRouter(tags=["student library"])
 DeviceActor = Annotated[AuthenticatedDevice, Depends(authenticate_device)]
 PREFIX = "/api/v1/student/profiles/{profile_id}/library"
+MAX_DEVICE_ATTEMPT_DETAIL_BYTES = 2 * 1024 * 1024
 
 
 class PublicationInput(BaseModel):
@@ -396,6 +397,42 @@ def device_history(
         items.append(item)
     return {"items": items,
             "next_offset": offset + limit if len(rows) > limit else None}
+
+
+@router.get("/api/v1/profile-content/{link_id}/history/{attempt_id}")
+def device_history_detail(
+    link_id: UUID, attempt_id: UUID, local_profile_id: str, session: DB, device: DeviceActor,
+):
+    """Return review evidence for one completed attempt on this exact active link.
+
+    Attempt rows are only created after final submission. Draft PracticeSession rows
+    are deliberately not addressable through this endpoint. Figure URLs are student
+    session URLs, so omit them from the device contract instead of leaking unusable
+    or differently-authorized links.
+    """
+    from backend.app.db.models import Attempt, StudentAccount
+    from backend.app.services.practice import history_view, owned_attempt_query
+
+    link = device_link(session, device, link_id, local_profile_id)
+    account = session.get(StudentAccount, link.student_account_id)
+    attempt = session.scalar(
+        owned_attempt_query(account).where(
+            Attempt.study_profile_id == link.study_profile_id,
+            Attempt.device_attempt_id == attempt_id,
+        )
+    )
+    if attempt is None:
+        # Same response for a foreign profile, missing UUID, or unowned legacy row.
+        raise HTTPException(404, "Completed attempt not found")
+
+    evidence = history_view(session, attempt, detail=True)
+    for response in evidence.get("review", []):
+        response.pop("figure_url", None)
+        response.pop("solution_figure_url", None)
+    evidence["review_available"] = bool(evidence.get("review"))
+    if len(json.dumps(evidence, default=str, separators=(",", ":")).encode("utf-8")) > MAX_DEVICE_ATTEMPT_DETAIL_BYTES:
+        raise HTTPException(413, "Completed-attempt review is too large to deliver to this device")
+    return evidence
 
 
 @router.get("/api/v1/profile-content/{link_id}/catalog")

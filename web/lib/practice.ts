@@ -11,7 +11,8 @@ export type Practice = {
 };
 export type Result = {
   score: number; maximum_score: number | null; correct: number; wrong: number; skipped: number;
-  accuracy: number; duration_ms: number; scoring: string;
+  accuracy: number; duration_ms: number; scoring: string; answered?: number;
+  response_time_ms?: number; average_response_time_ms?: number | null;
   confidence: Record<string, { total: number; correct: number; wrong: number }>;
 };
 export type HistoryAttempt = {

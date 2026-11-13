@@ -257,6 +257,87 @@ def test_foreign_link_target_and_revoked_link_fail_closed(client, auth_headers):
         params={"local_profile_id": "a-local"}, headers=auth_headers).status_code == 403
 
 
+def test_device_history_detail_is_completed_and_exact_link_scoped(client, auth_headers):
+    from backend.app.db.models import StudyProfile
+    from backend.tests.test_practice import confirm, start
+
+    publish(client)
+    register(client)
+    a = create(client, "Biology")
+    b = create(client, "JEE")
+    link_a = link(client, a, "a-local")
+    link_b = link(client, b, "b-local")
+    assert link_b["study_profile_id"] == b["id"]
+    select_pack(client, a)
+    select_pack(client, b)
+    draft_a = start(client, a)
+    endpoint = f"/api/v1/profile-content/{link_a['link_id']}/history/{draft_a['attempt_id']}"
+    params_a = {"local_profile_id": "a-local"}
+    assert client.get(endpoint, params=params_a, headers=auth_headers).status_code == 404
+    assert client.get(endpoint, params=params_a).status_code == 401
+    assert client.get(endpoint, params={"local_profile_id": "b-local"},
+                      headers=auth_headers).status_code == 403
+
+    progress = draft_a["progress"]
+    progress["responses"][0].update(
+        selected_key="A", confidence="sure", response_time_ms=4321, marked_review=True
+    )
+    progress["current_index"] = 1
+    from backend.tests.test_practice import save
+    saved, _ = save(client, draft_a, progress)
+    confirmed = confirm(client, saved)
+    submitted = client.post(
+        "/api/v1/student/practice/" + draft_a["attempt_id"] + "/submit",
+        headers={"Origin": ORIGIN["Origin"]}, json={"revision": confirmed["revision"]},
+    )
+    assert submitted.status_code == 200, submitted.text
+    detail_response = client.get(endpoint, params=params_a, headers=auth_headers)
+    assert detail_response.status_code == 200, detail_response.text
+    detail = detail_response.json()
+    assert detail["status"] == "completed"
+    assert detail["attempt_id"] == draft_a["attempt_id"]
+    assert detail["study_profile_id"] == a["id"]
+    assert detail["set_id"] == "biology-cell-practice-01" and detail["version"] == 1
+    assert detail["review_available"] is True
+    first = detail["review"][0]
+    assert (first["selected_key"], first["correct_key"], first["is_correct"]) == ("A", "A", True)
+    assert first["confidence"] == "sure" and first["marked_review"] is True
+    assert "figure_url" not in first and "solution_figure_url" not in first
+
+    # A different profile's completed UUID is not visible through link A.
+    draft_b = start(client, b)
+    confirmed_b = confirm(client, draft_b)
+    submitted_b = client.post(
+        "/api/v1/student/practice/" + draft_b["attempt_id"] + "/submit",
+        headers={"Origin": ORIGIN["Origin"]}, json={"revision": confirmed_b["revision"]},
+    )
+    assert submitted_b.status_code == 200
+    foreign = client.get(
+        f"/api/v1/profile-content/{link_a['link_id']}/history/{draft_b['attempt_id']}",
+        params=params_a, headers=auth_headers,
+    )
+    assert foreign.status_code == 404
+
+    issue_test_credential(client.app, token="device_other_device.secret", device_uuid=uuid4())
+    unrelated = client.get(endpoint, params=params_a,
+        headers={"Authorization": "Bearer device_other_device.secret"})
+    assert unrelated.status_code == 403
+    with client.app.state.session_factory() as session:
+        profile_row = session.get(StudyProfile, a["id"])
+        profile_row.status = "archived"
+        session.commit()
+    assert client.get(endpoint, params=params_a, headers=auth_headers).status_code == 403
+    with client.app.state.session_factory() as session:
+        profile_row = session.get(StudyProfile, a["id"])
+        profile_row.status = "active"
+        session.commit()
+
+    assert client.delete(
+        f"{BASE}/profiles/{a['id']}/links/{link_a['link_id']}", headers=ORIGIN
+    ).status_code == 200
+    assert client.get(endpoint, params=params_a, headers=auth_headers).status_code == 403
+
+
 def test_delivery_stages_persist_and_late_or_old_version_acks_cannot_regress(client, auth_headers):
     publish(client)
     register(client)

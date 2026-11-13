@@ -1,0 +1,29 @@
+name: Device cloud contract integration
+on: [push, pull_request]
+jobs:
+  device-cloud:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Aksh-Agrawal/assasement
+          ref: main
+          path: startup
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Python and Qt dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.lock
+          python -m pip install -e . --no-deps
+          python -m pip install -e "startup[gui]" --no-deps
+          python -m pip install pytest ruff
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0
+      - name: Run authenticated device cloud integration suite
+        env:
+          DEVICE_REPO_PATH: ${{ github.workspace }}/startup
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q backend/tests/test_unified_device_sync.py

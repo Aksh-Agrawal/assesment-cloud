@@ -429,7 +429,11 @@ def test_analytics_enforces_owner_and_institute_scope(client):
     response = client.get(S + "/" + institute["id"] + "/analytics")
     assert response.status_code == 200
     assert response.json()["institute_id"] == institute["id"]
-    assert response.json()["metrics"] == []
+    assert response.json()["status"] == "available"
+    assert response.json()["scope"] == "assigned_work_only"
+    assert response.json()["totals"]["active_students"] == 0
+    assert response.json()["totals"]["attempts"] == 0
+    assert response.json()["totals"]["accuracy"] is None
     assert client.get(S + "/" + foreign["id"] + "/analytics").status_code == 404
     # No per-student/profile staff analytics surface exists, even within an institute.
     for p in (profile, other):
@@ -440,3 +444,82 @@ def test_analytics_enforces_owner_and_institute_scope(client):
     client.cookies.clear()
     assert client.get(BASE + "/profiles/" + profile["id"] + "/analytics").status_code == 401
     assert client.get(S + "/" + institute["id"] + "/analytics").status_code == 401
+
+
+def test_institute_analytics_aggregates_assigned_web_and_device_attempts_only(client):
+    from datetime import timedelta
+    from uuid import UUID
+
+    _, profile, _, institute, _, pack_id = setup(client)
+    membership = join(client, institute)
+    assignment = assigned(client, institute, membership, pack_id)
+
+    complete(client, profile, assignment)
+    complete(client, profile)  # Personal practice must not enter institute totals.
+
+    now = client.app.state.clock()
+    with client.app.state.session_factory() as session:
+        pack = session.get(QuestionPack, pack_id)
+        question_count = pack.question_count
+        attempt = Attempt(
+            device_attempt_id=uuid4(),
+            payload_version=1,
+            source="device",
+            ownership_state="owned",
+            profile_id="pi-local-profile",
+            question_set_id=pack.set_id,
+            question_set_version=pack.version,
+            marking_correct=4,
+            marking_wrong=-1,
+            marking_skip=0,
+            started_at=now - timedelta(minutes=2),
+            completed_at=now,
+            duration_ms=120_000,
+            score=3,
+            institute_assignment_id=UUID(assignment["id"]),
+            study_profile_id=UUID(profile["id"]),
+            payload_hash="a" * 64,
+            created_at=now,
+        )
+        session.add(attempt)
+        session.flush()
+        session.add_all([
+            AttemptResponse(
+                attempt_id=attempt.id, device_response_id="response-correct",
+                question_id="device-question-correct", selected_key="A", confidence="sure",
+                is_correct=True, response_time_ms=60_000, marked_review=False,
+                first_shown_at=now - timedelta(minutes=2), answered_at=now - timedelta(minutes=1),
+            ),
+            AttemptResponse(
+                attempt_id=attempt.id, device_response_id="response-incorrect",
+                question_id="device-question-incorrect", selected_key="B", confidence="guessing",
+                is_correct=False, response_time_ms=60_000, marked_review=False,
+                first_shown_at=now - timedelta(minutes=1), answered_at=now,
+            ),
+        ])
+        session.commit()
+
+    response = client.get(S + "/" + institute["id"] + "/analytics")
+    assert response.status_code == 200, response.text
+    analytics = response.json()
+    assert analytics["totals"]["active_students"] == 1
+    assert analytics["totals"]["assignments"] == 1
+    assert analytics["totals"]["assigned_work"] == 1
+    assert analytics["totals"]["completed_work"] == 1
+    assert analytics["totals"]["attempts"] == 2
+    assert analytics["totals"]["web_attempts"] == 1
+    assert analytics["totals"]["device_attempts"] == 1
+    assert analytics["totals"]["correct"] == 2
+    assert analytics["totals"]["incorrect"] == 1
+    assert analytics["totals"]["skipped"] == question_count * 2 - 3
+    assert analytics["totals"]["accuracy"] == pytest.approx(2 / 3)
+    assert analytics["totals"]["practice_time_ms"] >= 120_000
+    assert analytics["totals"]["response_time_ms"] >= 120_000
+    assert analytics["totals"]["average_response_time_ms"] > 0
+    assert analytics["totals"]["confidence"]["sure"]["correct"] == 2
+    assert analytics["totals"]["confidence"]["guessing"]["incorrect"] == 1
+    [assignment_metrics] = analytics["assignments"]
+    assert assignment_metrics["id"] == assignment["id"]
+    assert assignment_metrics["completed_students"] == 1
+    assert "study_profile_id" not in str(analytics)
+    assert "profile_name" not in str(analytics)

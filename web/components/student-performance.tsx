@@ -124,10 +124,15 @@ export default function StudentPerformance({ attempts, profileId, search }: {
   const counts = recent.reduce((total, { result, source }) => {
     for (const { key } of outcomes) total[key] += result[key];
     total.duration += result.duration_ms;
+    if (result.response_time_ms !== undefined) {
+      total.responseTime += result.response_time_ms;
+      total.answered += result.answered ?? result.correct + result.wrong;
+    }
     if (source === "device") total.device++;
     return total;
-  }, { correct: 0, wrong: 0, skipped: 0, device: 0, duration: 0 });
+  }, { correct: 0, wrong: 0, skipped: 0, device: 0, duration: 0, responseTime: 0, answered: 0 });
   const graded = counts.correct + counts.wrong;
+  const averageAnswerTime = counts.answered ? Math.round(counts.responseTime / counts.answered) : null;
   const confidence = confidenceLevels.map(level => ({
     ...level,
     ...recent.reduce((counts, { result }) => {
@@ -185,6 +190,14 @@ export default function StudentPerformance({ attempts, profileId, search }: {
         <svg className={styles.metricIcon} viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z M12 7v5l3 2" /></svg>
         <strong>{displayDuration(counts.duration)}</strong>
         <p className={styles.quiet}>{formatCount.format(graded)} graded {graded === 1 ? "answer" : "answers"}</p>
+      </section>
+      <section className={`${styles.panel} ${styles.answerTimeCard}`} aria-labelledby="average-answer-time">
+        <h2 id="average-answer-time">Average answer time</h2>
+        <svg className={styles.metricIcon} viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9z M12 7v5l3 2" /></svg>
+        <strong>{averageAnswerTime === null ? "-" : averageAnswerTime < 60_000
+          ? `${Math.round(averageAnswerTime / 1000)} sec`
+          : `${Math.floor(averageAnswerTime / 60_000)}m ${Math.round(averageAnswerTime % 60_000 / 1000)}s`}</strong>
+        <p className={styles.quiet}>across answered questions</p>
       </section>
     </div>
 

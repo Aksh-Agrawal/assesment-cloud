@@ -38,6 +38,7 @@ function harness(file, props, api) {
   const Component = compile(file, { react: hooks, "next/navigation": { useRouter: () => ({ push() {} }) }, "next/link": { __esModule: true, default: "a" },
     "next/navigation": { useRouter: () => router }, "@/lib/student-api": { studentApi: api }, "@/lib/api": { api },
     "@/lib/api": { api, ApiError: class extends Error {} }, "@/lib/practice": { ...domain, practiceClock: () => 1000 },
+    "./institute-analytics.module.css": {},
   }).default;
   function render() { cursor = effectCursor = 0; return Component(props); }
   function nodes(tree) {
@@ -112,15 +113,27 @@ test("institute work stays separate and targets assignment-aware existing runner
 
 test("teacher analytics validates selected institute and preserves direct Results",async()=>{
   const calls=[];
+  const analytics={schema_version:1,status:"available",institute_id:"i1",scope:"assigned_work_only",period:"all_time",
+    totals:{active_students:2,assignments:1,assigned_work:2,completed_work:1,completion_rate:.5,attempts:2,web_attempts:1,
+      device_attempts:1,answered:10,correct:8,incorrect:2,skipped:4,accuracy:.8,practice_time_ms:3600000,
+      response_time_ms:300000,average_response_time_ms:30000,
+      confidence:{sure:{correct:4,incorrect:1},not_sure:{correct:1,incorrect:0},guessing:{correct:0,incorrect:1},unrated:{correct:0,incorrect:0}}},
+    assignments:[{id:"a1",title:"Mock Test",due_at:null,assigned_students:2,completed_students:1,completion_rate:.5,
+      attempts:2,web_attempts:1,device_attempts:1,answered:10,correct:8,incorrect:2,skipped:4,accuracy:.8,practice_time_ms:3600000,
+      response_time_ms:300000,average_response_time_ms:30000,
+      confidence:{sure:{correct:4,incorrect:1},not_sure:{correct:1,incorrect:0},guessing:{correct:0,incorrect:1},unrated:{correct:0,incorrect:0}}}]};
   const h=harness("../components/institute-portal.tsx",{},async path=>{
     calls.push(path);
     if(path==="auth/me")return {role:"teacher"};
     if(path==="institutes")return [{id:"i1",name:"Academy A",role:"teacher"}];
-    if(path==="institutes/i1/analytics")return {institute_id:"i1",metrics:[],status:"not_available"};
+    if(path==="institutes/i1/analytics")return analytics;
     return [];
   });
   let tree=await h.flush();button(h,tree,"Analytics").props.onClick();tree=await h.flush();
-  assert.match(h.text(tree),/Institute Analytics/);assert.match(h.text(tree),/Personal practice remains private/);
+  assert.match(h.text(tree),/Institute Analytics/);assert.match(h.text(tree),/assigned institute work only/);
+  assert.match(h.text(tree),/Overall accuracy/);assert.match(h.text(tree),/80%/);
+  assert.match(h.text(tree),/Average answer time/);assert.match(h.text(tree),/30 sec/);
+  assert.match(h.text(tree),/Raspberry Pi 1/);assert.match(h.text(tree),/Confidence and answers/);
   assert.ok(calls.includes("institutes/i1/analytics"));
-  button(h,tree,"View Results").props.onClick();tree=h.render();assert.match(h.text(tree),/Assignment Results/);
+  button(h,tree,"View assignment results").props.onClick();tree=h.render();assert.match(h.text(tree),/Assignment Results/);
 });

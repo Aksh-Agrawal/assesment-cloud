@@ -362,6 +362,7 @@ def session_status(
     row = session.get(MobileUploadSession, session_id)
     if row is None or row.device_id != device.database_id:
         raise HTTPException(404, {"code": "SESSION_NOT_FOUND", "message": "Session not found"})
+    _require_session_profile_authorization(session, row, request)
 
     now = request.app.state.clock()
     if _aware(row.expires_at) <= now and row.status in [
@@ -425,6 +426,7 @@ def cancel_session(
     row = session.get(MobileUploadSession, session_id)
     if row is None or row.device_id != device.database_id:
         raise HTTPException(404, {"code": "SESSION_NOT_FOUND", "message": "Session not found"})
+    _require_session_profile_authorization(session, row, request)
 
     if row.status not in ["completed", "syncing_to_device", "ready"]:
         row.status = "cancelled"
@@ -530,6 +532,8 @@ def _get_active_session_by_token(request: Request, session: DB, token: str) -> M
     if row is None:
         raise HTTPException(404, {"code": "INVALID_TOKEN", "message": "Invalid or unknown upload session."})
 
+    _require_session_profile_authorization(session, row, request)
+
     now = request.app.state.clock()
     if _aware(row.expires_at) <= now:
         if row.status not in ["completed", "syncing_to_device", "ready"]:
@@ -541,6 +545,39 @@ def _get_active_session_by_token(request: Request, session: DB, token: str) -> M
         raise HTTPException(410, {"code": "SESSION_CANCELLED", "message": "This session was cancelled on the device."})
 
     return row
+
+
+def _require_session_profile_authorization(session: DB, row: MobileUploadSession, request: Request):
+    """Recheck the original device/profile grant for every QR capability use."""
+    authorized = session.scalar(
+        select(ProfileDeviceLink.id)
+        .join(StudyProfile, StudyProfile.id == ProfileDeviceLink.study_profile_id)
+        .join(StudentAccount, StudentAccount.id == StudyProfile.account_id)
+        .join(Device, Device.id == ProfileDeviceLink.device_id)
+        .join(AccountDeviceLink, AccountDeviceLink.device_id == Device.id)
+        .where(
+            ProfileDeviceLink.id == row.link_id,
+            ProfileDeviceLink.device_id == row.device_id,
+            ProfileDeviceLink.study_profile_id == row.study_profile_id,
+            ProfileDeviceLink.student_account_id == row.student_account_id,
+            ProfileDeviceLink.status == "active",
+            ProfileDeviceLink.revoked_at.is_(None),
+            StudyProfile.status == "active",
+            StudentAccount.status == "active",
+            Device.status == "active",
+            AccountDeviceLink.account_id == row.student_account_id,
+            AccountDeviceLink.status == "active",
+        )
+    )
+    if authorized is None:
+        if row.status not in {"cancelled", "expired"}:
+            row.status = "cancelled"
+            row.completed_at = request.app.state.clock()
+            session.commit()
+        raise HTTPException(410, {
+            "code": "SESSION_AUTHORIZATION_REVOKED",
+            "message": "The linked profile is no longer available. Start a new upload session from the device.",
+        })
 
 
 @router.get("/api/v1/mobile-upload/{token}")
@@ -974,11 +1011,21 @@ def publish_reviewed_questions(
 
 @router.post("/api/v1/mobile-upload/resolve-code")
 def resolve_code(body: ResolveCodeInput, request: Request, session: DB):
+    # The short code is only a fallback to exchange a 40-bit display code for
+    # the high-entropy capability token. Rate-limit by the direct peer address;
+    # do not trust user-supplied forwarded headers here.
+    peer = request.client.host if request.client else "unknown"
+    _check_rate_limit(
+        f"resolve_code_ip:{peer}", max_calls=30, window_seconds=60,
+        now_ts=request.app.state.clock().timestamp(),
+    )
     cleaned = body.code.replace(" ", "").replace("-", "").strip().upper()
     c_hash = token_hash(request, "mobile-code:" + cleaned)
     row = session.scalar(select(MobileUploadSession).where(MobileUploadSession.short_code_hash == c_hash))
     if row is None:
         raise HTTPException(404, {"code": "CODE_NOT_FOUND", "message": "Code not found or invalid."})
+
+    _require_session_profile_authorization(session, row, request)
 
     now = request.app.state.clock()
     if _aware(row.expires_at) <= now:

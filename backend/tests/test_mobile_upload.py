@@ -201,6 +201,42 @@ def test_session_lifecycle_and_security(test_setup):
     assert resolve_resp.json()["session_id"] == session_id
 
 
+def test_qr_short_code_exchange_is_rate_limited_per_peer(test_setup):
+    from backend.app.api.routes.mobile_upload import _RATE_LIMITS
+
+    _RATE_LIMITS.clear()
+    client, ctx, _ = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    created = client.post("/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]}, headers=headers)
+    assert created.status_code == 201
+    code = created.json()["short_code"]
+    for _ in range(30):
+        response = client.post("/api/v1/mobile-upload/resolve-code", json={"code": code})
+        assert response.status_code == 200
+    blocked = client.post("/api/v1/mobile-upload/resolve-code", json={"code": code})
+    assert blocked.status_code == 429
+
+
+def test_qr_capability_stops_after_profile_link_revocation(test_setup):
+    client, ctx, app = test_setup
+    headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    created = client.post("/api/v1/mobile-upload-sessions",
+        json={"local_profile_id": ctx["local_profile_id"]}, headers=headers)
+    assert created.status_code == 201
+    token, session_id = created.json()["token"], created.json()["session_id"]
+    with app.state.session_factory() as session:
+        link_row = session.get(ProfileDeviceLink, ctx["link_a_id"])
+        link_row.status = "revoked"
+        link_row.revoked_at = datetime.now(UTC)
+        session.commit()
+    opened = client.get("/api/v1/mobile-upload/" + token)
+    assert opened.status_code == 410
+    assert opened.json()["detail"]["code"] == "SESSION_AUTHORIZATION_REVOKED"
+    status = client.get(f"/api/v1/mobile-upload-sessions/{session_id}/status", headers=headers)
+    assert status.status_code == 410
+
+
 def test_invalid_and_expired_tokens(test_setup):
     client, ctx, app = test_setup
     headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}

@@ -1,59 +1,21 @@
-# Analytics reservation — Phase 7
+# Student Analytics and History contract
 
-Analytics is unavailable. Student and institute surfaces deliberately return no metrics,
-charts, recommendations or calculated interpretations. No engine, analytics persistence,
-configuration, migration or additional telemetry is introduced.
+## Student-facing Analytics
 
-## Current HTTP contract
+The student web dashboard calculates its recent performance metrics from the authorized StudyProfile History response. It does not depend on a separate aggregate Analytics API. The dashboard requests `GET /api/v1/student/profiles/{profile_id}/history?limit=20`, then derives the selected recent window (5, 10, or 20 completed attempts) in the web client.
 
-GET /api/v1/student/profiles/{profile_id}/analytics requires a current StudentAccount
-session and the existing owned-profile check. Foreign/missing profiles return 404;
-missing student authentication returns 401. Response: status=not_available,
-study_profile_id (the authorized UUID), metrics=[], message. /analytics/{profile_id}
-selects this exact profile; /analytics asks the student to select a profile. Switching
-profiles updates the route and validates authorization again. View History targets only
-that profile. No account-wide union, other-account profiles or legacy unclaimed work.
+For each window, accuracy is `correct / (correct + wrong)`. Skipped answers are excluded from the denominator. The dashboard also derives correct, wrong and skipped counts, confidence buckets, total practice duration, average response time, chronological recent accuracy, recent attempts and their web/device source attribution from History evidence.
 
-GET /api/v1/admin/institutes/{institute_id}/analytics requires an authenticated active
-staff user plus require_staff for that active institute and active staff membership.
-Teacher role alone grants nothing. Foreign/inactive institutes return 404. Response:
-status=not_available, institute_id (authorized UUID), metrics=[], message. The teaching
-Analytics tab validates the selected institute before displaying its context. There is
-no teacher student/profile analytics endpoint, nor any personal-history endpoint for
-teachers. Existing assignment Results remain the operational source.
+`GET /api/v1/student/profiles/{profile_id}/analytics` is recovery-oriented. It returns eligible recovery concepts and their Pi delivery status; it does not return student aggregate metrics. The institute Analytics endpoint is separate and follows institute staff and assignment authorization.
 
-## Future evidence and ownership
+## Device History contract
 
-StudentAccount -> StudyProfile -> owned attempts/history -> future engine -> student view.
-Institute -> active staff membership + authorized profile membership + approved assignment
-visibility -> future engine -> teacher view. Every future query must retain all these
-constraints. Profile-bound membership never grants access to sibling profiles, private
-library practice, pre-membership activity or an entire account. Reuse existing recipient
-and membership lifecycle checks; removal stops teacher access. Broader visibility requires
-an explicitly approved policy. Never infer ownership from legacy server_user_id.
+A linked device authenticates with its device bearer credential and requests the exact active profile link, local profile ID and StudyProfile. `GET /api/v1/profile-content/{link_id}/history` returns completed summaries. `GET /api/v1/profile-content/{link_id}/history/{attempt_id}` returns permitted review evidence for one completed attempt on that same link. The detail response preserves the attempt UUID and the exact pack set/version identity.
 
-Reviewed current storage: Attempt retains UUID, StudyProfile ownership (whose account FK
-identifies StudentAccount), ownership state, web/device source, set ID/version, timestamps,
-responses with correctness/confidence, historical score/result snapshot where supported,
-and nullable institute assignment UUID. PracticeSession retains pinned content/order and
-web completion evidence. Device attempt_ownership and attempt_institute_context capture
-immutable start-time scope. Older evidence may lack maximum-score snapshots or retained
-question text; preserve honest unavailable values rather than inventing/backfilling them.
-Existing history/result fields (score, maximum score, accuracy, duration, counts, confidence,
-date, version, source and assignment) describe individual attempts, not cross-attempt analytics.
+Attempt detail is not available for unfinished browser sessions. Foreign profiles, archived profiles, inactive accounts, revoked links and unrelated devices are rejected. Student-authenticated figure URLs are omitted from the device response; figure transfer requires a separately authorized device contract before it can be added.
 
-Future calculations must read historical evidence without overwriting scores, responses,
-confidence, content/version references, source, attempt identity or assignment context.
-Never merge separate attempts. Derived outputs should carry metric name, metric version,
-calculation version, generated_at, input range and StudyProfile ID; institute outputs also
-need explicit authorized institute/assignment scope. Version recalculations separately.
-No calculation or versioned output is implemented now.
+The device stores authorized summaries and returned detail evidence in its local SQLite cache. Cached detail must not replace richer local Pi evidence. A missing detail endpoint on an older cloud deployment is compatible with summary-only History; temporary network failures leave the previous cache intact for retry.
 
-## Deferred product decisions
+## Scope and historical evidence
 
-All metrics/calculations remain unapproved: predictions, ranks, percentiles, comparisons,
-leaderboards, weak/strong topics, trends, forecasts, adaptive metrics, AI insights,
-recommendations and study plans. No fake chart values. No mouse, screen, attention,
-keystroke or behavioral surveillance. Analytics availability must never gate assessment,
-resume, library, profile selection, institute work, offline operation or sync. No Pi
-changes or heavy analytics workload are required.
+History belongs to one StudyProfile. Switching profiles must not union another profile's records. The device and web derive metrics from the same History fields and use the same accuracy denominator. Older attempts may not retain question text or figures; clients should report unavailable review content honestly rather than inventing evidence.

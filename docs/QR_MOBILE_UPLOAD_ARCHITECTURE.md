@@ -165,3 +165,9 @@ Raspberry Pi (Device)                Cloud Backend (FastAPI)              Mobile
 4. **Zero Duplication of Content Engine**:
    - Mobile publish routes candidate questions directly into `save_pack` and the existing delivery pipeline.
    - Resulting packs are standard canonical packs visible in Web Library, My Library, and offline on the Pi.
+
+## Authorization and abuse controls (current implementation)
+
+QR creation requires the active device credential, active device-account ownership, an active StudyProfile, and an active profile-device link. The device-bound status and cancel operations check the owning device. The browser capability token is high-entropy and expires after ten minutes; every token use now rechecks that the original account, device, profile and link are still active. Revoking the link cancels the capability.
+
+The 8-character short-code exchange is rate-limited to 30 requests per direct peer IP per 60 seconds. The limiter is process-local and resets on process restart; production deployment with multiple workers should also enforce an IP-based rate limit at the trusted ingress/WAF. The application does not trust client-supplied forwarded-IP headers for this limit.
