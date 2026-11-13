@@ -58,7 +58,8 @@ def inspect(root: Path):
                 if ref:
                     refs.add(ref)
         counts += len(pack.question_set.questions)
-    found = set(path.stem for path in root.glob("jee-main-pi-*.json"))
+    found = set(path.stem for path in root.glob("jee-main-pi-*.json")
+                if path.name != "jee-main-pi-publication.json")
     expected = {entry["set_id"] for entry in entries}
     if found != expected:
         raise ValueError(f"Unexpected or missing files: {sorted(found ^ expected)}")
