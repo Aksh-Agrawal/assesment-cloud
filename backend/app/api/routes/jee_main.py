@@ -6,13 +6,16 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
+from sqlalchemy import select
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.app.api.routes.student import Student
-from backend.app.services.library import JEE_MAIN_INDEX_KEY, jee_main_catalog
+from backend.app.api.routes.student import DB, Student
+from backend.app.db.models import QuestionPack
+from backend.app.services.library import JEE_MAIN_INDEX_KEY, jee_main_catalog, latest_packs
 
 router = APIRouter(prefix="/api/v1/student/jee-main", tags=["JEE Main"])
 INDEX_KEY = JEE_MAIN_INDEX_KEY
+MIN_JEE_YEAR = 2018
 ChapterId = Annotated[str, Path(pattern=r"^[a-f0-9]{24}$")]
 DECIMAL_INPUT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 
@@ -25,20 +28,53 @@ class AnswerInput(BaseModel):
 
 
 @router.get("")
-def catalog(request: Request, _account: Student):
-    return jee_main_catalog(request.app.state.storage)
+def catalog(request: Request, session: DB, account: Student):
+    archive = jee_main_catalog(request.app.state.storage)
+    published = list(session.scalars(
+        latest_packs(account.id).where(QuestionPack.set_id.like('jee-main-pi-%'))
+    ))
+    by_chapter = {}
+    for pack in published:
+        chapter_key = pack.set_id.removeprefix('jee-main-pi-')[:24]
+        if not re.fullmatch(r'[a-f0-9]{24}', chapter_key):
+            continue
+        by_chapter.setdefault(chapter_key, []).append({
+            'set_id': pack.set_id, 'title': pack.title,
+            'question_count': pack.question_count,
+        })
+    chapters = []
+    for chapter in archive.get("chapters", []):
+        original_years = chapter.get("years", [])
+        years = [year for year in original_years if year >= MIN_JEE_YEAR]
+        if original_years and not years:
+            continue
+        by_year = chapter.get("year_counts")
+        if isinstance(by_year, dict):
+            count = sum(int(count) for year, count in by_year.items() if int(year) >= MIN_JEE_YEAR)
+        else:
+            count = chapter.get("count") if len(years) == len(original_years) else None
+        chapters.append({**chapter, "years": years, "count": count,
+                         "library_packs": sorted(by_chapter.get(chapter["id"], []),
+                                                 key=lambda item: item["set_id"])})
+    # Older archives may have only aggregate counts, without per-year counts.
+    # Return unknown instead of falsely reporting zero questions.
+    total = (sum(chapter["count"] for chapter in chapters)
+             if all(isinstance(chapter.get("count"), int) for chapter in chapters)
+             else None)
+    return {**archive, "chapters": chapters, "total": total, "min_year": MIN_JEE_YEAR}
 
 
 def chapter_questions(request, chapter_id):
     try:
-        return json.loads(request.app.state.storage.get(f"jee-main-{chapter_id}.json"))
+        rows = json.loads(request.app.state.storage.get(f"jee-main-{chapter_id}.json"))
+        return [row for row in rows if row["year"] >= MIN_JEE_YEAR]
     except FileNotFoundError:
         raise HTTPException(404, "JEE Main chapter not found") from None
 
 
 @router.get("/chapters/{chapter_id}/question")
 def question(chapter_id: ChapterId, request: Request, _account: Student,
-             year: int | None = Query(default=None, ge=1900, le=2100),
+             year: int | None = Query(default=None, ge=MIN_JEE_YEAR, le=2100),
              index: int = Query(default=0, ge=0)):
     rows = chapter_questions(request, chapter_id)
     if year is not None:

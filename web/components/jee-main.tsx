@@ -6,8 +6,8 @@ import sanitizeHtml from "sanitize-html";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { studentApi } from "@/lib/student-api";
 
-type Chapter = { id: string; subject: string; title: string; count: number; years: number[] };
-export type JeeMainCatalog = { chapters: Chapter[]; total: number };
+type Chapter = { id: string; subject: string; title: string; count: number | null; years: number[]; library_packs?: { set_id: string; title: string; question_count: number }[] };
+export type JeeMainCatalog = { chapters: Chapter[]; total: number | null; min_year?: number };
 type QuestionPage = {
   total: number;
   question: {
@@ -98,6 +98,8 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
   const [result, setResult] = useState<Check | null>(null);
   const [checkError, setCheckError] = useState("");
   const [checking, setChecking] = useState(false);
+  const [savingPacks, setSavingPacks] = useState(false);
+  const [saveMessage, setSaveMessage] = useState("");
   const { chapterId, year, index } = location;
   const chapter = catalog?.chapters.find(item => item.id === chapterId);
   const subjects = [...new Set(catalog?.chapters.map(item => item.subject))];
@@ -133,7 +135,27 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
     setResult(null);
     setCheckError("");
     setLoadError("");
+    setSaveMessage("");
     setLocation(next);
+  }
+
+  async function saveChapterPacks() {
+    if (!chapter?.library_packs?.length || savingPacks) return;
+    setSavingPacks(true);
+    setSaveMessage("");
+    let completed = 0;
+    try {
+      for (const pack of chapter.library_packs) {
+        await studentApi("collection/" + encodeURIComponent(pack.set_id), "PUT");
+        completed += 1;
+      }
+      setSaveMessage(completed + " JEE pack(s) saved to My Library. Open Library to add them to Practice and send to Pi.");
+    } catch (error) {
+      setSaveMessage(completed + " pack(s) saved. " +
+        (error instanceof Error ? error.message : "Try saving the remaining packs again."));
+    } finally {
+      setSavingPacks(false);
+    }
   }
 
   async function check(event: FormEvent<HTMLFormElement>) {
@@ -157,13 +179,21 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
       <Link href={libraryHref}>Back to Library</Link>
       <h1 id="jee-main-title">JEE Main</h1>
       <p>Practise previous-year questions from MARKS, one at a time.</p>
-      {catalog && catalog.total > 0 && <p>{catalog.total.toLocaleString()} questions across {catalog.chapters.length} chapters</p>}
+      {catalog && catalog.total !== null && catalog.total > 0 && <p>{catalog.total.toLocaleString()} questions across {catalog.chapters.length} chapters</p>}
       {loadError && <div>
         <p role="alert">{loadError}</p>
         <button className="button" type="button" onClick={() => { setLoadError(""); setRetry(retry + 1); }}>Try again</button>
       </div>}
       {!catalog && !loadError && <p role="status">Loading the JEE Main question bank…</p>}
       {catalog?.chapters.length === 0 && <p>The JEE Main question bank is empty.</p>}
+      {chapter && Boolean(chapter.library_packs?.length) && <div className="jee-library-actions">
+        <p>{chapter.library_packs?.length} downloadable pack(s) for this chapter</p>
+        <button type="button" className="button secondary" disabled={savingPacks}
+          onClick={() => void saveChapterPacks()}>
+          {savingPacks ? "Saving…" : "Save chapter packs to My Library"}
+        </button>
+        {saveMessage && <p role="status">{saveMessage}</p>}
+      </div>}
       {chapter && <div className="jee-filters">
         <label>Subject<select value={chapter.subject} disabled={checking} onChange={event => {
           const next = catalog?.chapters.find(item => item.subject === event.target.value);
