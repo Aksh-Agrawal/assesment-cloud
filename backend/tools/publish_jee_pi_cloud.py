@@ -12,12 +12,13 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx
 from sqlalchemy.engine import make_url
 
 from backend.app.api.routes.health import ALEMBIC_HEAD
 from backend.app.config import Settings
 from backend.app.db.session import create_database_engine, create_session_factory
-from backend.app.services.storage import make_storage
+from backend.app.services.storage import SupabaseStorageBackend
 from backend.tools.publish_jee_pi import load
 from shared.validator import validate_pack_bytes
 
@@ -158,8 +159,22 @@ def main():
             head = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
             if head != ALEMBIC_HEAD:
                 raise SystemExit("Database migration is not current; refusing publication.")
-        with create_session_factory(engine)() as session:
-            packs, questions, figures = load(session, make_storage(settings), args.prepared)
+        with (
+            create_session_factory(engine)() as session,
+            SupabaseStorageBackend(
+                settings.supabase_url, settings.supabase_service_role_key,
+                settings.supabase_storage_bucket,
+            ) as storage,
+        ):
+            try:
+                packs, questions, figures = load(
+                    session, storage, args.prepared, report=lambda message: print(message, flush=True),
+                )
+            except httpx.TransportError as error:
+                raise SystemExit(
+                    f"Storage connection failed after retries ({type(error).__name__}). "
+                    "Run the same release again once the connection is stable."
+                ) from None
             if (packs, questions, figures) != (
                 summary["packs"], summary["questions"], summary["figures"]
             ):

@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.db.models import (
     Attempt,
+    AttemptResponse,
     ContentVersion,
     PracticeSession,
     QuestionSet,
@@ -49,6 +50,18 @@ def require_practice(session, account, attempt_id, *, lock=False):
 
 def questions(snapshot):
     return sorted(snapshot["questions"], key=lambda q: (q["position"], q["id"]))
+
+
+def read_practice_pack(storage, pack):
+    """Load a pinned pack through the same storage path as browser practice."""
+    try:
+        data = storage.get(pack.storage_path)
+        validated = validate_pack_bytes(data)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(503, "Practice content temporarily unavailable") from None
+    if validated.sha256 != pack.sha256 or len(data) != pack.size_bytes:
+        raise HTTPException(503, "Practice content temporarily unavailable")
+    return json.loads(data)
 
 
 def question_figure_key(question, field="media_ref"):
@@ -135,6 +148,60 @@ def score_practice(row):
         "scoring": "server",
     }
     return validated, by_id, answers, summary
+
+
+def complete_practice(session, row, submitted_revision, now):
+    """Persist a confirmed web practice result in the caller's transaction."""
+    content, by_id, answers, summary = score_practice(row)
+    attempt = Attempt(
+        device_attempt_id=row.id,
+        study_profile_id=row.study_profile_id,
+        source="web",
+        institute_assignment_id=row.institute_assignment_id,
+        ownership_state="owned",
+        authenticated_device_id=None,
+        device_id=None,
+        profile_id="web",
+        server_user_id=None,
+        payload_version=1,
+        question_set_id=content.id,
+        question_set_version=content.version,
+        marking_correct=content.marking.correct,
+        marking_wrong=content.marking.wrong,
+        marking_skip=content.marking.skip,
+        started_at=row.started_at,
+        completed_at=now,
+        duration_ms=summary["duration_ms"],
+        score=summary["score"],
+        result_snapshot=summary,
+        payload_hash=fingerprint({"content": row.content_snapshot, "progress": row.progress}),
+        created_at=now,
+    )
+    attempt.responses = [
+        AttemptResponse(
+            device_response_id=a.id,
+            question_id=a.question_id,
+            selected_key=a.selected_key,
+            confidence=a.confidence.value if a.confidence else None,
+            is_correct=by_id[a.question_id].is_correct(a.selected_key)
+            if a.selected_key
+            else None,
+            response_time_ms=a.response_time_ms,
+            marked_review=a.marked_review,
+            first_shown_at=row.started_at if a.response_time_ms or a.selected_key else None,
+            answered_at=now if a.selected_key else None,
+        )
+        for a in answers
+    ]
+    session.add(attempt)
+    session.flush()
+    row.status, row.completed_attempt_id, row.submitted_revision = (
+        "completed",
+        attempt.id,
+        submitted_revision,
+    )
+    row.revision, row.updated_at = submitted_revision + 1, now
+    return attempt
 
 
 def owned_attempt_query(account):

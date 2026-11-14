@@ -112,6 +112,8 @@ def pairing_status(session: Session, session_id: UUID, claim_secret: str, *, now
 def claim_credential(
     session: Session, session_id: UUID, claim_secret: str, *, now: datetime
 ) -> str:
+    pairing = _verified_session(session, session_id, claim_secret)
+    session.scalar(select(Device.id).where(Device.id == pairing.device_id).with_for_update())
     pairing = _verified_session(session, session_id, claim_secret, lock=True)
     if pairing.status != "approved" or _aware(pairing.expires_at) <= now:
         if pairing.status == "approved" and _aware(pairing.expires_at) <= now:
@@ -168,7 +170,7 @@ def _verified_session(
 ) -> PairingSession:
     statement = select(PairingSession).where(PairingSession.id == session_id)
     if lock:
-        statement = statement.with_for_update()
+        statement = statement.with_for_update().execution_options(populate_existing=True)
     pairing = session.scalar(statement)
     if pairing is None or not hmac.compare_digest(
         pairing.claim_secret_hash, hash_secret(claim_secret)

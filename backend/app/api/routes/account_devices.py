@@ -1,13 +1,19 @@
 """Student self-service ownership and device-authorized profile synchronization."""
 
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 
-from backend.app.api.dependencies import AuthenticatedDevice, authenticate_device
+from backend.app.api.dependencies import (
+    AuthenticatedDevice,
+    authenticate_locked_device,
+    bearer,
+    verified_device_credential,
+)
 from backend.app.api.routes.student import DB, NewProfile, Student, create_profile, profile_view
 from backend.app.db.models import (
     AccountDeviceLink,
@@ -22,7 +28,7 @@ from backend.app.db.models import (
 from backend.app.services.pairing import _aware, hash_secret
 
 router = APIRouter(tags=["account devices"])
-DeviceActor = Annotated[AuthenticatedDevice, Depends(authenticate_device)]
+DeviceActor = Annotated[AuthenticatedDevice, Depends(authenticate_locked_device)]
 
 
 class Code(BaseModel):
@@ -31,9 +37,8 @@ class Code(BaseModel):
 
 def pending(session, code, now):
     row = session.scalar(
-        select(PairingSession)
+        select(PairingSession).execution_options(populate_existing=True)
         .where(PairingSession.code_hash == hash_secret(code.replace("-", "").strip()))
-        .with_for_update()
     )
     if row is None:
         raise HTTPException(404, "Pairing code not found")
@@ -88,23 +93,23 @@ def connect(body: Code, request: Request, session: DB, account: Student):
     now = request.app.state.clock()
     row = pending(session, body.code, now)
     device, owner = ensure_free(session, account, row.device_id)
+    row = pending(session, body.code, now)
     if owner is None:
-        session.add(
-            AccountDeviceLink(
-                id=uuid4(),
-                account_id=account.id,
-                device_id=device.id,
-                status="active",
-                created_at=now,
-            )
+        owner = AccountDeviceLink(
+            id=uuid4(),
+            account_id=account.id,
+            device_id=device.id,
+            status="active",
+            created_at=now,
         )
+        session.add(owner)
     row.status, row.approved_at = "approved", now
-    sync_links(session, account, device.id, now)
+    sync_links(session, owner, account, device.id, now)
     session.commit()
     return {"status": "connected"}
 
 
-def sync_links(session, account, device_id, now):
+def sync_links(session, owner, account, device_id, now):
     profiles = session.scalars(
         select(StudyProfile).where(
             StudyProfile.account_id == account.id, StudyProfile.status == "active"
@@ -117,30 +122,44 @@ def sync_links(session, account, device_id, now):
         ProfileDeviceLink.status == "active",
         ProfileDeviceLink.study_profile_id.not_in(active_ids),
     ).values(status="revoked", revoked_at=now, updated_at=now))
+    links = {}
+    previous_local_ids = {}
+    suppressed = set()
+    for row in session.scalars(select(ProfileDeviceLink).where(
+        ProfileDeviceLink.device_id == device_id,
+        ProfileDeviceLink.student_account_id == account.id,
+        ProfileDeviceLink.study_profile_id.in_(active_ids),
+    ).order_by(ProfileDeviceLink.created_at, ProfileDeviceLink.id).with_for_update()):
+        previous_local_ids[row.study_profile_id] = row.local_profile_id
+        if row.status == "active":
+            links.setdefault(row.study_profile_id, []).append(row)
+        elif row.unlinked_account_link_id == owner.id:
+            suppressed.add(row.study_profile_id)
     result = []
     for profile in profiles:
-        # Cloud-derived local IDs never attach or reinterpret legacy anonymous data.
-        local_id = "cloud-" + str(profile.id)
-        link = session.scalar(
-            select(ProfileDeviceLink).where(
-                ProfileDeviceLink.device_id == device_id,
-                ProfileDeviceLink.local_profile_id == local_id,
-                ProfileDeviceLink.status == "active",
-            )
-        )
+        canonical_id = "cloud-" + str(profile.id)
+        active = links.get(profile.id, [])
+        link = next((row for row in active if row.local_profile_id == canonical_id),
+                    active[0] if active else None)
+        if link is None and profile.id in suppressed:
+            continue
         if link is None:
             link = ProfileDeviceLink(
                 id=uuid4(),
                 student_account_id=account.id,
                 study_profile_id=profile.id,
                 device_id=device_id,
-                local_profile_id=local_id,
+                local_profile_id=previous_local_ids.get(profile.id, canonical_id),
                 status="active",
                 created_at=now,
                 updated_at=now,
             )
             session.add(link)
-        result.append({**profile_view(profile), "local_profile_id": local_id, "link_id": link.id})
+        for extra in active:
+            if extra is not link:
+                extra.status = "revoked"
+                extra.updated_at = extra.revoked_at = now
+        result.append({**profile_view(profile), "local_profile_id": link.local_profile_id, "link_id": link.id})
     return result
 
 
@@ -188,11 +207,18 @@ def devices(request: Request, session: DB, account: Student):
     ]
 
 
-def disconnect_owned(session, owner, now):
+def disconnect_owned(session, owner, now, *, credential_id=None):
     owner.status, owner.revoked_at = "revoked", now
+    owner.disconnect_credential_id = credential_id or session.scalar(
+        select(DeviceCredential.credential_id).where(
+            DeviceCredential.device_id == owner.device_id, DeviceCredential.status == "active",
+        ).order_by(DeviceCredential.created_at.desc()).limit(1)
+    )
     session.execute(
         update(ProfileDeviceLink)
-        .where(ProfileDeviceLink.device_id == owner.device_id, ProfileDeviceLink.status == "active")
+        .where(ProfileDeviceLink.device_id == owner.device_id,
+               ProfileDeviceLink.student_account_id == owner.account_id,
+               ProfileDeviceLink.status == "active")
         .values(status="revoked", revoked_at=now, updated_at=now)
     )
     session.execute(
@@ -200,17 +226,29 @@ def disconnect_owned(session, owner, now):
         .where(DeviceCredential.device_id == owner.device_id, DeviceCredential.status == "active")
         .values(status="revoked", revoked_at=now)
     )
+    session.execute(
+        update(PairingSession).where(
+            PairingSession.device_id == owner.device_id,
+            PairingSession.status.in_(("pending", "approved")),
+        ).values(status="expired")
+    )
     session.commit()
     return {"status": "disconnected"}
 
 
 @router.post("/api/v1/student/devices/disconnect")
 def disconnect(request: Request, session: DB, account: Student):
-    owner = session.scalar(
-        select(AccountDeviceLink)
+    device_id = session.scalar(
+        select(AccountDeviceLink.device_id)
         .where(AccountDeviceLink.account_id == account.id, AccountDeviceLink.status == "active")
-        .with_for_update()
     )
+    if device_id is None:
+        raise HTTPException(404, "No connected Raspberry Pi")
+    session.scalar(select(Device.id).where(Device.id == device_id).with_for_update())
+    owner = session.scalar(select(AccountDeviceLink).where(
+        AccountDeviceLink.device_id == device_id, AccountDeviceLink.account_id == account.id,
+        AccountDeviceLink.status == "active",
+    ).with_for_update())
     if owner is None:
         raise HTTPException(404, "No connected Raspberry Pi")
     return disconnect_owned(session, owner, request.app.state.clock())
@@ -232,8 +270,8 @@ def device_owner(session, device):
 
 @router.get("/api/v1/device-account")
 def device_account(request: Request, session: DB, device: DeviceActor):
-    _, account = device_owner(session, device)
-    profiles = sync_links(session, account, device.database_id, request.app.state.clock())
+    owner, account = device_owner(session, device)
+    profiles = sync_links(session, owner, account, device.database_id, request.app.state.clock())
     count = len(
         session.scalars(select(StudyProfile.id).where(
             StudyProfile.account_id == account.id, StudyProfile.status == "active")).all()
@@ -255,6 +293,26 @@ def device_create(body: NewProfile, request: Request, session: DB, device: Devic
 
 
 @router.post("/api/v1/device-account/disconnect")
-def device_disconnect(request: Request, session: DB, device: DeviceActor):
-    owner, _ = device_owner(session, device)
-    return disconnect_owned(session, owner, request.app.state.clock())
+def device_disconnect(
+    request: Request, session: DB,
+    auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    account_id: UUID | None = None,
+):
+    credential, device = verified_device_credential(session, auth, lock_device=True)
+    if credential.status != "active" or device.status != "active":
+        receipt_query = select(AccountDeviceLink.id).where(
+            AccountDeviceLink.device_id == device.id, AccountDeviceLink.status == "revoked",
+            AccountDeviceLink.disconnect_credential_id == credential.credential_id,
+        )
+        if account_id is not None:
+            receipt_query = receipt_query.where(AccountDeviceLink.account_id == account_id)
+        if session.scalar(receipt_query) is not None:
+            return {"status": "disconnected"}
+        raise HTTPException(401, "Invalid device credential")
+    owner = session.scalar(select(AccountDeviceLink).where(
+        AccountDeviceLink.device_id == device.id, AccountDeviceLink.status == "active",
+    ).with_for_update())
+    if owner is None or (account_id is not None and owner.account_id != account_id):
+        raise HTTPException(403, "The requested account is not connected to this device.")
+    return disconnect_owned(session, owner, request.app.state.clock(),
+                            credential_id=credential.credential_id)

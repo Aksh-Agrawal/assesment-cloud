@@ -1,6 +1,5 @@
 """Student-owned browser drafts and unified completed web/device history."""
 
-import json
 from collections import Counter
 from random import Random
 from typing import Literal
@@ -15,7 +14,6 @@ from sqlalchemy.exc import IntegrityError
 from backend.app.api.routes.student import DB, Student, owned
 from backend.app.db.models import (
     Attempt,
-    AttemptResponse,
     LibrarySelection,
     PracticeSession,
     QuestionPack,
@@ -25,21 +23,21 @@ from backend.app.schemas.attempts import ANSWER_PATTERN
 from backend.app.services.library import latest
 from backend.app.services.pairing import _aware
 from backend.app.services.practice import (
+    complete_practice,
     fingerprint,
     history_view,
     owned_attempt_query,
     practice_view,
     question_figure_key,
     questions,
+    read_practice_pack,
     require_history,
     require_practice,
     retained_content,
-    score_practice,
 )
 from backend.app.services.recovery import recovery_concepts
 from shared.hashing import sha256_bytes
 from shared.models import is_decimal_answer
-from shared.validator import validate_pack_bytes
 
 router = APIRouter(prefix="/api/v1/student", tags=["student practice and history"])
 MAX_PRACTICE_QUESTIONS = 10_000
@@ -107,7 +105,7 @@ def setup(profile_id: UUID, request: Request, session: DB, account: Student,
                                       request.app.state.clock())
     facets = Counter()
     if assignment is None:
-        snapshot = read_practice_pack(request, pack)
+        snapshot = read_practice_pack(request.app.state.storage, pack)
         facets.update(question_facets(q) for q in snapshot["questions"])
     return {
         "title": assignment.title if assignment else pack.title,
@@ -169,7 +167,7 @@ def start(profile_id: UUID, body: Start, request: Request, session: DB, account:
         raise HTTPException(409, "Practice identity unavailable")
     now = request.app.state.clock()
     pack, _ = available_pack(session, account, profile, body.set_id, body.institute_assignment_id, now)
-    snapshot = read_practice_pack(request, pack)
+    snapshot = read_practice_pack(request.app.state.storage, pack)
     if body.configuration is not None:
         snapshot = configured_snapshot(snapshot, body.configuration, body.attempt_id)
     row = new_draft(profile, pack, snapshot, body.attempt_id, now,
@@ -181,17 +179,6 @@ def start(profile_id: UUID, body: Start, request: Request, session: DB, account:
         session.rollback()
         return match_start(require_practice(session, account, body.attempt_id), profile, body)
     return practice_view(row)
-
-
-def read_practice_pack(request, pack):
-    try:
-        data = request.app.state.storage.get(pack.storage_path)
-        validated = validate_pack_bytes(data)
-    except (ValueError, FileNotFoundError):
-        raise HTTPException(503, "Practice content temporarily unavailable") from None
-    if validated.sha256 != pack.sha256 or len(data) != pack.size_bytes:
-        raise HTTPException(503, "Practice content temporarily unavailable")
-    return json.loads(data)
 
 
 def new_draft(profile, pack, snapshot, attempt_id, now, *, assignment_id=None,
@@ -261,7 +248,7 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
 
     pack_id, question_id = concept.candidate
     pack = session.get(QuestionPack, pack_id)
-    snapshot = read_practice_pack(request, pack)
+    snapshot = read_practice_pack(request.app.state.storage, pack)
     question = next((q for q in snapshot["questions"] if q["id"] == question_id), None)
     if question is None:
         raise HTTPException(503, "Recovery question temporarily unavailable.")
@@ -457,56 +444,8 @@ def submit(attempt_id: UUID, body: Submit, request: Request, session: DB, accoun
                 session, session.get(Attempt, completed.completed_attempt_id), detail=True
             )
         raise HTTPException(409, "Practice progress changed")
-    content, by_id, answers, summary = score_practice(row)
     now = max(request.app.state.clock(), _aware(row.started_at))
-    attempt = Attempt(
-        device_attempt_id=row.id,
-        study_profile_id=row.study_profile_id,
-        source="web",
-        institute_assignment_id=row.institute_assignment_id,
-        ownership_state="owned",
-        authenticated_device_id=None,
-        device_id=None,
-        profile_id="web",
-        server_user_id=None,
-        payload_version=1,
-        question_set_id=content.id,
-        question_set_version=content.version,
-        marking_correct=content.marking.correct,
-        marking_wrong=content.marking.wrong,
-        marking_skip=content.marking.skip,
-        started_at=row.started_at,
-        completed_at=now,
-        duration_ms=summary["duration_ms"],
-        score=summary["score"],
-        result_snapshot=summary,
-        payload_hash=fingerprint({"content": row.content_snapshot, "progress": row.progress}),
-        created_at=now,
-    )
-    attempt.responses = [
-        AttemptResponse(
-            device_response_id=a.id,
-            question_id=a.question_id,
-            selected_key=a.selected_key,
-            confidence=a.confidence.value if a.confidence else None,
-            is_correct=by_id[a.question_id].is_correct(a.selected_key)
-            if a.selected_key
-            else None,
-            response_time_ms=a.response_time_ms,
-            marked_review=a.marked_review,
-            first_shown_at=row.started_at if a.response_time_ms or a.selected_key else None,
-            answered_at=now if a.selected_key else None,
-        )
-        for a in answers
-    ]
-    session.add(attempt)
-    session.flush()
-    row.status, row.completed_attempt_id, row.submitted_revision = (
-        "completed",
-        attempt.id,
-        body.revision,
-    )
-    row.revision, row.updated_at = body.revision + 1, now
+    attempt = complete_practice(session, row, body.revision, now)
     session.commit()
     return history_view(session, attempt, detail=True)
 

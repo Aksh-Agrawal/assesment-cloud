@@ -18,10 +18,11 @@ sys.path.append(os.environ["DEVICE_REPO_PATH"])
 import httpx
 from app.api.client import DeviceApi
 from app.assessment import AssessmentApplication
+from app.auth.account_device import sync_account, unlink_relationship
 from app.auth.credentials import CredentialStore, DeviceCredential
 from app.config import AppConfig
 from app.core.models import Confidence, Profile
-from app.data.repo import Repository
+from app.data.repo import Repository, SyncStatus
 from app.sync import service
 from app.sync.scheduler import AutoSyncScheduler
 from app.ui.controller import UIController
@@ -81,6 +82,107 @@ def deliver(client, profile, mapping, set_id="biology-cell-practice-01"):
     assert client.post(path + "/deliveries", headers=ORIGIN,
         json={"link_id": mapping["link_id"]}).status_code == 201
     return path
+
+
+def test_unlink_retries_restart_and_switch_accounts_without_moving_attempts(client, setup_sync):
+    config, store, profiles, mappings, requests, faults = setup_sync
+    first, second = mappings[:2]
+    local = first["local_profile_id"]
+    deliver(client, next(profile for profile in profiles if profile["id"] == first["id"]), first)
+    service.run_cycle(config, refresh=True)
+
+    with Repository(config.database_path) as repo:
+        assessment = AssessmentApplication(repo)
+        completed = assessment.start_test(local, "biology-cell-practice-01", 1)
+        assessment.select_answer("A")
+        assessment.continue_unrated()
+        assessment.request_submit()
+        assessment.submit()
+        partial = AssessmentApplication(repo).start_test(local, "biology-cell-practice-01", 1)
+        responses = repo.get_attempt_responses(completed.id)
+        pending = repo.get_attempt_sync_state(completed.id)
+        assert pending.status is SyncStatus.PENDING
+        repo.set_setting("last_active_profile_id", local)
+        transport = service.DeviceApi(config).transport
+
+        faults["/profile-links/unlink"] = 403
+        with pytest.raises(RuntimeError, match="Server unavailable"):
+            unlink_relationship(config, store, repo, scope="profile", profile_id=local, transport=transport)
+        assert repo.get_profile(local).link_state == "linked"
+        assert repo.get_setting("unlink_message").startswith("Could not confirm")
+        faults["/profile-links/unlink"] = httpx.ConnectError("offline")
+        assert unlink_relationship(config, store, repo, scope="profile", profile_id=local,
+                                   transport=transport) == "pending"
+        assert repo.get_profile(local).link_state == "linked"
+
+    faults.clear()
+    requests.clear()
+    service.run_cycle(config, refresh=True)
+    assert not any(completed.id in path for _, path, _ in requests)
+    with Repository(config.database_path) as repo:
+        assert repo.get_setting("pending_unlink") is None
+        assert repo.get_setting("last_active_profile_id") is None
+        assert repo.get_attempt(partial.id).status.value == "in_progress"
+        assert repo.get_attempt_responses(completed.id) == responses
+        assert repo.get_attempt_sync_state(completed.id) == pending
+        assert {p.id for p in UIController(repo, startup=True).profiles} == {
+            p["local_profile_id"] for p in mappings[1:]
+        }
+        faults["/device-account/disconnect"] = 503
+        with pytest.raises(httpx.HTTPStatusError):
+            unlink_relationship(config, store, repo, scope="account", transport=transport)
+        assert repo.get_student_account_context()["cloud_account_id"] == first["account_id"]
+        assert store.load_safe()
+
+    headers = {"Authorization": "Bearer " + TOKEN}
+
+    def lose_disconnect_response(request):
+        response = client.post(str(request.url), headers=headers)
+        assert response.json() == {"status": "disconnected"}
+        return httpx.ReadTimeout("response lost after commit")
+
+    faults["/device-account/disconnect"] = lose_disconnect_response
+    with Repository(config.database_path) as repo:
+        assert unlink_relationship(config, store, repo, scope="account", transport=transport) == "pending"
+        assert store.load_safe()
+        assert repo.get_student_account_context()
+    faults.clear()
+    service.run_cycle(config, refresh=True)
+    with Repository(config.database_path) as repo:
+        assert repo.get_student_account_context() is None
+        assert repo.get_setting("account_profiles") is None
+        assert repo.get_setting("pending_unlink") is None
+        assert UIController(repo, startup=True).profiles == ()
+        assert repo.get_attempt_sync_state(completed.id) == pending
+        assert not store.load_safe()
+
+    client.cookies.clear()
+    other = register(client, "account-b@example.test")
+    other_profile = create(client, "Account B learner")
+    intent = client.post("/api/v1/pairing/request", json={"device_id": str(DEVICE_UUID)}).json()
+    assert client.post(BASE + "/devices/connect", headers=ORIGIN,
+                       json={"code": intent["pairing_code"]}).status_code == 200
+    claim = client.post(f"/api/v1/pairing/{intent['session_id']}/claim",
+                        headers={"X-Pairing-Claim": intent["claim_secret"]}).json()
+    store.save(DeviceCredential(str(DEVICE_UUID), claim["credential"]))
+    assert client.post("/api/v1/device-account/disconnect", headers=headers,
+                       params={"account_id": first["account_id"]}).json() == {"status": "disconnected"}
+    wrong_account = client.post("/api/v1/device-account/disconnect",
+        headers={"Authorization": "Bearer " + claim["credential"]}, params={"account_id": first["account_id"]})
+    assert wrong_account.status_code == 403
+    assert client.post("/api/v1/profile-links/unlink", json={"local_profile_id": second["local_profile_id"],
+        "link_id": second["link_id"]}, headers={"Authorization": "Bearer " + claim["credential"]}).status_code == 403
+    with Repository(config.database_path) as repo:
+        for _ in range(2):
+            sync_account(config, store, repo, transport=transport)
+        [visible] = UIController(repo, startup=True).profiles
+        assert visible.cloud_profile_id == other_profile["id"]
+        assert visible.cloud_account_id == other["id"]
+        assert len(repo.list_profiles()) == 4
+        assert repo.get_attempt(completed.id).profile_id == local
+        assert repo.get_attempt_sync_state(completed.id) == pending
+        assert not repo.get_sync_eligible_attempts(now=datetime.now(UTC), limit=10, max_attempts=3)
+        assert repo.quick_check().ok
 
 
 def test_device_figure_and_delayed_recovery(client, setup_sync):

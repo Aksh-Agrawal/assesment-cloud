@@ -18,7 +18,7 @@ from shared.hashing import sha256_bytes
 from shared.validator import validate_pack_bytes
 
 
-def load(session, storage, root):
+def load(session, storage, root, *, report=None):
     paths = sorted(path for path in root.glob("jee-main-pi-*.json")
                    if path.name != "jee-main-pi-publication.json")
     if not paths:
@@ -33,15 +33,21 @@ def load(session, storage, root):
         prepared.append((json.loads(raw), pack))
         for question in pack.question_set.questions:
             refs.update(ref for ref in (question.media_ref, question.solution_ref) if ref)
-    for ref in sorted(refs):
+    if report:
+        report(f"Uploading or verifying {len(refs)} figure files.")
+    for index, ref in enumerate(sorted(refs), start=1):
         digest = Path(ref).stem
         key = f"figure-{digest}.png"
         raw = (root / key).read_bytes()
         if sha256_bytes(raw) != digest:
             raise ValueError("Offline figure integrity check failed")
         storage.put(key, raw)
+        if report and (index % 100 == 0 or index == len(refs)):
+            report(f"Figures ready: {index}/{len(refs)}")
+    if report:
+        report(f"Uploading pack files and preparing {len(prepared)} Library entries.")
     now = datetime.now(UTC)
-    for document, pack in prepared:
+    for index, (document, pack) in enumerate(prepared, start=1):
         meta = pack.question_set
         existing = session.get(QuestionSet, meta.id)
         if existing is None:
@@ -67,6 +73,8 @@ def load(session, storage, root):
         elif not publication.enabled:
             publication.enabled = True
             publication.updated_at = now
+        if report and (index % 100 == 0 or index == len(prepared)):
+            report(f"Library entries prepared: {index}/{len(prepared)}")
     session.commit()
     return len(prepared), sum(len(pack.question_set.questions) for _, pack in prepared), len(refs)
 

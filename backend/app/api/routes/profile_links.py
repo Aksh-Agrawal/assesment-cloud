@@ -10,7 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from backend.app.api.dependencies import AuthenticatedDevice, authenticate_device
+from backend.app.api.dependencies import (
+    AuthenticatedDevice,
+    authenticate_device,
+    authenticate_locked_device,
+)
 from backend.app.api.routes.student import DB, Student, owned
 from backend.app.db.models import (
     AccountDeviceLink,
@@ -26,6 +30,7 @@ from backend.app.services.profile_links import link_error
 
 router = APIRouter(tags=["profile linking"])
 DeviceActor = Annotated[AuthenticatedDevice, Depends(authenticate_device)]
+LockedDeviceActor = Annotated[AuthenticatedDevice, Depends(authenticate_locked_device)]
 PREFIX = "/api/v1/student/profiles/{profile_id}"
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -64,6 +69,20 @@ def link_view(session, row):
         "created_at": _aware(row.created_at),
         "revoked_at": _aware(row.revoked_at) if row.revoked_at else None,
     }
+
+
+def revoke_explicitly(session, row, now):
+    owner_id = session.scalar(select(AccountDeviceLink.id).where(
+        AccountDeviceLink.device_id == row.device_id,
+        AccountDeviceLink.account_id == row.student_account_id,
+        AccountDeviceLink.status == "active",
+    ))
+    # A retry for an old link must leave any replacement untouched.
+    if row.status == "active":
+        row.status = "revoked"
+        row.updated_at = row.revoked_at = now
+        row.unlinked_account_link_id = owner_id
+    session.commit()
 
 
 @router.post(PREFIX + "/link-sessions", status_code=201)
@@ -151,6 +170,13 @@ def links(profile_id: UUID, session: DB, account: Student):
 @router.delete(PREFIX + "/links/{link_id}")
 def revoke(profile_id: UUID, link_id: UUID, request: Request, session: DB, account: Student):
     owned(session, account, profile_id)
+    device_id = session.scalar(select(ProfileDeviceLink.device_id).where(
+        ProfileDeviceLink.id == link_id, ProfileDeviceLink.study_profile_id == profile_id,
+        ProfileDeviceLink.student_account_id == account.id,
+    ))
+    if device_id is None:
+        link_error("LINK_INVALID", 404)
+    session.scalar(select(Device.id).where(Device.id == device_id).with_for_update())
     row = session.scalar(
         select(ProfileDeviceLink)
         .where(
@@ -162,20 +188,15 @@ def revoke(profile_id: UUID, link_id: UUID, request: Request, session: DB, accou
     )
     if row is None:
         link_error("LINK_INVALID", 404)
-    if row.status == "active":
-        row.status = "revoked"
-        row.updated_at = row.revoked_at = request.app.state.clock()
-        session.commit()
+    revoke_explicitly(session, row, request.app.state.clock())
     return link_view(session, row)
 
 
 @router.post("/api/v1/profile-links/claim")
-def claim(body: Claim, request: Request, session: DB, device: DeviceActor):
+def claim(body: Claim, request: Request, session: DB, device: LockedDeviceActor):
     code = body.code.replace(" ", "").replace("-", "").upper()
     if len(code) != 10 or any(c not in ALPHABET for c in code):
         link_error("LINK_INVALID", 400)
-    # Serializes claims for the same device (including different codes/local IDs).
-    session.scalar(select(Device).where(Device.id == device.database_id).with_for_update())
     row = session.scalar(
         select(ProfileLinkSession)
         .where(ProfileLinkSession.code_hash == token_hash(request, "profile-link:" + code))
@@ -205,7 +226,9 @@ def claim(body: Claim, request: Request, session: DB, device: DeviceActor):
         link_error("LINK_OWNERSHIP_MISMATCH", 403)
     owner = session.scalar(select(AccountDeviceLink).where(
         AccountDeviceLink.device_id == device.database_id, AccountDeviceLink.status == "active"))
-    if owner and owner.account_id != profile.account_id:
+    if ((owner and owner.account_id != profile.account_id)
+            or (body.local_profile_id.startswith("cloud-")
+                and body.local_profile_id != "cloud-" + str(profile.id))):
         link_error("LINK_OWNERSHIP_MISMATCH", 403)
     previous = list(
         session.scalars(
@@ -216,6 +239,18 @@ def claim(body: Claim, request: Request, session: DB, device: DeviceActor):
         )
     )
     if any(p.status == "active" or p.study_profile_id != profile.id for p in previous):
+        link_error("LINK_PROFILE_CONFLICT")
+    if session.scalar(select(ProfileDeviceLink.id).where(
+        ProfileDeviceLink.device_id == device.database_id,
+        ProfileDeviceLink.study_profile_id == profile.id,
+        ProfileDeviceLink.status == "active",
+    ).limit(1)) is not None:
+        link_error("LINK_PROFILE_CONFLICT")
+    if owner and not previous and session.scalar(select(ProfileDeviceLink.id).where(
+        ProfileDeviceLink.device_id == device.database_id,
+        ProfileDeviceLink.study_profile_id == profile.id,
+        ProfileDeviceLink.unlinked_account_link_id == owner.id,
+    ).limit(1)) is not None:
         link_error("LINK_PROFILE_CONFLICT")
     # CAS supplies single-use semantics on SQLite too; insertion and consume commit together.
     won = session.execute(
@@ -258,20 +293,24 @@ def claim(body: Claim, request: Request, session: DB, device: DeviceActor):
 
 @router.get("/api/v1/profile-links/current")
 def current(local_profile_id: str, session: DB, device: DeviceActor):
+    owner_id = session.scalar(select(AccountDeviceLink.account_id).where(
+        AccountDeviceLink.device_id == device.database_id, AccountDeviceLink.status == "active",
+    ))
+    query = select(ProfileDeviceLink).where(
+        ProfileDeviceLink.device_id == device.database_id,
+        ProfileDeviceLink.local_profile_id == local_profile_id,
+    )
+    if owner_id is not None:
+        query = query.where(ProfileDeviceLink.student_account_id == owner_id)
     row = session.scalar(
-        select(ProfileDeviceLink)
-        .where(
-            ProfileDeviceLink.device_id == device.database_id,
-            ProfileDeviceLink.local_profile_id == local_profile_id,
-        )
-        .order_by((ProfileDeviceLink.status == "active").desc(),
+        query.order_by((ProfileDeviceLink.status == "active").desc(),
                   ProfileDeviceLink.created_at.desc(), ProfileDeviceLink.id.desc())
     )
     return link_view(session, row) if row else {"status": "unlinked"}
 
 
 @router.post("/api/v1/profile-links/unlink")
-def device_unlink(body: DeviceLinkInput, request: Request, session: DB, device: DeviceActor):
+def device_unlink(body: DeviceLinkInput, request: Request, session: DB, device: LockedDeviceActor):
     row = session.scalar(
         select(ProfileDeviceLink)
         .where(
@@ -283,7 +322,10 @@ def device_unlink(body: DeviceLinkInput, request: Request, session: DB, device: 
     )
     if row is None:
         link_error("LINK_OWNERSHIP_MISMATCH", 403)
-    row.status = "revoked"
-    row.updated_at = row.revoked_at = row.revoked_at or request.app.state.clock()
-    session.commit()
+    owner_id = session.scalar(select(AccountDeviceLink.account_id).where(
+        AccountDeviceLink.device_id == device.database_id, AccountDeviceLink.status == "active",
+    ))
+    if owner_id is not None and owner_id != row.student_account_id:
+        link_error("LINK_OWNERSHIP_MISMATCH", 403)
+    revoke_explicitly(session, row, request.app.state.clock())
     return link_view(session, row)
