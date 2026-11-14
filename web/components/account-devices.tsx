@@ -1,81 +1,58 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { studentApi, type StudentAccount, type StudyProfile } from "@/lib/student-api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { deviceConnectionLabel, studentApi, type StudentAccount, type StudentDevice, type StudyProfile } from "@/lib/student-api";
 import { useToast } from "@/components/toast";
 import { formatRelativeTime } from "@/lib/format";
 
-type Device = {
+type Device = StudentDevice & {
   id: string;
-  name: string;
-  status: string;
-  connection_state: string;
-  last_seen_at: string | null;
   software_version: string | null;
   downloaded_sets: number | null;
   pending_attempts: number | null;
-  last_heartbeat_at: string | null;
   sync_health: string | null;
-  online: boolean;
   auto_sync_enabled?: boolean | null;
   pending_changes?: number;
 };
 
-export default function AccountDevices({ account }: { account: StudentAccount }) {
+export default function AccountDevices({ account, profiles }: { account: StudentAccount; profiles: StudyProfile[] }) {
   const { showToast } = useToast();
-  const [profiles, setProfiles] = useState<StudyProfile[]>([]);
-  const [devices, setDevices] = useState<Device[]>([]);
+  const [deviceState, setDeviceState] = useState<{ devices: Device[] | null; error: string }>({ devices: null, error: "" });
+  const requestId = useRef(0);
+  const deviceCardHeading = useRef<HTMLHeadingElement>(null);
+  const connectButton = useRef<HTMLButtonElement>(null);
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
+    const id = ++requestId.current;
     try {
-      const [p, d] = await Promise.all([
-        studentApi<StudyProfile[]>("profiles"),
-        studentApi<Device[]>("devices"),
-      ]);
-      setProfiles(p);
-      setDevices(d);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to refresh device details.");
+      const devices = await studentApi<Device[]>("devices");
+      if (id === requestId.current) setDeviceState({ devices, error: "" });
+    } catch {
+      if (id === requestId.current) {
+        setDeviceState((current) => ({ ...current,
+          error: current.devices ? "Device status could not be refreshed. The status shown may be out of date." : "Device status could not be loaded.",
+        }));
+      }
     }
-  }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([studentApi<StudyProfile[]>("profiles"), studentApi<Device[]>("devices")])
-      .then(([p, d]) => {
-        if (active) {
-          setProfiles(p);
-          setDevices(d);
-        }
-      })
-      .catch((e) => {
-        if (active) setError(e instanceof Error ? e.message : "Unable to load account data.");
-      });
-
+    const initial = setTimeout(() => void load(), 0);
     const timer = setInterval(() => {
-      if (document.hidden) return;
-      Promise.all([studentApi<StudyProfile[]>("profiles"), studentApi<Device[]>("devices")])
-        .then(([p, d]) => {
-          if (active) {
-            setProfiles(p);
-            setDevices(d);
-          }
-        })
-        .catch(() => {
-          if (active) setError("Unable to refresh device status. Last displayed status may be out of date.");
-        });
+      if (!document.hidden) void load();
     }, 15000);
 
     return () => {
-      active = false;
+      requestId.current += 1;
+      clearTimeout(initial);
       clearInterval(timer);
     };
-  }, []);
+  }, [load]);
 
   async function act(action: () => Promise<void>, successMessage?: string) {
     setBusy(true);
@@ -95,6 +72,8 @@ export default function AccountDevices({ account }: { account: StudentAccount })
   }
 
   const activeProfiles = profiles.filter((p) => p.status === "active");
+  const { devices, error: deviceError } = deviceState;
+  const canConnect = devices && (!devices.length || devices.some((d) => d.connection_state === "verification_required" || d.connection_state === "revoked"));
 
   return (
     <section className="account-devices-page">
@@ -107,7 +86,7 @@ export default function AccountDevices({ account }: { account: StudentAccount })
         </div>
       </div>
 
-      {error && <p role="alert" className="error-banner">{error}</p>}
+      {error && !preview && !confirmDisconnect && <p role="alert" className="error-banner">{error}</p>}
 
       <div className="account-sections-grid">
         {/* Account Info Card */}
@@ -147,12 +126,12 @@ export default function AccountDevices({ account }: { account: StudentAccount })
         {/* Study Profiles Summary Card */}
         <div className="account-card">
           <div className="card-header-flex">
-            <h2>Study Profiles — {activeProfiles.length} / 3</h2>
-            <Link href="/profiles" className="button secondary btn-sm">
-              Manage Profiles
+            <h2>Study Profiles</h2>
+            <Link href="/profiles" className="button primary btn-sm">
+              {activeProfiles.length ? "Manage profiles" : "Create a profile"}
             </Link>
           </div>
-          <p className="help-text">Profiles organize your personal practice and institute work.</p>
+          <p className="help-text">{activeProfiles.length} of 3 active profiles. Profiles keep your practice and institute work together.</p>
 
           <div className="account-profiles-list">
             {profiles.map((p) => (
@@ -168,50 +147,41 @@ export default function AccountDevices({ account }: { account: StudentAccount })
             ))}
           </div>
 
-          <div className="card-footer-action">
-            {activeProfiles.length < 3 ? (
-              <Link href="/profiles" className="button primary btn-sm">
-                + Create Profile
-              </Link>
-            ) : (
+          {activeProfiles.length >= 3 && (
               <p className="limit-reached-note">
                 Profile limit reached. Archive an active profile to create or restore another.
               </p>
-            )}
-          </div>
+          )}
         </div>
 
         {/* Connected Raspberry Pi Card */}
         <div className="account-card device-card">
           <div className="card-header-flex">
-            <h2>Connected Raspberry Pi</h2>
-            <button
+            <h2 ref={deviceCardHeading} tabIndex={-1}>Raspberry Pi</h2>
+            {(deviceError || devices?.length) ? <button
               type="button"
               className="button secondary btn-sm"
               disabled={busy}
-              onClick={() => void act(load, "Device status updated.")}
+              onClick={() => void act(load)}
             >
-              Refresh device and sync status
-            </button>
+              {deviceError ? "Retry device status" : "Refresh device status"}
+            </button> : null}
           </div>
 
-          {devices.length > 0 ? (
-            devices.map((d) => (
+          {deviceError && <p role="alert" className="error-banner">{deviceError}</p>}
+          {!devices && !deviceError && (
+            <div className="device-detail-box device-loading" role="status">
+              <span className="visually-hidden">Checking for a connected Raspberry Pi.</span>
+              <span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" />
+            </div>
+          )}
+          {devices?.map((d) => (
               <article key={d.id} className="device-detail-box">
                 <div className="device-title-row">
                   <h3>{d.name}</h3>
-                  <div className="status-badges-group">
-                    <span className={`badge ${d.online ? "badge-success" : "badge-archived"}`}>
-                      {d.online ? "Online" : "Offline"}
-                    </span>
-                    <span className="badge badge-meta">
-                      {d.connection_state === "connected"
-                        ? "Connected"
-                        : d.connection_state === "pairing"
-                        ? "Waiting for Raspberry Pi to finish connecting"
-                        : "Reconnection required"}
-                    </span>
-                  </div>
+                  <span className={`badge ${d.connection_state === "connected" && d.online ? "badge-success" : "badge-meta"}`} aria-live="polite">
+                    {deviceConnectionLabel(d)}
+                  </span>
                 </div>
 
                 <div className="device-meta-grid">
@@ -221,29 +191,30 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                   </div>
                   <div>
                     <span className="field-label">Software</span>
-                    <p>{d.software_version || "Up to date (0.1.0)"}</p>
+                    <p>{d.software_version || "Version unavailable"}</p>
                   </div>
                   <div>
                     <span className="field-label">Downloaded sets</span>
-                    <p>{d.downloaded_sets ?? "0"}</p>
+                    <p>{d.downloaded_sets ?? "Count unavailable"}</p>
                   </div>
                 </div>
 
                 <div className="sync-status-box">
                   <h3>Sync status</h3>
                   <p>
-                    {d.pending_attempts && d.pending_attempts > 0
-                      ? `${d.pending_attempts} completed attempt(s) waiting to sync`
-                      : "All completed attempts synchronized"}
+                    {d.pending_attempts == null ? "Attempt sync status unavailable"
+                      : d.pending_attempts > 0 ? `${d.pending_attempts} completed attempts waiting to sync`
+                      : "All completed attempts synced"}
                   </p>
-                  <p>{d.pending_changes ? `${d.pending_changes} changes pending` : "✓ Up to date"}</p>
-                  <p>Automatic Sync: {d.auto_sync_enabled == null ? "Enabled" : d.auto_sync_enabled ? "On" : "Off"}</p>
+                  <p>{d.pending_changes == null ? "Content sync status unavailable"
+                    : d.pending_changes > 0 ? `${d.pending_changes} content changes pending` : "No content changes pending"}</p>
+                  <p>Automatic sync: {d.auto_sync_enabled == null ? "Status unavailable" : d.auto_sync_enabled ? "On" : "Off"}</p>
                   <p className="sync-health-pill">
                     {d.sync_health === "OK"
                       ? "Device reports healthy"
                       : d.sync_health
                       ? "Needs attention"
-                      : "Ready"}
+                      : "Device health unavailable"}
                   </p>
                 </div>
 
@@ -259,11 +230,10 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                   </button>
                 </div>
               </article>
-            ))
-          ) : null}
+            ))}
 
           {/* Connect Raspberry Pi section if not connected or needs connection */}
-          {(!devices.length || devices.some((d) => d.connection_state !== "connected")) && (
+          {canConnect && (
             <div className="connect-device-subpanel">
               <p className="connect-prompt">
                 {devices.length
@@ -297,15 +267,23 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                     }}
                   />
                 </label>
-                <button type="submit" className="button primary" disabled={busy}>
+                <button ref={connectButton} type="submit" className="button primary" disabled={busy || !code.trim()}>
                   Connect Raspberry Pi
                 </button>
               </form>
 
               {preview && (
-                <div role="dialog" aria-label="Confirm device connection" className="confirm-device-dialog">
+                <dialog aria-label="Confirm device connection" className="modal-card device-dialog"
+                  ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal(); }}
+                  onCancel={(event) => { if (busy) event.preventDefault(); }}
+                  onClose={() => {
+                    setPreview("");
+                    setError("");
+                    connectButton.current?.focus();
+                  }}>
                   <h3>Connect this Raspberry Pi?</h3>
                   <p>Device: {preview}</p>
+                  {error && <p role="alert" className="error-banner">{error}</p>}
                   <div className="button-group">
                     <button
                       type="button"
@@ -317,7 +295,8 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                           setPreview("");
                           setCode("");
                           await load();
-                        }, "Raspberry Pi connected successfully.")
+                          deviceCardHeading.current?.focus();
+                        }, "Connection approved. Finish connecting on your Raspberry Pi.")
                       }
                     >
                       Connect
@@ -325,12 +304,13 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                     <button
                       type="button"
                       className="button secondary"
-                      onClick={() => setPreview("")}
+                      disabled={busy}
+                      onClick={(event) => event.currentTarget.closest("dialog")?.close()}
                     >
                       Cancel
                     </button>
                   </div>
-                </div>
+                </dialog>
               )}
             </div>
           )}
@@ -339,8 +319,16 @@ export default function AccountDevices({ account }: { account: StudentAccount })
 
       {/* Disconnect Confirmation Modal */}
       {confirmDisconnect && (
-        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Confirm device disconnect">
-          <div className="modal-card">
+        <dialog className="modal-card device-dialog" aria-label="Confirm device disconnect"
+          ref={(dialog) => { if (dialog && !dialog.open) {
+            dialog.showModal();
+            dialog.querySelector<HTMLButtonElement>("button:last-child")?.focus();
+          } }}
+          onCancel={(event) => { if (busy) event.preventDefault(); }}
+          onClose={() => {
+            setConfirmDisconnect(null);
+            setError("");
+          }}>
             <h3>Disconnect Raspberry Pi?</h3>
             <p>
               Are you sure you want to disconnect this device from your account?
@@ -348,6 +336,7 @@ export default function AccountDevices({ account }: { account: StudentAccount })
             <p className="modal-note">
               Completed attempts and local assessments on your Raspberry Pi will be retained.
             </p>
+            {error && <p role="alert" className="error-banner">{error}</p>}
             <div className="modal-actions">
               <button
                 type="button"
@@ -358,6 +347,7 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                     await studentApi("devices/disconnect", "POST");
                     setConfirmDisconnect(null);
                     await load();
+                    deviceCardHeading.current?.focus();
                   }, "Device disconnected.")
                 }
               >
@@ -367,13 +357,12 @@ export default function AccountDevices({ account }: { account: StudentAccount })
                 type="button"
                 className="button secondary"
                 disabled={busy}
-                onClick={() => setConfirmDisconnect(null)}
+                onClick={(event) => event.currentTarget.closest("dialog")?.close()}
               >
                 Cancel
               </button>
             </div>
-          </div>
-        </div>
+        </dialog>
       )}
     </section>
   );

@@ -17,6 +17,24 @@ export type StudentAccount = {
   status?: string;
 };
 
+export type StudentDevice = {
+  name: string;
+  connection_state: string;
+  last_seen_at: string | null;
+  online: boolean;
+};
+
+export function deviceConnectionLabel(device: StudentDevice): string {
+  switch (device.connection_state) {
+    case "connected":
+      return device.online ? "Online" : "Offline";
+    case "pairing":
+      return "Waiting for Raspberry Pi to finish connecting";
+    default:
+      return "Reconnection required";
+  }
+}
+
 export type Pack = {
   set_id: string;
   version: number;

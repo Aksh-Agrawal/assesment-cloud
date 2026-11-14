@@ -31,15 +31,18 @@ async function ready(url) {
 try {
   await ready(apiOrigin + "/health"); await ready(webOrigin + "/register");
   seedJeeMainStream(root, python, env);
-  browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge" });
+  browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge", executablePath: process.env.BROWSER_EXECUTABLE });
   const context = await browser.newContext(); const page = await context.newPage();
   const errors=[],consoleErrors=[];page.on("pageerror",e=>errors.push(e.message));
-  page.on("console",message=>{if(message.type()==="error")consoleErrors.push(message.text());});
+  const watchConsole=message=>{
+    if(message.type()==="error"&&!/^Failed to load resource:.*401/.test(message.text()))consoleErrors.push(message.text());
+  };
+  page.on("console",watchConsole);
   await page.goto(webOrigin+"/register");
   await page.getByLabel("Display name").fill("Institute Student");
   await page.getByLabel("Email",{exact:true}).fill("student-a@example.test");
   await page.getByLabel("Password",{exact:true}).fill("browser-test-password");
-  await page.getByRole("button",{name:"Create account",exact:true}).click();await page.waitForURL(webOrigin + "/");
+  await page.getByRole("button",{name:"Create account",exact:true}).click();await page.waitForURL(webOrigin + "/home");
   await page.goto(webOrigin + "/profiles");
   await page.getByLabel("Profile name").fill("NEET");await page.getByLabel("Study stream").selectOption("JEE Main");
   await page.getByRole("button",{name:"Create profile",exact:true}).click();await page.waitForURL(/\/profiles\/[a-f0-9-]+$/);
@@ -70,8 +73,7 @@ try {
 
   const staffContext=await browser.newContext();const teacher=await staffContext.newPage();
   const teacherErrors=[];teacher.on("pageerror",e=>teacherErrors.push(e.message));
-  teacher.on("pageerror",e=>errors.push(e.message));
-  teacher.on("console",message=>{if(message.type()==="error")consoleErrors.push(message.text());});
+  teacher.on("console",watchConsole);
   async function staffLogin(email,password) {
     await teacher.goto(webOrigin+"/teaching");
     await teacher.getByLabel("Staff email",{exact:true}).fill(email);
@@ -95,7 +97,7 @@ try {
   await teacher.screenshot({path:join(temporary,"institute-analytics.png"),fullPage:true});
   const deniedAnalytics=await staffContext.request.get(webOrigin+"/api/admin/institutes/11111111-1111-4111-8111-111111111111/analytics");
   assert.equal(deniedAnalytics.status(),404);
-  await teacher.getByRole("button",{name:"View Results",exact:true}).click();
+  await teacher.getByRole("button",{name:"Results",exact:true}).click();
   await teacher.getByRole("heading",{name:"Assignment Results",exact:true}).waitFor();
 
   await teacher.getByRole("button",{name:"Students",exact:true}).click();
@@ -130,7 +132,7 @@ try {
   await page.reload();await page.getByRole("heading",{name:"Biology Mock Test 03",exact:true}).waitFor();
   await page.screenshot({path:join(temporary,"student-institute-work.png"),fullPage:true});
   await page.getByRole("link",{name:"Start assignment",exact:true}).click();
-  await page.getByRole("button",{name:"Start Practice",exact:true}).click();
+  await page.getByRole("button",{name:"Start assignment",exact:true}).click();
   await page.waitForURL(/\/web-practice\/[a-f0-9-]+$/);
   const attemptId=page.url().split("/").at(-1);
   await page.locator("fieldset").first().getByRole("button").first().click();

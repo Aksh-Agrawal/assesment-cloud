@@ -48,7 +48,7 @@ async function assertPageUsable(page) {
 try {
   await ready(apiOrigin + "/health"); await ready(webOrigin + "/login");
   seedJeeMainStream(root, python, env);
-  browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge" });
+  browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge", executablePath: process.env.BROWSER_EXECUTABLE });
   const context = await browser.newContext();
   const page = await context.newPage();
   const errors = [];
@@ -60,7 +60,7 @@ try {
   await page.getByLabel("Email", { exact: true }).fill("student-a@example.test");
   await page.getByLabel("Password", { exact: true }).fill("browser-test-password");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await page.waitForURL(webOrigin + "/");
+  await page.waitForURL(webOrigin + "/home");
   await page.goto(webOrigin + "/profiles");
   await page.getByLabel("Profile name").fill("NEET");
   await page.getByLabel("Study stream").selectOption("JEE Main");
@@ -144,30 +144,31 @@ try {
     await page.getByText(label, { exact: true }).waitFor();
   }
   await page.screenshot({ path: join(temporary, "my-library.png"), fullPage: true });
-  await page.getByRole("button", { name: "Remove from My Library", exact: true }).click();
-  await page.getByRole("heading", { name: "Removing from Raspberry Pi…", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Remove from Practice", exact: true }).click();
+  const removingStatus = page.locator(".pi-device-status-canonical").getByText(/^(Removing from device…|Waiting for device)$/);
+  await removingStatus.waitFor();
   // Browser refresh must retain the persistent request while the device is offline.
   await page.reload();
-  await page.getByRole("heading", { name: "Removing from Raspberry Pi…", exact: true }).waitFor();
+  await removingStatus.waitFor();
   const operationBase = apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id;
   const pending = await fetch(operationBase + "/operations?local_profile_id=" + claimedLink.local_profile_id,
     { headers: deviceHeaders });
   assert.equal(pending.status, 200);
   const operation = (await pending.json()).removals[0];
-  for (const [status, label] of [["device_seen", "Device received"], ["removing", "Removing locally"]]) {
+  for (const [status, step] of [["device_seen", 2], ["removing", 3]]) {
     const ack = await fetch(operationBase + "/operations/" + operation.id + "/status", {
       method: "POST", headers: { ...deviceHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, revision: operation.revision, status }),
     });
     assert.equal(ack.status, 200);
-    await page.getByText(label, { exact: true }).waitFor();
+    await page.locator(`.pi-device-status-canonical progress[value="${step}"]`).waitFor();
   }
   const removed = await fetch(operationBase + "/operations/" + operation.id + "/status", {
     method: "POST", headers: { ...deviceHeaders, "Content-Type": "application/json" },
     body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, revision: operation.revision, status: "removed" }),
   });
   assert.equal(removed.status, 200);
-  await page.getByText("No available packs in your personal library.", { exact: true }).waitFor();
+  await page.locator(".pi-device-status-canonical").waitFor({ state: "detached" });
   await page.goto(webOrigin+"/library/"+profileUrl.split("/").at(-1));
   await page.getByRole("button",{name:"My Uploads",exact:true}).click();
   await page.getByRole("button",{name:"Create Question Set",exact:true}).click();
@@ -227,7 +228,7 @@ try {
   await page.getByLabel("Email", { exact: true }).fill("student-a@example.test");
   await page.getByLabel("Password", { exact: true }).fill("browser-test-password");
   await page.getByRole("button", { name: "Log in", exact: true }).click();
-  await page.waitForURL(webOrigin + "/");
+  await page.waitForURL(webOrigin + "/home");
   await page.goto(profileUrl);
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Archive profile", exact: true }).click();
@@ -255,7 +256,7 @@ try {
   await other.getByLabel("Email", { exact: true }).fill("student-b@example.test");
   await other.getByLabel("Password", { exact: true }).fill("browser-test-password");
   await other.getByRole("button", { name: "Create account", exact: true }).click();
-  await other.waitForURL(webOrigin + "/");
+  await other.waitForURL(webOrigin + "/home");
   await other.goto(webOrigin+"/analytics/"+neetId);
   await other.getByRole("alert").getByText("Profile not found",{exact:true}).waitFor();
   assert.equal(await other.getByRole("link",{name:"View History",exact:true}).count(),0);

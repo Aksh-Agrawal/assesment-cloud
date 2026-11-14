@@ -111,7 +111,7 @@ try {
   await page.getByLabel("Email", { exact: true }).fill("mira@example.test");
   await page.getByLabel("Password", { exact: true }).fill("browser-test-password");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await page.waitForURL(webOrigin + "/");
+  await page.waitForURL(webOrigin + "/home");
   await page.getByRole("heading", { name: "Create your study profile" }).waitFor();
   const streams = page.getByLabel("Study stream");
   await streams.getByRole("option", { name: "IAT", exact: true }).waitFor({ state: "attached" });
@@ -340,7 +340,7 @@ try {
   await page.getByLabel("Email", { exact: true }).fill("mira@example.test");
   await page.getByLabel("Password", { exact: true }).fill("browser-test-password");
   await page.getByRole("button", { name: "Log in", exact: true }).click();
-  await page.waitForURL(webOrigin + "/");
+  await page.waitForURL(webOrigin + "/home");
   await page.getByRole("heading", { name: "Welcome, Mira." }).waitFor();
   assert.deepEqual(errors, []);
   console.log("PASS: login and signup, password visibility, published-stream enforcement, legacy profile editing, practice, and responsive Edge checks.");

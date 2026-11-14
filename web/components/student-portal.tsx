@@ -20,38 +20,32 @@ import { ApiError } from "@/lib/api";
 import type { HistoryAttempt } from "@/lib/practice";
 import { studentApi, type StudentAccount, type StudyProfile } from "@/lib/student-api";
 
-const navigation = [
-  ["", "Home"],
-  ["profiles", "Profiles"],
-  ["library", "Library"],
-  ["practice", "Practice & Downloads"],
-  ["history", "History"],
-  ["institute", "Institute"],
-  ["analytics", "Analytics"],
-  ["account", "Account & Devices"],
-];
-
-const workspaceNavigation = [
-  ["", "Home", "m3 11 9-8 9 8 M5 10v11h14V10 M10 21v-6h4v6"],
+const primaryNavigation = [
+  ["home", "Home", "m3 11 9-8 9 8 M5 10v11h14V10 M10 21v-6h4v6"],
   ["library", "Library", "M4 4h4v16H4z M10 4h4v16h-4z M16 5l4-1 4 15-4 1z"],
   ["practice", "Practice", "M8 4H5v17h14V4h-3 M9 3h6v4H9z M8 13l3 3 5-6"],
   ["history", "History", "M3 12a9 9 0 1 1 3 7 M3 7v5h5 M12 7v5l3 2"],
-  ["analytics", "Analytics", "M3 3h7v7H3z M14 3h7v4h-7z M3 14h7v7H3z M14 11h7v10h-7z"],
-  ["profiles", "Profiles", "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 5 0 0 1 16 0v2"],
-  ["institute", "Institute", "m2 9 10-5 10 5-10 5z M6 11v6c3 3 9 3 12 0v-6"],
-  ["account", "Account & Devices", "M3 4h18v12H3z M8 21h8 M12 16v5"],
 ] as const;
+
+const secondaryNavigation = [
+  ["profiles", "Profiles", "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 5 0 0 1 16 0v2"],
+  ["account", "Account & Devices", "M3 4h18v12H3z M8 21h8 M12 16v5"],
+  ["institutes", "Institute", "m2 9 10-5 10 5-10 5z M6 11v6c3 3 9 3 12 0v-6"],
+  ["analytics", "Analytics", "M3 3h7v7H3z M14 3h7v4h-7z M3 14h7v7H3z M14 11h7v10h-7z"],
+] as const;
+
+const profileSections = ["library", "practice", "analytics", "institutes"];
 
 export default function StudentPortal({ route }: { route: string[] }) {
   const router = useRouter();
-  const section = route[0] || "";
+  const section = route[0] === "institute" ? "institutes" : route[0] || "home";
   const profileId = section === "profiles" ? route[1] : undefined;
   const analyticsId = section === "analytics" ? route[1] : undefined;
   const authPage = section === "login" || section === "register";
-  const isHome = section === "" || section === "home";
+  const isHome = section === "home";
 
   const [rememberedProfile, setRememberedProfile] = useState("");
-  const routeProfile = ["profiles", "library", "practice", "analytics", "institute"].includes(section)
+  const routeProfile = section === "profiles" || profileSections.includes(section)
     ? route[1]
     : section === "history" && route[1] === "profile"
     ? route[2]
@@ -61,7 +55,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
 
   function studentPath(path: string, targetProfileId?: string) {
     const prof = targetProfileId || navigationProfile;
-    if (prof && ["library", "practice", "analytics", "institute"].includes(path)) {
+    if (prof && profileSections.includes(path)) {
       return "/" + path + "/" + prof;
     }
     if (prof && path === "history") {
@@ -86,6 +80,8 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const [analyticsLoad, setAnalyticsLoad] = useState(0);
   const [attemptSearch, setAttemptSearch] = useState({ profileId: "", query: "" });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [loadRevision, setLoadRevision] = useState(0);
+  const [workspaceUnavailable, setWorkspaceUnavailable] = useState(false);
 
   async function refreshProfiles() {
     try {
@@ -114,7 +110,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
     if (target) {
       showToast(`Switched to ${target.name}.`, "success");
     }
-    if (["library", "practice", "analytics", "institute"].includes(section)) {
+    if (profileSections.includes(section)) {
       router.push("/" + section + "/" + newId);
     } else if (section === "history") {
       router.push("/history/profile/" + newId);
@@ -124,18 +120,21 @@ export default function StudentPortal({ route }: { route: string[] }) {
   useEffect(() => {
     let active = true;
     async function load() {
+      let workspaceReady = false;
       try {
         const me = await studentApi<StudentAccount>("me");
         if (!active) return;
         setAccount(me);
         if (authPage) {
-          window.location.replace("/");
+          window.location.replace("/home");
           return;
         }
         const available = await studentApi<StudyProfile[]>("profiles");
         if (!active) return;
         setProfiles(available);
         setError("");
+        setWorkspaceUnavailable(false);
+        workspaceReady = true;
         const preferred = routeProfile || (typeof localStorage !== "undefined" ? localStorage.getItem("study-profile") : null);
         const selected =
           available.find((p) => p.id === preferred && p.status === "active") ||
@@ -168,6 +167,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
           if (!authPage) window.location.replace("/login");
         } else {
           setError(e instanceof Error ? e.message : "Unable to load your account.");
+          setWorkspaceUnavailable(!workspaceReady);
         }
       } finally {
         if (active) setLoading(false);
@@ -177,7 +177,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
     return () => {
       active = false;
     };
-  }, [section, profileId, authPage, analyticsId, routeProfile, analyticsLoad]);
+  }, [section, profileId, authPage, analyticsId, routeProfile, analyticsLoad, loadRevision]);
 
   async function perform(action: () => Promise<void>) {
     setError("");
@@ -207,7 +207,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
         password: data.get("password"),
         ...(section === "register" ? { display_name: data.get("display_name") } : {}),
       });
-      window.location.replace("/");
+      window.location.replace("/home");
     });
   }
 
@@ -241,6 +241,20 @@ export default function StudentPortal({ route }: { route: string[] }) {
     localStorage.setItem("study-profile", saved.id);
   }
 
+  function navigationLinks(links: ReadonlyArray<readonly [string, string, string]>, mobile = false) {
+    return links.map(([path, label, icon]) => {
+      const selected = section === path || (path === "practice" && section === "web-practice") ||
+        (path === "library" && section === "jee-main");
+      return (
+        <Link key={path} href={studentPath(path)} aria-current={selected ? "page" : undefined}
+          onClick={mobile ? () => setMobileMenuOpen(false) : undefined}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
+          {label}
+        </Link>
+      );
+    });
+  }
+
   const workspace = (
     <>
       {/* Top Header */}
@@ -260,7 +274,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                 ☰
               </button>
             )}
-            <Link href="/" className="brand-lockup">
+            <Link href="/home" className="brand-lockup">
               <span className={shellStyles.brandMark} aria-hidden="true">A</span>
               <span className="brand-title">Assessment</span>
             </Link>
@@ -320,7 +334,6 @@ export default function StudentPortal({ route }: { route: string[] }) {
         </div>
       </header>
 
-      {/* Mobile Drawer Navigation (Only displayed when open on mobile/tablet) */}
       {!authPage && account && (
         <nav
           id="student-mobile-navigation"
@@ -329,39 +342,21 @@ export default function StudentPortal({ route }: { route: string[] }) {
             setMobileMenuOpen(false);
             document.getElementById("student-menu-toggle")?.focus();
           }}
-          className={`student-mobile-nav ${mobileMenuOpen ? "student-mobile-nav-open" : ""}`}
+          className={`${shellStyles.mobileNavigation} ${shellStyles.workspaceNavigation}`}
+          hidden={!mobileMenuOpen}
           aria-label="Student mobile navigation"
         >
-          {navigation.map(([path, label]) => (
-            <Link
-              key={path}
-              href={studentPath(path)}
-              aria-current={section === path || (!path && isHome) ? "page" : undefined}
-              className={`nav-item ${section === path || (!path && isHome) ? "nav-item-active" : ""}`}
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              {label}
-            </Link>
-          ))}
-          <Link
-            href="/teaching"
-            className="nav-item external-link"
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            Institute teaching
-          </Link>
-          <Link
-            href="/staff/login"
-            className="nav-item external-link"
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            Staff portal
-          </Link>
+          <div role="group" aria-label="Study">{navigationLinks(primaryNavigation, true)}</div>
+          <div role="group" aria-label="Study tools and settings">{navigationLinks(secondaryNavigation, true)}</div>
+          <div role="group" aria-label="Other portals">
+            <Link href="/teaching" onClick={() => setMobileMenuOpen(false)}>Institute teaching</Link>
+            <Link href="/staff/login" onClick={() => setMobileMenuOpen(false)}>Staff portal</Link>
+          </div>
         </nav>
       )}
 
       {authPage ? (
-        <main id="student-content" className={`student-main ${authStyles.auth}`}>
+        <main id="student-content" tabIndex={-1} className={`student-main ${authStyles.auth}`}>
           <section className={authStyles.card} aria-labelledby="auth-title">
             <span className={authStyles.eyebrow}>STUDENT ACCOUNT</span>
             <h1 id="auth-title">{section === "register" ? "Create your student account" : "Welcome back"}</h1>
@@ -419,22 +414,28 @@ export default function StudentPortal({ route }: { route: string[] }) {
       ) : (
         <div className="student-app-layout">
           {/* Main Content Area */}
-          <main id="student-content" className="student-main">
-            {error && <p role="alert" className="error-banner">{error}</p>}
+          <main id="student-content" tabIndex={-1} className="student-main">
+            {error && !loading && <p role="alert" className="error-banner">{error}</p>}
             {message && <p role="status" className="status-banner">{message}</p>}
 
             {loading ? (
-              <p role="status">Loading your account...</p>
+              <div className={shellStyles.workspaceLoading} role="status">
+                <span className="visually-hidden">Loading your study workspace.</span>
+                <div aria-hidden="true" /><div aria-hidden="true" /><div aria-hidden="true" />
+              </div>
+            ) : workspaceUnavailable ? (
+              <button type="button" className="button secondary" onClick={() => {
+                setLoading(true);
+                setLoadRevision((value) => value + 1);
+              }}>Retry loading workspace</button>
             ) : (
               account && (
                 <>
-                  {isHome && (error ? (
-                    <button type="button" className="button secondary" onClick={() => window.location.reload()}>Reload Home</button>
-                  ) : (
+                  {isHome && (
                     <StudentHome account={account} profile={currentSelectedProfile}
                       hasArchivedProfiles={profiles.some((entry) => entry.status === "archived")}
                       onProfileCreated={profileCreated} />
-                  ))}
+                  )}
 
                   {section === "profiles" && !profileId && (
                     <div className="profiles-page-container">
@@ -737,7 +738,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                     />
                   )}
 
-                  {section === "institute" && (
+                  {section === "institutes" && (
                     <StudentInstitutes
                       key={route[1] || "institute"}
                       initialProfileId={route[1] || navigationProfile}
@@ -750,15 +751,16 @@ export default function StudentPortal({ route }: { route: string[] }) {
 
                   {section === "account" && (
                     <div className="account-container">
-                      <AccountDevices account={account} />
+                      <AccountDevices account={account} profiles={profiles} />
                     </div>
                   )}
 
-                  {!isHome && section !== "web-practice" && section !== "jee-main" && !navigation.some(([path]) => path === section) && (
+                  {section !== "web-practice" && section !== "jee-main" &&
+                    ![...primaryNavigation, ...secondaryNavigation].some(([path]) => path === section) && (
                     <div className="not-found-state">
                       <h1>Page not found</h1>
                       <p>The requested page could not be found.</p>
-                      <Link href="/" className="button primary">
+                      <Link href="/home" className="button primary">
                         Return to Home
                       </Link>
                     </div>
@@ -781,18 +783,12 @@ export default function StudentPortal({ route }: { route: string[] }) {
       <div className={`${shellStyles.frame} ${!authPage && account ? shellStyles.authenticated : ""} ${section === "analytics" ? shellStyles.analytics : ""}`}>
         {!authPage && account && (
           <aside className={shellStyles.sidebar}>
-            <Link href="/" className={shellStyles.brand}>
+            <Link href="/home" className={shellStyles.brand}>
               <span className={shellStyles.brandMark} aria-hidden="true">A</span> Assessment
             </Link>
-            <nav aria-label="Study workspace">
-              {workspaceNavigation.map(([path, label, icon]) => {
-                const selected = path ? section === path || (path === "practice" && section === "web-practice") ||
-                  (path === "library" && section === "jee-main") : isHome;
-                return <Link key={path} href={studentPath(path)} aria-current={selected ? "page" : undefined}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
-                  {label}
-                </Link>;
-              })}
+            <nav className={shellStyles.workspaceNavigation} aria-label="Study workspace">
+              <div role="group" aria-label="Study">{navigationLinks(primaryNavigation)}</div>
+              <div role="group" aria-label="Study tools and settings">{navigationLinks(secondaryNavigation)}</div>
             </nav>
           </aside>
         )}

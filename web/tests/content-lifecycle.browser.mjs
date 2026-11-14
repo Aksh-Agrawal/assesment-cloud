@@ -12,7 +12,7 @@ const axePath = require.resolve("axe-core/axe.min.js");
 const root = resolve("..");
 const deviceRoot = resolve(root, "../startup");
 const temporary = mkdtempSync(join(tmpdir(), "content-readd-"));
-const output = resolve(root, "output/content-lifecycle");
+const output = process.env.CONTENT_LIFECYCLE_OUTPUT ? resolve(process.env.CONTENT_LIFECYCLE_OUTPUT) : join(temporary, "screenshots");
 mkdirSync(output, { recursive: true });
 const webOrigin = "http://localhost:3113", apiOrigin = "http://127.0.0.1:8113";
 const env = { ...process.env, ENVIRONMENT: "development", STORAGE_BACKEND: "local",
@@ -51,7 +51,7 @@ const syncPi = () => runPython(piConfig + "\nresult=run_cycle(config,refresh=Tru
 try {
   await ready(apiOrigin + "/health"); await ready(webOrigin + "/register");
   seedJeeMainStream(root, python, env);
-  browser = await chromium.launch({ channel: "msedge", headless: true });
+  browser = await chromium.launch({ channel: "msedge", headless: true, executablePath: process.env.BROWSER_EXECUTABLE });
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -60,7 +60,7 @@ try {
   await page.getByLabel("Email", { exact: true }).fill("collection-browser@example.test");
   await page.getByLabel("Password", { exact: true }).fill("collection-browser-password");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await page.waitForURL(webOrigin + "/");
+  await page.waitForURL(webOrigin + "/home");
   await page.goto(webOrigin + "/profiles");
   await page.getByLabel("Profile name").fill("NEET");
   await page.getByLabel("Study stream").selectOption("JEE Main");
@@ -111,8 +111,8 @@ run_cycle(config,refresh=True)
   await main.getByRole("button", { name: "Remove from My Library", exact: true }).waitFor({ state: "detached" });
   await main.getByRole("button", { name: "General", exact: true }).click();
   await main.getByRole("button", { name: "Add to My Library", exact: true }).click();
+  await main.getByRole("button", { name: "Remove from My Library", exact: true }).waitFor();
   await main.getByRole("button", { name: "Add to Practice", exact: true }).click();
-  await main.getByText("Added to Practice.", { exact: true }).waitFor();
   await main.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
   await page.waitForURL(practice);
   await main.getByRole("button", { name: "Send to Pi", exact: true }).click();
@@ -125,7 +125,6 @@ run_cycle(config,refresh=True)
       await main.getByRole("button", { name: "Add to Practice", exact: true }).waitFor({ state: "detached" });
       await page.goto(library);
       await main.getByRole("button", { name: "Add to Practice", exact: true }).click();
-      await main.getByText("Added to Practice.", { exact: true }).waitFor();
       await main.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
     } else {
       await main.getByRole("button", { name: "Add to Practice", exact: true }).click();

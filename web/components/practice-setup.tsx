@@ -49,7 +49,7 @@ export default function PracticeSetup({ profileId, setId, assignmentId }: Props)
   const [shuffle, setShuffle] = useState(false);
   const [busy, setBusy] = useState(false);
   const starting = useRef(false);
-  const backHref = (assignmentId ? "/institute/" : "/practice/") + profileId;
+  const backHref = (assignmentId ? "/institutes/" : "/practice/") + profileId;
 
   useEffect(() => {
     let active = true;

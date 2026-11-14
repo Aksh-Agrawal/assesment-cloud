@@ -166,16 +166,17 @@ def sync_links(session, owner, account, device_id, now):
 @router.get("/api/v1/student/devices")
 def devices(request: Request, session: DB, account: Student):
     def connection_state(device):
-        if device.status != "active":
-            return "revoked"
-        credential = session.scalar(select(DeviceCredential.id).where(
-            DeviceCredential.device_id == device.id, DeviceCredential.status == "active").limit(1))
-        if credential is not None:
-            return "connected"
+        if device.status == "active":
+            credential = session.scalar(select(DeviceCredential.id).where(
+                DeviceCredential.device_id == device.id, DeviceCredential.status == "active").limit(1))
+            if credential is not None:
+                return "connected"
         approved = session.scalar(select(PairingSession.id).where(
             PairingSession.device_id == device.id, PairingSession.status == "approved",
             PairingSession.expires_at > request.app.state.clock()).limit(1))
-        return "pairing" if approved is not None else "verification_required"
+        if approved is not None:
+            return "pairing"
+        return "revoked" if device.status == "revoked" else "verification_required"
 
     return [
         {

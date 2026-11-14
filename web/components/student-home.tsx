@@ -5,11 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { formatRelativeTime } from "@/lib/format";
 import type { HistoryAttempt } from "@/lib/practice";
-import { studentApi, type Pack, type Selection, type StudentAccount, type StudyProfile } from "@/lib/student-api";
+import { deviceConnectionLabel, studentApi, type Pack, type Selection, type StudentAccount, type StudentDevice, type StudyProfile } from "@/lib/student-api";
 import StudentProfileForm from "@/components/student-profile-form";
 import styles from "./student-home.module.css";
 
-type Device = { name: string; online: boolean; last_seen_at: string | null };
 type Draft = { attempt_id: string; title: string; current_index: number; question_count: number };
 type Workspace = {
   profileId: string;
@@ -18,7 +17,7 @@ type Workspace = {
   pack?: Pack;
   suggestion?: Pack;
   recent: HistoryAttempt[];
-  device?: Device;
+  device?: StudentDevice;
   deviceAvailable: boolean;
   error?: string;
 };
@@ -101,7 +100,7 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
         studentApi<Draft[]>(path + "/practice"),
         studentApi<Selection[]>(path + "/library"),
         studentApi<{ items: HistoryAttempt[] }>(path + "/history?limit=3"),
-        studentApi<Device[]>("devices"),
+        studentApi<StudentDevice[]>("devices"),
       ]);
       if (!active) return;
 
@@ -270,9 +269,15 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
           {data?.error && !latest && <Link className={styles.textLink} href={historyPath}>Open History <Arrow /></Link>}
         </section>
         <section className={styles.panel} aria-labelledby="device-title">
-          <h2 id="device-title">Raspberry Pi <span className={styles.deviceStatus} data-online={device?.online}>{device ? device.online ? "Online" : "Offline" : "Optional"}</span></h2>
-          {device ? <p><strong>{device.name}</strong>{device.last_seen_at && ` · Last seen ${formatRelativeTime(device.last_seen_at).toLowerCase()}`}</p> :
-            <p>{data && !data.deviceAvailable ? "Device status is temporarily unavailable." : "Pair a Raspberry Pi to download sets and practice offline. You can start in your browser right away."}</p>}
+          <h2 id="device-title">Raspberry Pi</h2>
+          {device ? <>
+            <span className={styles.deviceStatus} data-online={device.connection_state === "connected" && device.online}>
+              {deviceConnectionLabel(device)}
+            </span>
+            <p><strong>{device.name}</strong>{device.last_seen_at && ` · Last seen ${formatRelativeTime(device.last_seen_at).toLowerCase()}`}</p>
+          </> : <p>{!data ? "Checking for a connected Raspberry Pi." : !data.deviceAvailable
+            ? "Device status is temporarily unavailable."
+            : "Pair a Raspberry Pi to download sets and practice offline. You can start in your browser right away."}</p>}
           <Link className={styles.textLink} href="/account">{device ? "Manage device" : "Account & Devices"} <Arrow /></Link>
         </section>
       </div>

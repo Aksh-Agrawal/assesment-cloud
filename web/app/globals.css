@@ -622,6 +622,11 @@ html, body {
   border-color: var(--color-primary-border);
 }
 
+.global-profile-pill:has(select:focus-visible) {
+  outline: 3px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
 .profile-avatar-circle {
   width: 26px;
   height: 26px;
@@ -646,7 +651,8 @@ html, body {
   color: var(--color-primary-dark);
   cursor: pointer;
   padding-right: 14px;
-  min-height: 34px;
+  min-height: 48px;
+  min-width: 48px;
   max-width: 190px;
 }
 .global-profile-select:focus {
@@ -1498,6 +1504,8 @@ button.danger:hover:not(:disabled),
 
 .card-header-flex {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: space-between;
   align-items: center;
   border-bottom: 1px solid var(--color-border-subtle);
@@ -1537,6 +1545,7 @@ button.danger:hover:not(:disabled),
 
 .device-title-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
@@ -1629,19 +1638,43 @@ button.danger:hover:not(:disabled),
   margin-top: 20px;
 }
 
-.library-details-dialog {
+.library-details-dialog,
+.device-dialog {
   margin: auto;
   width: calc(100% - 32px);
   max-height: 90dvh;
   overflow-y: auto;
 }
 
-.library-details-dialog::backdrop {
+.library-details-dialog::backdrop,
+.device-dialog::backdrop {
   background: var(--color-surface-overlay);
 }
 
-.library-details-dialog .modal-actions {
+.library-details-dialog .modal-actions,
+.device-dialog .modal-actions,
+.device-dialog .button-group {
   flex-wrap: wrap;
+}
+
+.device-loading {
+  display: grid;
+  gap: 12px;
+}
+
+.device-loading > span[aria-hidden] {
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-subtle);
+}
+
+.device-loading > span[aria-hidden]:first-of-type + span {
+  width: 60%;
+}
+
+.device-loading > span[aria-hidden]:last-child {
+  width: 40%;
+  height: 48px;
 }
 
 .confirm-device-dialog {

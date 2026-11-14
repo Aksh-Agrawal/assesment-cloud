@@ -21,7 +21,7 @@ export function ContinuePractice({ profileId }: { profileId: string }) {
     {error && <p role="alert">{error}</p>}
     {!error && !drafts.length && <p>No unfinished browser practice.</p>}
     {drafts.map(d => <article key={d.attempt_id} className="student-link"><h3>{d.title}</h3>
-      <p>Version {d.version} / Question {d.current_index + 1} of {d.question_count}</p>
+      <p>Question {d.current_index + 1} of {d.question_count}</p>
       <Link href={"/web-practice/" + d.attempt_id}>Resume</Link></article>)}
   </section>;
 }
@@ -79,8 +79,8 @@ export default function StudentHistory({ route }: { route: string[] }) {
   );
   if (attemptId) return <section className="practice-result">
     <h1>Attempt Result</h1>{error && <p role="alert">{error}</p>}{busy && <p>Loading result...</p>}
-    {detail && <><h2>{detail.title}</h2><p>Study Profile: {detail.study_profile_name || detail.study_profile_id} / {detail.content_origin === "student_created" ? "Student-created content" : "Published content"}</p><p>{detail.institute_assignment_id ? "Institute Assignment / " + detail.institute_name + " / " + detail.assignment_title : "Personal Practice"}</p>
-      <p>{detail.source === "web" ? "Web" : "Raspberry Pi"} / Version {detail.version} / {new Date(detail.completed_at).toLocaleString()}</p>
+    {detail && <><h2>{detail.title}</h2><p>{detail.study_profile_name || "Study profile name unavailable"} · {detail.content_origin === "student_created" ? "Student-created content" : "Published content"}</p><p>{detail.institute_assignment_id ? "Institute Assignment / " + detail.institute_name + " / " + detail.assignment_title : "Personal Practice"}</p>
+      <p>{detail.source === "web" ? "Web" : "Raspberry Pi"} · {new Date(detail.completed_at).toLocaleString()}</p>
       <dl className="result-grid">
         <div><dt>Score</dt><dd>{detail.result.score}</dd></div>
         <div><dt>Maximum score</dt><dd>{detail.result.maximum_score ?? "Not available"}</dd></div>

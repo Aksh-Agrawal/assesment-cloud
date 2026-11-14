@@ -406,6 +406,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   const activeChapter = details?.chapter
     ? iatRows.find((pack) => pack.set_id === details.chapter?.set_id) ?? details.chapter
     : undefined;
+  const latestVersion = details?.versions[0];
   const chapterInPractice = activeChapter && chosenMap.get(activeChapter.set_id)?.status === "active";
   const normalize = (value: string) => value.trim().toLowerCase();
   const filtered = Object.values(filter).some((value) => value.trim());
@@ -1008,22 +1009,23 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                   </div>
                 </>
               )}
-              {!details.jeeChapter && <div className="pack-versions-list">
-                {details.versions.map((p) => (
-                  <article key={p.version} className="version-item">
-                    <h3>
-                      {p.title} (Version {p.version})
-                    </h3>
+              {!details.jeeChapter && latestVersion && <div className="pack-versions-list">
+                  <article className="version-item">
+                    <h3>{latestVersion.title}</h3>
                     <p>
-                      {p.subject} • {p.chapter} • {p.question_count} questions
+                      {latestVersion.subject} · {latestVersion.chapter} · {latestVersion.question_count} questions
                     </p>
-                    <p>
-                      Size: {Math.round(p.size_bytes / 1024)} KB
-                    </p>
+                    {latestVersion.size_bytes > 0 && <p>Size: {Math.round(latestVersion.size_bytes / 1024)} KB</p>}
+                    {details.versions.length > 1 && <details>
+                      <summary>Previous published versions ({details.versions.length - 1})</summary>
+                      <ul>{details.versions.slice(1).map((version) => (
+                        <li key={version.version}>{version.title} · {version.question_count} questions</li>
+                      ))}</ul>
+                    </details>}
                     {profileId && (
                       <p>
                         <Link
-                          href={"/web-practice/setup/" + profileId + "/" + encodeURIComponent(p.set_id)}
+                          href={"/web-practice/setup/" + profileId + "/" + encodeURIComponent(latestVersion.set_id)}
                           className="button primary btn-sm"
                         >
                           Start browser practice
@@ -1031,7 +1033,6 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
                       </p>
                     )}
                   </article>
-                ))}
               </div>}
               {activeChapter && (
                 <>

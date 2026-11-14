@@ -1,17 +1,5 @@
-function safeWriteFile(filePath, buffer) {
-  for (let i = 0; i < 6; i++) {
-    try {
-      writeFileSync(filePath, buffer);
-      return;
-    } catch (err) {
-      if (i === 5) throw err;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
-    }
-  }
-}
-
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -24,10 +12,8 @@ const axePath = require.resolve("axe-core/axe.min.js");
 
 const root = resolve("..");
 const temporary = mkdtempSync(join(tmpdir(), "prod-verify-"));
-const screenshotsDir = resolve(root, "output", "audit-screenshots");
-const uxReviewDir = resolve(root, "artifacts", "ux-review");
-mkdirSync(screenshotsDir, { recursive: true });
-mkdirSync(uxReviewDir, { recursive: true });
+const screenshotsDir = process.env.UX_SCREENSHOTS && resolve(process.env.UX_SCREENSHOTS);
+if (screenshotsDir) mkdirSync(screenshotsDir, { recursive: true });
 
 const webOrigin = "http://localhost:3110";
 const apiOrigin = "http://127.0.0.1:8110";
@@ -48,15 +34,16 @@ const python = join(root, ".venv", process.platform === "win32" ? "Scripts/pytho
 const backend = spawn(python, ["-m", "uvicorn", "backend.app.main:app", "--port", "8110", "--no-access-log"], {
   cwd: root,
   env,
-  stdio: "ignore",
+  stdio: ["ignore", "ignore", "inherit"],
 });
 const web = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--port", "3110"], {
   cwd: process.cwd(),
   env,
-  stdio: "ignore",
+  stdio: ["ignore", "ignore", "inherit"],
 });
 
 let browser;
+const failures = [];
 
 async function ready(url) {
   for (let i = 0; i < 100; i++) {
@@ -82,18 +69,9 @@ async function runAxeAudit(page, screenName, viewportName) {
     });
   });
 
-  const criticalViolations = results.violations.filter(
-    (v) => v.impact === "critical" || v.impact === "serious"
-  );
-
-  if (criticalViolations.length > 0) {
-    console.warn(`[Axe Warning] ${screenName} (${viewportName}): ${criticalViolations.length} issue(s)`);
-    for (const v of criticalViolations) {
-      console.warn(`  - [${v.impact}] ${v.id}: ${v.help} (${v.nodes.length} nodes)`);
-    }
+  for (const violation of results.violations) {
+    failures.push(`${screenName} (${viewportName}): ${violation.id} ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
   }
-
-  return results.violations;
 }
 
 async function checkTouchTargetsAndOverflow(page, screenName, viewportName) {
@@ -103,28 +81,21 @@ async function checkTouchTargetsAndOverflow(page, screenName, viewportName) {
       problems.push(`Horizontal scroll overflow: scrollWidth=${document.documentElement.scrollWidth} > innerWidth=${window.innerWidth}`);
     }
 
-    const interactive = Array.from(document.querySelectorAll("main button, main a.button, main .tab-chip"));
+    const interactive = document.querySelectorAll("main button, main a, main input:not([type=hidden]), main select, header button, header a, header select, nav a, dialog button, summary");
     for (const el of interactive) {
       const rect = el.getBoundingClientRect();
       const style = window.getComputedStyle(el);
       if (rect.width === 0 || rect.height === 0 || style.display === "none" || style.visibility === "hidden") {
         continue;
       }
-      // Check touch target height on mobile
-      if (window.innerWidth <= 450 && rect.height < 44) {
-        problems.push(`Touch target height below 44px: <${el.tagName.toLowerCase()}> "${el.textContent?.trim().slice(0, 20)}" height=${rect.height}px`);
+      if (window.innerWidth <= 450 && (rect.height < 48 || rect.width < 48)) {
+        problems.push(`Touch target below 48px: <${el.tagName.toLowerCase()}> "${el.getAttribute("aria-label") ?? el.textContent?.trim().slice(0, 30)}" ${rect.width}×${rect.height}px`);
       }
     }
     return problems;
   });
 
-  if (issues.length > 0) {
-    console.warn(`[Layout Check] ${screenName} (${viewportName}):`);
-    for (const issue of issues) {
-      console.warn(`  - ${issue}`);
-    }
-  }
-  return issues;
+  for (const issue of issues) failures.push(`${screenName} (${viewportName}): ${issue}`);
 }
 
 try {
@@ -135,6 +106,7 @@ try {
   browser = await chromium.launch({
     headless: true,
     channel: process.env.BROWSER_CHANNEL || "msedge",
+    executablePath: process.env.BROWSER_EXECUTABLE,
   });
 
   const viewports = [
@@ -148,8 +120,14 @@ try {
   // 1. Setup Student Account & Seed Content
   const context = await browser.newContext();
   const page = await context.newPage();
+  page.setDefaultTimeout(15000);
   const consoleErrors = [];
   page.on("pageerror", (e) => consoleErrors.push(e.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource:")) {
+      consoleErrors.push(message.text());
+    }
+  });
 
   // Seed demo published content & admin user
   const publicationScript = [
@@ -178,6 +156,7 @@ try {
 
   const publication = spawnSync(python, ["-c", publicationScript], { cwd: root, env, encoding: "utf8" });
   assert.equal(publication.status, 0, publication.stderr);
+  console.log("Published test content.");
 
   // Register Student Account
   await page.goto(webOrigin + "/register");
@@ -185,7 +164,8 @@ try {
   await page.getByLabel("Email", { exact: true }).fill("alex@student.test");
   await page.getByLabel("Password", { exact: true }).fill("student-password-123");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await page.waitForURL(webOrigin + "/");
+  await page.waitForURL(webOrigin + "/home");
+  console.log("Registered test student.");
   await page.goto(webOrigin + "/profiles");
 
   // Create Profile 1: Primary 6
@@ -194,6 +174,7 @@ try {
   await page.getByRole("button", { name: "Create profile", exact: true }).click();
   await page.waitForURL(/\/profiles\/[a-f0-9-]+$/);
   const profileId = page.url().split("/").at(-1);
+  console.log("Created test study profile.");
 
   // Pair Assessment Device
   const intentResponse = await fetch(apiOrigin + "/api/v1/pairing/request", {
@@ -206,9 +187,37 @@ try {
   await page.goto(webOrigin + "/account");
   await page.getByLabel("Pairing code").fill(intent.pairing_code);
   await page.getByRole("button", { name: "Connect Raspberry Pi", exact: true }).click();
-  await page.getByRole("dialog", { name: "Confirm device connection" }).waitFor();
+  const connectionDialog = page.getByRole("dialog", { name: "Confirm device connection" });
+  await connectionDialog.waitFor();
+  await page.keyboard.press("Escape");
+  await connectionDialog.waitFor({ state: "hidden" });
+  const connectButton = page.getByRole("button", { name: "Connect Raspberry Pi", exact: true });
+  assert.equal(await connectButton.evaluate((button) => button === document.activeElement), true);
+  await connectButton.click();
+  await connectionDialog.waitFor();
+  await page.route("**/api/student/devices/connect", (route) => route.fulfill({
+    status: 503,
+    json: { detail: "Connection could not be approved. Try again." },
+  }), { times: 1 });
+  await connectionDialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await connectionDialog.getByRole("alert").getByText("Connection could not be approved. Try again.").waitFor();
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByRole("button", { name: "Disconnect Device", exact: true }).waitFor();
+  await page.getByText("Waiting for Raspberry Pi to finish connecting", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Offline", { exact: true }).count(), 0);
+  await page.getByText("Attempt sync status unavailable", { exact: true }).waitFor();
+  await page.goto(webOrigin + "/home");
+  await page.getByText("Waiting for Raspberry Pi to finish connecting", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Offline", { exact: true }).count(), 0);
+
+  await page.route("**/api/student/profiles", (route) => route.fulfill({
+    status: 503,
+    json: { detail: "Study profiles are temporarily unavailable." },
+  }), { times: 1 });
+  await page.reload();
+  await page.getByRole("alert").getByText("Study profiles are temporarily unavailable.").waitFor();
+  await page.getByRole("button", { name: "Retry loading workspace" }).click();
+  await page.getByRole("heading", { name: "Welcome, Alex Student." }).waitFor();
 
   // Claim pairing from device side
   const claim = await fetch(apiOrigin + "/api/v1/pairing/" + intent.session_id + "/claim", {
@@ -222,6 +231,7 @@ try {
     headers: { Authorization: "Bearer " + credential },
   });
   const claimedLink = (await state.json()).profiles[0];
+  console.log("Linked test Raspberry Pi.");
 
   // Add Cell Practice pack to Practice
   await page.goto(webOrigin + "/library/" + profileId);
@@ -233,12 +243,12 @@ try {
 
   // Test across all 3 viewports and capture screenshots
   const screens = [
-    { name: "01-home", url: webOrigin + "/" },
+    { name: "01-home", url: webOrigin + "/home" },
     { name: "02-profiles", url: webOrigin + "/profiles" },
     { name: "03-library", url: webOrigin + "/library/" + profileId },
     { name: "04-practice", url: webOrigin + "/practice/" + profileId },
     { name: "05-history", url: webOrigin + "/history/profile/" + profileId },
-    { name: "06-institutes", url: webOrigin + "/institute" },
+    { name: "06-institutes", url: webOrigin + "/institutes" },
     { name: "07-account", url: webOrigin + "/account" },
   ];
 
@@ -256,14 +266,45 @@ try {
       // Run Axe accessibility scan
       await runAxeAudit(page, screen.name, vp.name);
 
-      // Save screenshot
-      const shotPath = join(screenshotsDir, `${screen.name}-${vp.width}-${vp.name}.png`);
-      const uxShotPath = join(uxReviewDir, `${screen.name}-${vp.width}-${vp.name}.png`);
-      const shotBuffer = await page.screenshot({ fullPage: true });
-      safeWriteFile(shotPath, shotBuffer);
-      safeWriteFile(uxShotPath, shotBuffer);
-      console.log(`  ✓ Captured ${screen.name} -> ${shotPath}`);
+      if (screenshotsDir) {
+        await page.screenshot({ fullPage: true, path: join(screenshotsDir, `${screen.name}-${vp.width}-${vp.name}.png`) });
+      }
+      if (screen.name === "03-library") {
+        await page.getByLabel("Search title").fill("Cell");
+        await page.getByRole("button", { name: "Filter library", exact: true }).click();
+        await page.getByRole("button", { name: "View details", exact: true }).first().click();
+        const details = page.getByRole("dialog", { name: "Pack details", exact: true });
+        await details.getByRole("link", { name: "Start browser practice", exact: true }).waitFor();
+        assert.equal(await details.getByRole("link", { name: "Start browser practice", exact: true }).count(), 1);
+        await runAxeAudit(page, "pack details", vp.name);
+        await page.keyboard.press("Escape");
+        await details.waitFor({ state: "hidden" });
+      }
     }
+
+    const mobile = vp.width === 390;
+    await page.goto(webOrigin + "/home");
+    const toggle = page.getByRole("button", { name: "Toggle navigation menu" });
+    if (mobile) await toggle.press("Enter");
+    const nav = page.getByRole("navigation", { name: mobile ? "Student mobile navigation" : "Study workspace" });
+    const primary = nav.getByRole("group", { name: "Study", exact: true });
+    await primary.getByRole("link", { name: "Home" }).waitFor();
+    assert.deepEqual(await primary.getByRole("link").allTextContents(), ["Home", "Library", "Practice", "History"]);
+    assert.equal(await primary.getByRole("link", { name: "Home" }).getAttribute("aria-current"), "page");
+    const secondary = nav.getByRole("group", { name: "Study tools and settings", exact: true });
+    assert.deepEqual(await secondary.getByRole("link").allTextContents(), ["Profiles", "Account & Devices", "Institute", "Analytics"]);
+    await page.waitForFunction((href) => document.querySelector(`a[href="${href}"]`), "/institutes/" + profileId);
+    assert.equal(await secondary.getByRole("link", { name: "Institute" }).getAttribute("href"), "/institutes/" + profileId);
+    if (mobile) {
+      await checkTouchTargetsAndOverflow(page, "open navigation", vp.name);
+      await runAxeAudit(page, "open navigation", vp.name);
+      await primary.getByRole("link", { name: "Home" }).press("Escape");
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      assert.equal(await toggle.evaluate((button) => button === document.activeElement), true);
+      await toggle.press("Space");
+    }
+    await primary.getByRole("link", { name: "History" }).press("Enter");
+    await page.waitForURL(webOrigin + "/history/profile/" + profileId);
   }
 
   // 2. Strict Invariant Check: ONE Pack x ONE Linked Pi = ONE AssessmentDeviceStatus Block
@@ -277,7 +318,7 @@ try {
 
   // Send to Pi and verify state machine
   await page.getByRole("button", { name: "Send to Pi", exact: true }).click();
-  await page.getByText(/^Queued/).waitFor();
+  await page.getByText(/^(Queued|Waiting for device)$/).waitFor();
 
   // Invariant check: While Queued, impossible to render Send to Pi button
   assert.equal(
@@ -292,23 +333,23 @@ try {
   const catalogRes = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/catalog?local_profile_id=" + claimedLink.local_profile_id, {
     headers: deviceHeaders,
   });
-  if (catalogRes.ok) {
-    const catalog = await catalogRes.json();
-    if (catalog.packs?.length > 0) {
-      const pack = catalog.packs[0];
-      for (const st of ["device_seen", "downloading", "downloaded", "installed"]) {
-        await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/status", {
-          method: "POST",
-          headers: { ...deviceHeaders, "Content-Type": "application/json" },
-          body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, set_id: pack.set_id, version: pack.version, status: st }),
-        });
-      }
-    }
+  assert.equal(catalogRes.status, 200);
+  const pack = (await catalogRes.json()).packs[0];
+  assert.ok(pack, "The device catalog must contain the selected pack");
+  for (const [status, label] of [["device_seen", "Device received"], ["downloading", "Downloading"], ["downloaded", "Installing"], ["installed", "Ready on Pi"]]) {
+    const response = await fetch(apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id + "/status", {
+      method: "POST",
+      headers: { ...deviceHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ local_profile_id: claimedLink.local_profile_id, set_id: pack.set_id, version: pack.version, status }),
+    });
+    assert.equal(response.status, 200);
+    await page.locator(".pi-device-status-canonical").getByText(label, { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Send to Pi", exact: true }).count(), 0);
   }
 
   // Reload Practice and verify single canonical block in Installed state
   await page.reload();
-  await page.getByText("✓ Ready on Pi").waitFor();
+  await page.getByText("Ready on Pi", { exact: true }).waitFor();
   const installedDeviceBoxesCount = await page.locator(".pi-device-status-canonical").count();
   assert.equal(installedDeviceBoxesCount, 1, "Exactly 1 canonical box after reload");
 
@@ -318,9 +359,10 @@ try {
     0,
     "Send to Pi must NEVER appear when pack is installed"
   );
-  console.log("  ✓ Invariant maintained: Installed renders ✓ Ready on Pi and NEVER Send to Pi");
+  console.log("Installed status persists after reload.");
 
   assert.deepEqual(consoleErrors, [], "Zero unhandled console errors required");
+  assert.equal(failures.length, 0, failures.join("\n"));
   console.log("\n=== ALL PRODUCTION UX QUALITY GATES PASSED! ===");
 } catch (err) {
   console.error("Verification failed:", err);

@@ -32,7 +32,7 @@ async function ready(url) {
 try {
   await ready(apiOrigin + "/health"); await ready(webOrigin + "/register");
   seedJeeMainStream(root, python, env);
-  browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge" });
+  browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "msedge", executablePath: process.env.BROWSER_EXECUTABLE });
   const context = await browser.newContext();
   const page = await context.newPage();
   const errors = [];
@@ -46,7 +46,7 @@ try {
   await page.getByLabel("Email", { exact: true }).fill("student-a@example.test");
   await page.getByLabel("Password", { exact: true }).fill("browser-test-password");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await page.waitForURL(webOrigin + "/");
+  await page.waitForURL(webOrigin + "/home");
   await page.goto(webOrigin + "/profiles");
   await page.getByLabel("Profile name").fill("NEET");
   await page.getByLabel("Study stream").selectOption("JEE Main");
@@ -243,7 +243,7 @@ try {
   await other.getByLabel("Email", { exact: true }).fill("student-b@example.test");
   await other.getByLabel("Password", { exact: true }).fill("browser-test-password");
   await other.getByRole("button", { name: "Create account", exact: true }).click();
-  await other.waitForURL(webOrigin + "/");
+  await other.waitForURL(webOrigin + "/home");
   for (const item of history) {
     await other.goto(webOrigin + "/history/" + item.attempt_id);
     await other.getByRole("alert").getByText("Attempt not found", { exact: true }).waitFor();

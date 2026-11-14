@@ -16,6 +16,8 @@ def test_cloud_rename_archive_restore_reconciles_exact_device_profile(client):
     intent = client.post("/api/v1/pairing/request", json={"device_id": str(uuid4())}).json()
     assert client.post(BASE + "/devices/connect", headers=ORIGIN,
                        json={"code": intent["pairing_code"]}).status_code == 200
+    [device] = client.get(BASE + "/devices").json()
+    assert device["connection_state"] == "pairing"
     claim = client.post("/api/v1/pairing/" + intent["session_id"] + "/claim",
                         headers={"X-Pairing-Claim": intent["claim_secret"]}).json()
     auth = {"Authorization": "Bearer " + claim["credential"]}
