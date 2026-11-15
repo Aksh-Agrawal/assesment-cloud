@@ -30,6 +30,7 @@ from backend.app.services.library import (
     discoverable,
     eligible_deliveries,
     iat_pack,
+    jee_pack,
     latest,
     latest_packs,
     pack_view,
@@ -383,6 +384,7 @@ def device_question_banks(
     subject: str = Query(default="", max_length=200),
     chapter: str = Query(default="", max_length=200),
     search: str = Query(default="", max_length=200),
+    exam: Literal["", "jee", "iat"] = "",
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=24, ge=1, le=100),
     pack_schema: int = Query(default=1, ge=1, le=2),
@@ -391,6 +393,10 @@ def device_question_banks(
     # An account ID would also include its private uploads. Self-service is
     # restricted to explicitly published, ownerless student question banks.
     query = latest_packs().where(QuestionPack.schema_version <= pack_schema)
+    if exam == "jee":
+        query = query.where(jee_pack(QuestionPack.set_id, QuestionPack.title, QuestionPack.subject))
+    elif exam == "iat":
+        query = query.where(iat_pack(QuestionPack.set_id, QuestionPack.title))
     if subject:
         query = query.where(QuestionPack.subject.icontains(subject, autoescape=True))
     if chapter:
@@ -403,7 +409,7 @@ def device_question_banks(
         )
     rows = session.scalars(query.order_by(QuestionPack.subject, QuestionPack.chapter, QuestionPack.set_id)
                            .offset(offset).limit(limit + 1)).all()
-    return {"schema_version": 1, "packs": [pack_view(row) for row in rows[:limit]],
+    return {"schema_version": 1, "exam": exam, "packs": [pack_view(row) for row in rows[:limit]],
             "next_offset": offset + limit if len(rows) > limit else None}
 
 

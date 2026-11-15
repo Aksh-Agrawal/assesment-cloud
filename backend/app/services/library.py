@@ -58,6 +58,14 @@ def iat_pack(set_id, title):
     return or_(set_id.startswith("iat-"), title.ilike("IAT %"))
 
 
+def jee_pack(set_id, title, subject):
+    return or_(
+        set_id.istartswith("jee-"),
+        set_id.istartswith("iit-jee-"),
+        *(field.istartswith(prefix) for field in (title, subject) for prefix in ("JEE ", "IIT JEE ", "IIT-JEE ")),
+    )
+
+
 def published_profile_streams(session, storage):
     library = latest_packs().subquery()
     rows = session.execute(

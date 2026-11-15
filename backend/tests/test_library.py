@@ -452,6 +452,35 @@ def test_device_question_bank_discovery_and_self_service_delivery(client, auth_h
     assert client.post(queue, json={**body, "version": 2}, headers=auth_headers).status_code == 403
 
 
+def test_device_bank_exam_and_subject_filters_apply_before_paging(client, auth_headers):
+    pack = json.loads(Path("content/sample_biology.json").read_text())
+    for set_id, title, subject in (
+        ("jee-main-pi-mechanics", "Mechanics", "Physics"),
+        ("jee-advanced-algebra", "JEE Advanced Algebra", "Mathematics"),
+        ("legacy-motion", "IIT JEE Motion", "Physics"),
+        ("iat-mechanics", "IAT Mechanics", "Physics"),
+    ):
+        pack["set"].update(id=set_id, title=title, subject=subject)
+        publish(client, pack=pack)
+
+    register(client)
+    mapping = link(client, create(client))
+    endpoint = f"/api/v1/profile-content/{mapping['link_id']}/question-banks"
+
+    def browse(**filters):
+        response = client.get(endpoint, params={"local_profile_id": "p1", **filters}, headers=auth_headers)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert page["exam"] == filters.get("exam", "")
+        return [pack["set_id"] for pack in page["packs"]], page["next_offset"]
+
+    assert browse(subject="Physics") == (["iat-mechanics", "jee-main-pi-mechanics", "legacy-motion"], None)
+    assert browse(exam="jee", subject="Physics", limit=1) == (["jee-main-pi-mechanics"], 1)
+    assert browse(exam="jee", subject="Physics", limit=1, offset=1) == (["legacy-motion"], None)
+    assert browse(exam="jee", subject="math", search="algebra") == (["jee-advanced-algebra"], None)
+    assert browse(exam="iat") == (["iat-mechanics"], None)
+
+
 def test_device_redownload_leaves_other_device_removal_in_progress(client, auth_headers):
     publish(client)
     register(client)
