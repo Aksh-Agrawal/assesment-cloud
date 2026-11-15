@@ -13,10 +13,12 @@ def restart_install(delivery, now):
     delivery.error_code = delivery.acknowledged_pack_id = None
 
 
-def request_present(session, selection, now):
+def request_present(session, selection, now, *, link_id=None):
     selection.status, selection.updated_at = "active", now
-    for delivery in session.scalars(select(ProfileContentDelivery).where(
-            ProfileContentDelivery.selection_id == selection.id).with_for_update()):
+    query = select(ProfileContentDelivery).where(ProfileContentDelivery.selection_id == selection.id)
+    if link_id is not None:
+        query = query.where(ProfileContentDelivery.link_id == link_id)
+    for delivery in session.scalars(query.with_for_update()):
         if delivery.operation == "remove" or delivery.status == "removed":
             restart_install(delivery, now)
 

@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, func, select
@@ -62,12 +62,12 @@ def publish(client, version=1, visible=True, *, pack=None):
     return published.json(), data
 
 
-def link(client, profile, local="p1"):
+def link(client, profile, local="p1", *, token=TOKEN):
     intent = client.post(BASE + "/profiles/" + profile["id"] + "/link-sessions",
                          headers=ORIGIN).json()
     response = client.post("/api/v1/profile-links/claim",
         json={"code": intent["code"], "local_profile_id": local},
-        headers={"Authorization": "Bearer " + TOKEN})
+        headers={"Authorization": "Bearer " + token})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -323,12 +323,12 @@ def test_device_history_detail_is_completed_and_exact_link_scoped(client, auth_h
         headers={"Authorization": "Bearer device_other_device.secret"})
     assert unrelated.status_code == 403
     with client.app.state.session_factory() as session:
-        profile_row = session.get(StudyProfile, a["id"])
+        profile_row = session.get(StudyProfile, UUID(a["id"]))
         profile_row.status = "archived"
         session.commit()
     assert client.get(endpoint, params=params_a, headers=auth_headers).status_code == 403
     with client.app.state.session_factory() as session:
-        profile_row = session.get(StudyProfile, a["id"])
+        profile_row = session.get(StudyProfile, UUID(a["id"]))
         profile_row.status = "active"
         session.commit()
 
@@ -366,3 +366,115 @@ def test_delivery_stages_persist_and_late_or_old_version_acks_cannot_regress(cli
     assert client.post(endpoint, headers=auth_headers, json={**ack, "status": "installed"}).status_code == 409
     assert client.post(endpoint, headers=auth_headers, json={**ack, "version": 2, "status": "device_seen"}).status_code == 200
     assert status()["status"] == "device_seen"
+
+
+def test_device_question_bank_discovery_and_self_service_delivery(client, auth_headers):
+    from backend.app.api.routes.uploads import save_pack
+
+    published, content = publish(client)
+    pack = json.loads(content)
+    public_id = pack["set"]["id"]
+    pack["set"].update(id="chemistry-test", subject="Chemistry", title="Chemistry practice")
+    publish(client, pack=pack)
+    pack["set"].update(id="assignment-only", title="Assigned only")
+    hidden, _ = publish(client, visible=False, pack=pack)
+    assert client.post("/api/v1/admin/assignments", headers=ORIGIN,
+        json={"pack_id": hidden["pack_id"], "all_devices": True}).status_code == 201
+    pack["set"].update(id="archived-bank", title="Archived questions")
+    archived, _ = publish(client, pack=pack)
+    assert client.post(f"/api/v1/admin/content/versions/{archived['id']}/archive",
+                       headers=ORIGIN).status_code == 200
+
+    account = register(client)
+    profile = create(client)
+    mapping = link(client, profile)
+    pack["set"].update(id="private-bank", title="Private questions")
+    with client.app.state.session_factory() as session:
+        save_pack(session, client.app.state.storage, pack, client.app.state.clock(),
+                  owner_id=UUID(account["id"]))
+        session.commit()
+
+    base = "/api/v1/profile-content/" + mapping["link_id"]
+    browse, queue = base + "/question-banks", base + "/question-banks/download"
+    params = {"local_profile_id": "p1"}
+    body = {**params, "set_id": public_id, "version": 1}
+    assert client.get(browse, params=params).status_code == 401
+    assert client.get(browse, params={"local_profile_id": "other"}, headers=auth_headers).status_code == 403
+    issue_test_credential(client.app, token="device_question_banks.secret", device_uuid=uuid4())
+    other_headers = {"Authorization": "Bearer device_question_banks.secret"}
+    assert client.get(browse, params=params, headers=other_headers).status_code == 403
+    assert client.post(queue, json=body, headers=other_headers).status_code == 403
+
+    first = client.get(browse, params={**params, "limit": 1}, headers=auth_headers).json()
+    assert [p["set_id"] for p in first["packs"]] == [public_id]
+    assert first["next_offset"] == 1
+    assert "storage_path" not in first["packs"][0]
+    second = client.get(browse, params={**params, "offset": 1, "limit": 1}, headers=auth_headers).json()
+    assert [p["set_id"] for p in second["packs"]] == ["chemistry-test"]
+    assert second["next_offset"] is None
+    filtered = client.get(browse, params={**params, "subject": "bio", "chapter": "cell", "search": "cell"},
+                          headers=auth_headers).json()
+    assert [p["set_id"] for p in filtered["packs"]] == [public_id]
+    assert client.get(browse, params={**params, "search": "%"}, headers=auth_headers).json()["packs"] == []
+    for rejected in ("private-bank", "assignment-only", "archived-bank"):
+        assert client.post(queue, json={**body, "set_id": rejected}, headers=auth_headers).status_code == 404
+
+    download_path = f"{base}/packs/{public_id}/1"
+    assert client.get(download_path, params=params, headers=auth_headers).status_code == 404
+    response = client.post(queue, json=body, headers=auth_headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["sha256"] == published["sha256"]
+    assert client.post(queue, json=body, headers=auth_headers).json() == response.json()
+    assert client.get(download_path, params=params, headers=auth_headers).content == content
+    delivery_url = base + "/catalog"
+    grants = client.get(delivery_url, params=params, headers=auth_headers).json()["packs"]
+    assert [(p["set_id"], p["version"]) for p in grants] == [(public_id, 1)]
+    assert client.post(base + "/status", headers=auth_headers, json={
+        **body, "revision": grants[0]["delivery_revision"], "operation_id": grants[0]["delivery_id"],
+        "status": "installed",
+    }).json() == {"status": "installed"}
+    with client.app.state.session_factory() as session:
+        assert session.scalar(select(func.count(ProfileContentDelivery.id))) == 1
+
+    # Private uploads can still be sent explicitly to this profile.
+    selected = select_pack(client, profile, "private-bank")
+    member_library = BASE + "/profiles/" + profile["id"] + "/library"
+    assert client.post(f"{member_library}/{selected['id']}/deliveries", headers=ORIGIN,
+                       json={"link_id": mapping["link_id"]}).status_code == 201
+    assert client.get(base + "/packs/private-bank/1", params=params, headers=auth_headers).status_code == 200
+    assert client.post(queue, json={**body, "set_id": "private-bank"}, headers=auth_headers).status_code == 404
+    publish(client, version=2)
+    assert client.post(queue, json=body, headers=auth_headers).status_code == 409
+    assert client.get(download_path, params=params, headers=auth_headers).content == content
+    assert client.delete(BASE + "/profiles/" + profile["id"] + "/links/" + mapping["link_id"],
+                         headers=ORIGIN).status_code == 200
+    assert client.get(browse, params=params, headers=auth_headers).status_code == 403
+    assert client.post(queue, json={**body, "version": 2}, headers=auth_headers).status_code == 403
+
+
+def test_device_redownload_leaves_other_device_removal_in_progress(client, auth_headers):
+    publish(client)
+    register(client)
+    profile = create(client)
+    token = "device_second_pi.secret"
+    issue_test_credential(client.app, token=token, device_uuid=uuid4())
+    other_headers = {"Authorization": f"Bearer {token}"}
+    primary = "/api/v1/profile-content/" + link(client, profile)["link_id"]
+    secondary = "/api/v1/profile-content/" + link(client, profile, token=token)["link_id"]
+    body = {"local_profile_id": "p1", "set_id": "biology-cell-practice-01", "version": 1}
+    for base, headers in ((primary, auth_headers), (secondary, other_headers)):
+        assert client.post(base + "/question-banks/download", json=body, headers=headers).status_code == 200
+
+    member_library = BASE + "/profiles/" + profile["id"] + "/library"
+    selection = client.get(member_library).json()[0]
+    assert client.delete(f"{member_library}/{selection['id']}", headers=ORIGIN).status_code == 200
+    assert client.post(primary + "/question-banks/download", json=body, headers=auth_headers).status_code == 200
+    params = {"local_profile_id": "p1"}
+    operations = client.get(secondary + "/operations", params=params, headers=other_headers).json()
+    assert operations["installations"] == []
+    removal, = operations["removals"]
+    response = client.post(f"{secondary}/operations/{removal['id']}/status", headers=other_headers,
+                           json={**params, "revision": removal["revision"], "status": "removed"})
+    assert response.json() == {"status": "removed"}
+    assert client.get(primary + "/catalog", params=params, headers=auth_headers).json()["packs"]
+    assert client.get(secondary + "/catalog", params=params, headers=other_headers).json()["packs"] == []

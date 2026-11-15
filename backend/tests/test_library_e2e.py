@@ -153,3 +153,51 @@ def test_real_student_library_to_offline_pi_and_update(tmp_path: Path):
                 assert web.get(web_base + "/history/" + attempt.id).status_code == 404
     finally:
         server.stop()
+
+
+
+def test_device_self_service_installs_an_offline_pack(tmp_path):
+    """Exercise the real device HTTP contract against the real FastAPI app in process."""
+    from fastapi.testclient import TestClient
+
+    from backend.tests.conftest import TOKEN, issue_test_credential
+    from backend.tests.test_library import link
+    from backend.tests.test_student_identity import create, register
+
+    cloud = create_app(Settings(database_url=f"sqlite:///{(tmp_path / 'bank-cloud.db').as_posix()}",
+                                content_storage_path=tmp_path / "bank-objects"))
+    with TestClient(cloud, base_url="https://cloud.test") as web:
+        issue_test_credential(cloud)
+        register(web)
+        owner = create(web)
+        mapping = link(web, owner)
+        published, _ = publish(web)
+
+        def serve(request):
+            response = web.request(request.method, request.url.raw_path.decode("ascii"),
+                                   headers=request.headers, content=request.content)
+            return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+        pi_database = tmp_path / "bank-pi.db"
+        with Repository(pi_database) as repo:
+            repo.create_profile(Profile("p1", "Student"))
+            repo.create_profile(Profile("p2", "Other Student"))
+            repo.apply_profile_link("p1", mapping)
+            with ContentApiClient("https://cloud.test", auth_token=TOKEN, local_profile_id="p1",
+                                  link_id=mapping["link_id"], transport=httpx.MockTransport(serve)) as client:
+                packs, following = client.browse_question_banks(search="cell")
+                assert following is None and len(packs) == 1
+                assert repo.visible_question_sets("p1") == ()
+                pack = client.request_question_bank(packs[0])
+                install = {"temp_directory": tmp_path / "downloads", "max_pack_bytes": 10**6}
+                assert download_for_profile(repo, client, "p1", mapping["link_id"],
+                                            pack, **install).status.value == "INSTALLED"
+                assert download_for_profile(repo, client, "p1", mapping["link_id"],
+                                            pack, **install).status.value == "ALREADY_PRESENT"
+                assert repo.get_question_set_persistence(pack.set_id, pack.version).content_hash == published["sha256"]
+                assert repo.visible_question_sets("p2") == ()
+        with Repository(pi_database) as repo:
+            assessment = AssessmentApplication(repo)
+            assert assessment.start_test("p1", pack.set_id, pack.version).set_version == pack.version
+            assert repo.list_question_set_versions(pack.set_id) == (pack.version,)
+    cloud.state.engine.dispose()

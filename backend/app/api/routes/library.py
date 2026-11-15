@@ -241,7 +241,7 @@ def add(profile_id: UUID, body: SelectInput, request: Request, session: DB, acco
     return selection_view(session, row)
 
 
-def select_content(session, profile, set_id, now):
+def select_content(session, profile, set_id, now, *, link_id=None):
     row = session.scalar(
         select(LibrarySelection)
         .where(
@@ -263,7 +263,7 @@ def select_content(session, profile, set_id, now):
         session.add(row)
     else:
         from backend.app.services.device_operations import request_present
-        request_present(session, row, now)
+        request_present(session, row, now, link_id=link_id)
     return row
 
 
@@ -374,6 +374,65 @@ def device_link(session, device, link_id, local_profile_id):
     return require_device_profile_link(
         session, device, local_profile_id, link.study_profile_id, link_id
     )
+
+
+@router.get("/api/v1/profile-content/{link_id}/question-banks")
+def device_question_banks(
+    link_id: UUID, session: DB, device: DeviceActor,
+    local_profile_id: str = Query(min_length=1, max_length=255),
+    subject: str = Query(default="", max_length=200),
+    chapter: str = Query(default="", max_length=200),
+    search: str = Query(default="", max_length=200),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=24, ge=1, le=100),
+    pack_schema: int = Query(default=1, ge=1, le=2),
+):
+    device_link(session, device, link_id, local_profile_id)
+    # An account ID would also include its private uploads. Self-service is
+    # restricted to explicitly published, ownerless student question banks.
+    query = latest_packs().where(QuestionPack.schema_version <= pack_schema)
+    if subject:
+        query = query.where(QuestionPack.subject.icontains(subject, autoescape=True))
+    if chapter:
+        query = query.where(QuestionPack.chapter.icontains(chapter, autoescape=True))
+    if search:
+        query = query.where(
+            QuestionPack.title.icontains(search, autoescape=True)
+            | QuestionPack.subject.icontains(search, autoescape=True)
+            | QuestionPack.chapter.icontains(search, autoescape=True)
+        )
+    rows = session.scalars(query.order_by(QuestionPack.subject, QuestionPack.chapter, QuestionPack.set_id)
+                           .offset(offset).limit(limit + 1)).all()
+    return {"schema_version": 1, "packs": [pack_view(row) for row in rows[:limit]],
+            "next_offset": offset + limit if len(rows) > limit else None}
+
+
+class DeviceBankDownload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    local_profile_id: str = Field(min_length=1, max_length=255)
+    set_id: str = Field(min_length=1, max_length=100)
+    version: int = Field(ge=1)
+    pack_schema: int = Field(default=1, ge=1, le=2)
+
+
+@router.post("/api/v1/profile-content/{link_id}/question-banks/download")
+def queue_device_bank(
+    link_id: UUID, body: DeviceBankDownload, request: Request, session: DB, device: DeviceActor,
+):
+    link = device_link(session, device, link_id, body.local_profile_id)
+    matching = session.scalar(discoverable().where(QuestionPack.set_id == body.set_id,
+                                                  QuestionPack.version == body.version))
+    if matching is None or matching.schema_version > body.pack_schema:
+        raise HTTPException(404, "Question bank unavailable")
+    current = latest(session, body.set_id)
+    if current is None or current.id != matching.id:
+        raise HTTPException(409, {"code": "operation_superseded"})
+    profile = session.get(StudyProfile, link.study_profile_id)
+    now = request.app.state.clock()
+    selection = select_content(session, profile, matching.set_id, now, link_id=link.id)
+    queue_install(session, selection, link, now)
+    session.commit()
+    return pack_view(matching)
 
 
 @router.get("/api/v1/profile-content/{link_id}/history")
@@ -605,10 +664,16 @@ def removal_progress(link_id: UUID, operation_id: UUID, body: RemovalProgress,
         ProfileContentDelivery.id == operation_id, ProfileContentDelivery.link_id == link.id))
     if delivery is None:
         raise HTTPException(404, "Operation not found")
-    selection = session.scalar(select(LibrarySelection).where(LibrarySelection.id == delivery.selection_id)
-        .with_for_update().execution_options(populate_existing=True))
+    selection = session.scalar(select(LibrarySelection).where(
+        LibrarySelection.id == delivery.selection_id,
+        LibrarySelection.study_profile_id == link.study_profile_id,
+        LibrarySelection.student_account_id == link.student_account_id,
+    ).with_for_update())
+    if selection is None:
+        raise HTTPException(404, "Operation not found")
     session.refresh(delivery, with_for_update=True)
-    if selection.status != "removed" or delivery.operation != "remove" or delivery.revision != body.revision:
+    # A Pi can reselect a pack for its own link while another Pi is still removing it.
+    if delivery.operation != "remove" or delivery.revision != body.revision:
         raise HTTPException(409, {"code": "operation_superseded", "message": "Operation has changed"})
     order = {"removal_requested": 0, "device_seen": 1, "removing": 2, "removed": 3}
     if delivery.status != "removed" and (body.status == "failed" or delivery.status == "failed"
