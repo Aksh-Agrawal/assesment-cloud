@@ -31,7 +31,6 @@ const secondaryNavigation = [
   ["profiles", "Profiles", "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 5 0 0 1 16 0v2"],
   ["account", "Account & Devices", "M3 4h18v12H3z M8 21h8 M12 16v5"],
   ["institutes", "Institute", "m2 9 10-5 10 5-10 5z M6 11v6c3 3 9 3 12 0v-6"],
-  ["analytics", "Analytics", "M3 3h7v7H3z M14 3h7v4h-7z M3 14h7v7H3z M14 11h7v10h-7z"],
 ] as const;
 
 const profileSections = ["library", "practice", "analytics", "institutes"];
@@ -43,15 +42,16 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const analyticsId = section === "analytics" ? route[1] : undefined;
   const authPage = section === "login" || section === "register";
   const isHome = section === "home";
+  const isLibraryPage = section === "library" || section === "practice";
 
   const [rememberedProfile, setRememberedProfile] = useState("");
-  const routeProfile = section === "profiles" || profileSections.includes(section)
+  const routeProfile = profileSections.includes(section)
     ? route[1]
     : section === "history" && route[1] === "profile"
     ? route[2]
     : undefined;
 
-  const navigationProfile = routeProfile || rememberedProfile;
+  const navigationProfile = rememberedProfile;
 
   function studentPath(path: string, targetProfileId?: string) {
     const prof = targetProfileId || navigationProfile;
@@ -88,14 +88,10 @@ export default function StudentPortal({ route }: { route: string[] }) {
       const available = await studentApi<StudyProfile[]>("profiles");
       setProfiles(available);
       const active = available.filter((p) => p.status === "active");
-      if (navigationProfile && !active.some((p) => p.id === navigationProfile)) {
-        if (active.length > 0) {
-          setRememberedProfile(active[0].id);
-          if (typeof localStorage !== "undefined") {
-            localStorage.setItem("study-profile", active[0].id);
-          }
-        }
-      }
+      const selected = active.find((entry) => entry.id === navigationProfile) ?? active[0];
+      setRememberedProfile(selected?.id ?? "");
+      if (selected) localStorage.setItem("study-profile", selected.id);
+      else localStorage.removeItem("study-profile");
     } catch {
       // ignore
     }
@@ -135,8 +131,9 @@ export default function StudentPortal({ route }: { route: string[] }) {
         setError("");
         setWorkspaceUnavailable(false);
         workspaceReady = true;
-        const preferred = routeProfile || (typeof localStorage !== "undefined" ? localStorage.getItem("study-profile") : null);
+        const preferred = localStorage.getItem("study-profile");
         const selected =
+          available.find((p) => p.id === routeProfile && p.status === "active") ||
           available.find((p) => p.id === preferred && p.status === "active") ||
           available.find((p) => p.status === "active");
         setRememberedProfile(selected?.id || "");
@@ -224,8 +221,13 @@ export default function StudentPortal({ route }: { route: string[] }) {
       const msg = profile ? "Study Profile saved." : "Study Profile created.";
       setMessage(msg);
       showToast(msg, "success");
-      if (profile) setProfile(saved);
-      else router.push("/profiles/" + saved.id);
+      if (profile) {
+        setProfile(saved);
+        setProfiles((current) => current.map((entry) => entry.id === saved.id ? saved : entry));
+      } else {
+        profileCreated(saved);
+        router.push("/profiles/" + saved.id);
+      }
     });
   }
 
@@ -234,6 +236,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const currentSelectedProfile =
     activeProfiles.find((p) => p.id === navigationProfile) ||
     activeProfiles[0];
+  const invalidLibraryProfile = isLibraryPage && route[1] && !activeProfiles.some((p) => p.id === route[1]);
 
   function profileCreated(saved: StudyProfile) {
     setProfiles((current) => [...current, saved]);
@@ -245,8 +248,9 @@ export default function StudentPortal({ route }: { route: string[] }) {
     return links.map(([path, label, icon]) => {
       const selected = section === path || (path === "practice" && section === "web-practice") ||
         (path === "library" && section === "jee-main");
+      const inSection = path === "history" && section === "analytics";
       return (
-        <Link key={path} href={studentPath(path)} aria-current={selected ? "page" : undefined}
+        <Link key={path} href={studentPath(path)} aria-current={selected ? "page" : inSection ? "location" : undefined}
           onClick={mobile ? () => setMobileMenuOpen(false) : undefined}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
           {label}
@@ -271,7 +275,9 @@ export default function StudentPortal({ route }: { route: string[] }) {
                 aria-controls="student-mobile-navigation"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               >
-                ☰
+                <svg className={shellStyles.headerIcon} viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={mobileMenuOpen ? "m6 6 12 12M18 6 6 18" : "M4 6h16M4 12h16M4 18h16"} />
+                </svg>
               </button>
             )}
             <Link href="/home" className="brand-lockup">
@@ -309,7 +315,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                       </option>
                     ))}
                   </select>
-                  <span className="pill-chevron" aria-hidden="true">▾</span>
+                  <svg className={`${shellStyles.headerIcon} pill-chevron`} viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
                 </div>
               )}
 
@@ -318,7 +324,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                 event.currentTarget.open = false;
                 event.currentTarget.querySelector("summary")?.focus();
               }}>
-                <summary>More <span aria-hidden="true">▾</span></summary>
+                <summary>More <svg className={shellStyles.headerIcon} viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></summary>
                 <nav aria-label="More student pages" className="student-more-menu">
                   {[
                     ["teaching", "Teaching"],
@@ -523,7 +529,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                                       Restore profile
                                     </button>
                                     <Link href={"/profiles/" + p.id} className="button secondary">
-                                      View history
+                                      Manage profile
                                     </Link>
                                   </div>
                                 </article>
@@ -568,7 +574,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                         {profile.id !== navigationProfile && profile.status === "active" && (
                           <button
                             type="button"
-                            className="button primary"
+                            className="button secondary"
                             disabled={busy}
                             onClick={() => handleProfileSelect(profile.id)}
                           >
@@ -653,12 +659,10 @@ export default function StudentPortal({ route }: { route: string[] }) {
                       </div>
 
                       <div className="profile-detail-links">
-                        <p>
-                          <Link href={"/practice/" + profile.id}>Practice &amp; Downloads</Link>
-                        </p>
-                        <p>
-                          <Link href={"/library/" + profile.id}>Browse Library</Link>
-                        </p>
+                        {profile.status === "active" && <>
+                          <p><Link href={"/practice/" + profile.id}>Practice &amp; Downloads</Link></p>
+                          <p><Link href={"/library/" + profile.id}>Browse Library</Link></p>
+                        </>}
                         <p>
                           <Link href={"/history/profile/" + profile.id}>Study Profile History</Link>
                         </p>
@@ -686,7 +690,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                         )}
                         <div className={analyticsStyles.pageControls}>
                           {analytics && analytics.profileId === analyticsId && !error && (
-                            <Link className={`button primary ${analyticsStyles.historyLink}`} href={studentPath("history")}>View History</Link>
+                            <Link className={`button primary ${analyticsStyles.historyLink}`} href={studentPath("history", analyticsId)}>View History</Link>
                           )}
                           <div className={analyticsStyles.profileControl}>
                             <label className="visually-hidden" htmlFor="analytics-profile">Study Profile</label>
@@ -720,23 +724,15 @@ export default function StudentPortal({ route }: { route: string[] }) {
                     </div>
                   )}
 
-                  {section === "library" && (
-                    <StudentLibrary
-                      personal={false}
-                      initialProfileId={route[1] || navigationProfile}
-                      onProfileChange={handleProfileSelect}
-                    />
-                  )}
+                  {isLibraryPage && (invalidLibraryProfile ? <section className="empty-state">
+                    <h1>{section === "practice" ? "Practice" : "Library"}</h1>
+                    <p>This study profile is unavailable. Choose an active profile to continue.</p>
+                    <Link className="button primary" href={currentSelectedProfile ? studentPath(section) : "/profiles"}>
+                      {currentSelectedProfile ? `Open ${section === "practice" ? "Practice" : "Library"} for ${currentSelectedProfile.name}` : "Open Profiles"}
+                    </Link>
+                  </section> : <StudentLibrary personal={section === "practice"} profile={currentSelectedProfile} />)}
 
                   {section === "jee-main" && <JeeMain initialChapterId={route[1]} libraryHref={studentPath("library")} />}
-
-                  {section === "practice" && (
-                    <StudentLibrary
-                      personal={true}
-                      initialProfileId={route[1] || navigationProfile}
-                      onProfileChange={handleProfileSelect}
-                    />
-                  )}
 
                   {section === "institutes" && (
                     <StudentInstitutes
@@ -745,7 +741,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                     />
                   )}
 
-                  {section === "history" && <StudentHistory route={route.slice(1)} />}
+                  {section === "history" && <StudentHistory route={route.slice(1)} profiles={profiles} activeProfileId={navigationProfile} />}
 
                   {section === "web-practice" && <BrowserPractice route={route.slice(1)} />}
 
@@ -755,7 +751,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                     </div>
                   )}
 
-                  {section !== "web-practice" && section !== "jee-main" &&
+                  {section !== "web-practice" && section !== "jee-main" && section !== "analytics" &&
                     ![...primaryNavigation, ...secondaryNavigation].some(([path]) => path === section) && (
                     <div className="not-found-state">
                       <h1>Page not found</h1>

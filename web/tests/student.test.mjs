@@ -54,7 +54,7 @@ const me = { id: "a", email: "a@test", display_name: "Student" };
 test("student home and shell expose student navigation", async () => {
   const h = harness([], async path => path === "me" ? me : []);
   const text = h.text(await h.load());
-  for (const label of ["Profiles", "Library", "History", "Analytics", "Account & Devices"]) assert.ok(text.includes(label));
+  for (const label of ["Profiles", "Library", "History", "Institute", "Account & Devices"]) assert.ok(text.includes(label));
   assert.doesNotMatch(text, /Global results|Publishing|Release management/);
 });
 test("profile list selects a profile and creation posts no owner ID", async () => {
@@ -68,9 +68,11 @@ test("profile list selects a profile and creation posts no owner ID", async () =
   assert.ok(h.nodes(tree).some(n => n.props?.href === "/profiles/p1"));
   const form = h.nodes(tree).find(n => n.type === "student-profile-form");
   const old = globalThis.FormData;
+  const oldStorage = globalThis.localStorage;
+  globalThis.localStorage = { setItem() {} };
   globalThis.FormData = class { get(key) { return { name: "JEE", exam_context: "JEE" }[key]; } };
   try { form.props.onSubmit({ preventDefault() {}, currentTarget: {} }); await new Promise(r => setTimeout(r, 0)); }
-  finally { globalThis.FormData = old; }
+  finally { globalThis.FormData = old; globalThis.localStorage = oldStorage; }
   assert.deepEqual(calls.at(-1), { path: "profiles", method: "POST", body: { name: "JEE", exam_context: "JEE" } });
   assert.deepEqual(h.destinations, ["/profiles/new"]);
 });
@@ -202,7 +204,7 @@ test("analytics navigation retains selected profile and links only its history",
   const h=harness(["analytics","p1"],async path=>{
     calls.push(path);
     if(path==="me")return me;
-    if(path==="profiles")return [{id:"p1",name:"NEET",exam_context:"NEET"},{id:"p2",name:"JEE",exam_context:"JEE"}];
+    if(path==="profiles")return [{id:"p1",name:"NEET",exam_context:"NEET",status:"active"},{id:"p2",name:"JEE",exam_context:"JEE",status:"active"}];
     if(path==="profiles/p1/analytics")return {recovery:[]};
     assert.equal(path,"profiles/p1/history?limit=20");return {items:[{attempt_id:"a1"}]};
   });

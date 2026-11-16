@@ -196,6 +196,7 @@ try {
   await page.getByRole("heading", { name: "NEET preparation", exact: true }).waitFor();
   await page.getByRole("link", { name: "Open", exact: true }).click();
   await page.getByRole("heading", { name: "NEET preparation", exact: true }).waitFor();
+  await page.getByRole("link", { name: "History", exact: true }).click();
   await page.getByRole("link", { name: "Analytics", exact: true }).click();
   await page.getByText("Your performance analytics will appear here.", { exact: true }).waitFor();
   assert.match(await page.getByLabel("Study Profile", { exact: true }).locator("option:checked").innerText(), /NEET preparation/);
@@ -212,10 +213,12 @@ try {
   assert.equal(await page.getByRole("link", {name:"Library",exact:true}).first().getAttribute("href"), "/library/" + jee.id);
   await page.goto(webOrigin + "/analytics/" + neetId);
   await page.reload();await page.getByLabel(/Study Profile/).selectOption(jee.id);
+  await page.waitForURL(webOrigin + "/analytics/" + jee.id);
   await page.getByRole("link",{name:"View History",exact:true}).waitFor();
   assert.equal(await page.getByLabel("Study Profile", { exact: true }).inputValue(), jee.id);
   assert.equal(await page.getByRole("link",{name:"View History",exact:true}).getAttribute("href"),"/history/profile/"+jee.id);
   await page.getByLabel(/Study Profile/).selectOption(neetId);
+  await page.waitForURL(webOrigin + "/analytics/" + neetId);
   await page.getByRole("link",{name:"View History",exact:true}).click();
   await page.getByRole("heading",{name:"History",exact:true}).waitFor();
   await page.goto(webOrigin+"/analytics/"+neetId);
@@ -264,7 +267,8 @@ try {
   await other.getByRole("alert").getByText("Profile not found", { exact: true }).waitFor();
   assert.equal(await other.getByRole("button", { name: "Save profile" }).count(), 0);
   await other.goto(webOrigin + "/practice/" + profileUrl.split("/").at(-1));
-  await other.getByRole("alert").getByText("Profile not found", { exact: true }).waitFor();
+  await other.getByText("This study profile is unavailable. Choose an active profile to continue.").waitFor();
+  await other.getByRole("link", { name: "Open Profiles", exact: true }).waitFor();
   assert.equal(await other.getByRole("button", { name: "Send to Pi", exact: true }).count(), 0);
   await page.goto(webOrigin + "/staff/login");
   await page.getByRole("button", { name: /sign in|log in/i }).waitFor();

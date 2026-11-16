@@ -132,15 +132,16 @@ test("unified history shows distinct web and Raspberry Pi entries", async () => 
     duration_ms: 2000, confidence: {}, scoring: "server" };
   const items = ["web", "device"].map((source, i) => ({ attempt_id: "id" + i, study_profile_id: "p1",
     source, title: "Cell", version: 1, completed_at: new Date().toISOString(), result }));
-  const h = harness("../components/student-history.tsx", { route: ["profile", "p1"] }, async path =>
-    path === "profiles" ? [{ id: "p1", name: "NEET" }] : { items, next_offset: null });
+  const h = harness("../components/student-history.tsx", {
+    route: ["profile", "p1"], profiles: [{ id: "p1", name: "NEET", status: "active" }], activeProfileId: "p1",
+  }, async () => ({ items, next_offset: null }));
   const tree = await h.flush(), text = h.text(tree);
   assert.ok(text.includes("Web / Completed") && text.includes("Raspberry Pi / Synced"));
   assert.equal(h.nodes(tree).filter(n => n?.props?.href === "/history/id0").length, 1);
   assert.equal(h.nodes(tree).filter(n => n?.props?.href === "/history/id1").length, 1);
 });
 test("foreign result errors do not render another student's review", async () => {
-  const h = harness("../components/student-history.tsx", { route: ["foreign"] }, async () => { throw new Error("Attempt not found"); });
+  const h = harness("../components/student-history.tsx", { route: ["foreign"], profiles: [], activeProfileId: "" }, async () => { throw new Error("Attempt not found"); });
   const tree = await h.flush();
   assert.ok(h.text(tree).includes("Attempt not found"));
   assert.equal(button(h, tree, "Review All"), undefined);
