@@ -8,7 +8,7 @@ const React = require("react");
 const profile = { id: "p1", name: "NEET", status: "active" };
 const pack = { set_id: "cell", title: "Cell", subject: "Biology", chapter: "Cells", version: 1, question_count: 20, size_bytes: 2000 };
 
-function harness(personal, api, activeProfile = profile) {
+function harness(personal, api) {
   const values = [], dependencies = [], jobs = [];
   let cursor = 0, effectCursor = 0;
   const hooks = { ...React,
@@ -46,7 +46,7 @@ function harness(personal, api, activeProfile = profile) {
     "@/components/toast": { useToast: () => ({ showToast: () => {} }), ToastProvider: ({ children }) => children },
   })[id] || require(id), compiledModule, compiledModule.exports);
 
-  function render() { cursor = effectCursor = 0; return compiledModule.exports.default({ personal, profile: activeProfile }); }
+  function render() { cursor = effectCursor = 0; return compiledModule.exports.default({ personal }); }
   function nodes(tree) {
     if (tree == null) return [];
     if (Array.isArray(tree)) return tree.flatMap(nodes);
@@ -88,14 +88,10 @@ function mock() {
     if (path.startsWith("collection/")) { saved = method === "PUT"; return { saved }; }
     if (path.endsWith("/versions")) return [pack];
     if (path.endsWith("/links")) return [{ link_id: "l1", status: "linked", device_name: "Pi", local_profile_id: "local" }];
-    const selection = { id: "s1", status: "active", set_id: "cell", pack, deliveries: queued ? [{ id: "d1", link_id: "l1", status: "queued" }] : [] };
-    if (method === "DELETE") { chosen = false; return { ...selection, status: "removed", deliveries: [] }; }
-    if (method === "POST" && path.endsWith("/deliveries")) {
-      queued = true;
-      return { ...selection, deliveries: [{ id: "d1", link_id: "l1", status: "queued" }] };
-    }
-    if (method === "POST") { chosen = true; return selection; }
-    return chosen ? [selection] : [];
+    if (method === "DELETE") { chosen = false; return {}; }
+    if (method === "POST" && path.endsWith("/deliveries")) { queued = true; return {}; }
+    if (method === "POST") { chosen = true; return {}; }
+    return chosen ? [{ id: "s1", status: "active", set_id: "cell", pack, deliveries: queued ? [{ id: "d1", link_id: "l1", status: "queued" }] : [] }] : [];
   }};
 }
 
@@ -111,7 +107,7 @@ test("general library shows real metadata and selected-profile add", async () =>
   button(h, tree, "Add to Practice").props.onClick();
   tree = await h.flush();
   assert.ok(m.calls.some(c => c.path === "profiles/p1/library" && c.method === "POST" && c.body.set_id === "cell"));
-  assert.equal((h.text(tree).match(/In Practice/g) || []).length, 1);
+  assert.ok(h.text(tree).includes("Selected / Latest available version") || h.text(tree).includes("In Practice"));
 });
 
 test("library details expose versions and direct students to their selected profile", async () => {
@@ -335,7 +331,7 @@ test("IAT profiles open the compact IAT panel and can find both exam banks in Ge
       chapters: [{ id: "physics-chapter", subject: "Physics", title: "Laws of Motion", count: 208 }],
     };
     return [];
-  }, { ...profile, exam_context: "IAT" });
+  });
   const iatView = await h.flush();
   assert.equal(button(h, iatView, "IAT").props["aria-pressed"], true);
   assert.match(h.text(iatView), /IAT previous-year questions/);

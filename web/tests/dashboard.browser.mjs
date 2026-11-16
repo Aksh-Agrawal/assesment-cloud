@@ -256,7 +256,7 @@ try {
   await page.getByRole("heading", { name: "Confidence vs. results" }).waitFor();
   await page.getByRole("heading", { name: "Average answer time" }).waitFor();
   const dashboardNav = page.getByRole("navigation", { name: "Study workspace" });
-  assert.equal(await dashboardNav.getByRole("link", { name: "History" }).getAttribute("aria-current"), "location");
+  assert.equal(await dashboardNav.getByRole("link", { name: "Analytics" }).getAttribute("aria-current"), "page");
   const search = page.getByRole("searchbox", { name: "Search attempts" });
   const attempts = page.getByRole("region", { name: "Recent attempts" });
   await search.fill("no matching practice set");
@@ -312,9 +312,6 @@ try {
   assert.equal(legacy.status(), 201);
   const legacyId = (await legacy.json()).id;
   await page.goto(webOrigin + "/profiles/" + legacyId);
-  assert.equal(await page.getByLabel("Active profile selector").inputValue(), currentProfile);
-  await page.getByRole("button", { name: "Use this profile" }).click();
-  assert.equal(await page.getByLabel("Active profile selector").inputValue(), legacyId);
   const legacyStreams = page.getByLabel("Study stream");
   await legacyStreams.locator('option[value="IAT"]').waitFor({ state: "attached" });
   assert.deepEqual(await legacyStreams.locator("option:not([disabled])").allTextContents(), ["IAT", "JEE Main"]);

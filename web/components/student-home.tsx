@@ -19,8 +19,7 @@ type Workspace = {
   recent: HistoryAttempt[];
   device?: StudentDevice;
   deviceAvailable: boolean;
-  practiceAvailable: boolean;
-  historyAvailable: boolean;
+  error?: string;
 };
 
 function examKeyword(context: string) {
@@ -110,10 +109,10 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
         ? selections.value.find((selection) => selection.status !== "removed" && selection.pack)?.pack ?? undefined
         : undefined;
       const recent = history.status === "fulfilled" ? history.value.items ?? [] : [];
-      const practiceAvailable = drafts.status === "fulfilled" && selections.status === "fulfilled";
-      const historyAvailable = history.status === "fulfilled";
+      const error = [drafts, selections, history].some((result) => result.status === "rejected")
+        ? "Some of your study information could not be loaded." : undefined;
       let suggestion: Pack | undefined;
-      if (!draft && !pack && !recent.length && practiceAvailable && historyAvailable) {
+      if (!draft && !pack && !recent.length && !error) {
         const search = examKeyword(exam ?? "");
         const params = new URLSearchParams({ profile_id: id, limit: "5" });
         try {
@@ -129,7 +128,7 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
         }
       }
       if (active) setWorkspace({
-        profileId: id, revision, draft, pack, recent, suggestion, practiceAvailable, historyAvailable,
+        profileId: id, revision, draft, pack, recent, suggestion, error,
         device: devices.status === "fulfilled" ? devices.value[0] : undefined,
         deviceAvailable: devices.status === "fulfilled",
       });
@@ -215,16 +214,15 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
         <h1 ref={welcomeHeading} tabIndex={-1}>Welcome, {account.display_name}.</h1>
         <p><strong>{profile.name}</strong> <span aria-hidden="true">·</span> {profile.exam_context}</p>
       </div>
-      {data && (!data.practiceAvailable || !data.historyAvailable || !data.deviceAvailable) && <div className={styles.notice}>
-        <p role="alert">Some of your study information could not be loaded.</p>
-        <button type="button" className="button secondary" onClick={() => setRevision((value) => value + 1)}>Refresh Home</button>
+      {data?.error && <div className={styles.notice}>
+        <p role="alert">{data.error}</p>
+        <button type="button" className="button secondary" onClick={() => setRevision(revision + 1)}>Refresh Home</button>
       </div>}
       <div className={styles.overview}>
         <section className={styles.next} aria-labelledby="next-title" aria-busy={!data}>
           {!data ? <>
             <h2 id="next-title">Getting your study space ready</h2>
-            <p role="status" className="visually-hidden">Loading practice and recent results…</p>
-            <div className={styles.skeleton} aria-hidden="true"><span /><span /></div>
+            <p role="status">Loading practice and recent results…</p>
           </> : data.draft ? <>
             <h2 id="next-title">Pick up where you left off</h2>
             <p><strong>{data.draft.title}</strong> · Question {data.draft.current_index + 1} of {data.draft.question_count}</p>
@@ -254,7 +252,7 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
           {latest && <Link className={styles.textLink} href={analyticsPath}>Open Analytics <Arrow /></Link>}
         </section>
       </div>
-      {data?.practiceAvailable && data.historyAvailable && !latest && <StudySteps profileReady practiceReady={Boolean(data.draft || data.pack)} complete={false} />}
+      {data && !data.error && !latest && <StudySteps profileReady practiceReady={Boolean(data.draft || data.pack)} complete={false} />}
       <div className={styles.support}>
         <section className={styles.panel} aria-labelledby="recent-title">
           <div className={styles.sectionHeading}>
@@ -267,10 +265,8 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
               <span className={styles.result}>{scoreLabel(attempt)}</span>
               <Link className={styles.textLink} href={`/history/${attempt.attempt_id}`} aria-label={`Review ${attempt.title}`}>Review <Arrow /></Link>
             </li>)}
-          </ul> : <p>{!data ? "Loading recent practice…" : data.historyAvailable
-            ? "Your results will appear here after your first completed set."
-            : "Recent results could not be loaded."}</p>}
-          {data && !data.historyAvailable && <Link className={styles.textLink} href={historyPath}>Open History <Arrow /></Link>}
+          </ul> : <p>{data?.error ? "Open History to check your saved results." : data ? "Your results will appear here after your first completed set." : "Loading recent practice…"}</p>}
+          {data?.error && !latest && <Link className={styles.textLink} href={historyPath}>Open History <Arrow /></Link>}
         </section>
         <section className={styles.panel} aria-labelledby="device-title">
           <h2 id="device-title">Raspberry Pi</h2>

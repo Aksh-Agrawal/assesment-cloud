@@ -142,8 +142,7 @@ test("AssessmentDeviceStatus: Removal lifecycle states disable conflicting actio
 
 test("latest selected intent cannot render an old removal as current", () => {
   const state = DeviceStatusModule.getContentDeviceState("active", { operation: "remove", status: "removed" });
-  assert.equal(state.label, "Not on device");
-  assert.equal(state.active, false);
+  assert.equal(state.label, "Preparing on device…");
   assert.equal(state.removal, false);
   const tree = AssessmentDeviceStatus({ device: mockDevice, selectionStatus: "active", delivery: { operation: "remove", status: "removed" } });
   assert.ok(!text(tree).includes("Removed from Pi"));

@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
 import StudentUploads from "@/components/student-uploads";
 import NeetPreview from "@/components/neet-preview";
@@ -17,7 +18,8 @@ import {
 
 interface StudentLibraryProps {
   personal: boolean;
-  profile?: StudyProfile;
+  initialProfileId?: string;
+  onProfileChange?: (id: string) => void;
 }
 
 type LibraryTab = "browse" | "iat" | "sample" | "neet" | "selected" | "uploads";
@@ -106,10 +108,12 @@ function QuestionBankPanel({ headingId, title, summary, chapters, expanded, onTo
 
 type LibraryPage = { items: Pack[]; next_offset: number | null };
 
-export default function StudentLibrary({ personal, profile }: StudentLibraryProps) {
+export default function StudentLibrary({ personal, initialProfileId, onProfileChange }: StudentLibraryProps) {
+  const router = useRouter();
   const { showToast } = useToast();
   const [requestedTab, setRequestedTab] = useState<LibraryTab | null>(null);
-  const profileId = profile?.id ?? "";
+  const [profiles, setProfiles] = useState<StudyProfile[]>([]);
+  const [profileId, setProfileId] = useState(initialProfileId || "");
   const [catalog, setCatalog] = useState<(LibraryPage & { path: string }) | null>(null);
   const [iatPreview, setIatPreview] = useState<{ path: string; items: Pack[]; failed?: boolean } | null>(null);
   const [selections, setSelections] = useState<Selection[]>([]);
@@ -118,14 +122,11 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
   const [filter, setFilter] = useState({ search: "", subject: "", chapter: "" });
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
-  const [loadError, setLoadError] = useState<{ path: string; message: string } | null>(null);
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
-  const [deviceErrors, setDeviceErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [sendingTo, setSendingTo] = useState("");
   const [addingId, setAddingId] = useState("");
-  const [refreshing, setRefreshing] = useState(false);
-  const [mutating, setMutating] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [archive, setArchive] = useState<JeeMainCatalog | null>(null);
   const [archiveError, setArchiveError] = useState(false);
@@ -134,7 +135,8 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
   const [showAllIatChapters, setShowAllIatChapters] = useState(false);
 
   const base = "profiles/" + profileId;
-  const iatProfile = /\b(IAT|IISER)\b/i.test(profile?.exam_context ?? "");
+  const currentProfile = profiles.find((p) => p.id === profileId);
+  const iatProfile = /\b(IAT|IISER)\b/i.test(currentProfile?.exam_context ?? "");
   const tab = requestedTab ?? (!personal && iatProfile ? "iat" : "browse");
   const iat = !personal && tab === "iat";
   const browsing = !personal && tab === "browse";
@@ -147,9 +149,7 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
   const catalogPath = "library?" + query;
   const currentCatalog = catalog?.path === catalogPath ? catalog : null;
   const next = currentCatalog?.next_offset ?? null;
-  const currentLoadError = loadError?.path === catalogPath ? loadError.message : "";
-  const loading = refreshing || (!currentCatalog && !currentLoadError);
-  const busy = loading || mutating || Boolean(addingId);
+  const loading = busy || (!personal && !currentCatalog);
   const iatPreviewPath = "library?" + new URLSearchParams({ ...filter, category: "iat", limit: "100" });
   const currentIatPreview = iatPreview?.path === iatPreviewPath ? iatPreview : null;
 
@@ -171,18 +171,41 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
     return () => { active = false; };
   }, [browsing, iatPreviewPath, revision]);
 
+  // Load profiles
+  useEffect(() => {
+    let active = true;
+    studentApi<StudyProfile[]>("profiles")
+      .then((rows) => {
+        if (!active) return;
+        const available = rows.filter((p) => p.status === "active");
+        setProfiles(available);
+        const saved = typeof localStorage === "undefined" ? null : localStorage.getItem("study-profile");
+        const chosenId = initialProfileId || available.find((p) => p.id === saved)?.id || available[0]?.id || "";
+        setProfileId(chosenId);
+        if (chosenId && typeof localStorage !== "undefined") {
+          localStorage.setItem("study-profile", chosenId);
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : "Unable to load profiles.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialProfileId]);
+
   // Load library items & selections
   useEffect(() => {
-    if (!personal && (tab === "neet" || tab === "uploads")) return;
+    if (!personal && tab === "neet") return;
     let active = true;
     async function load() {
-      setRefreshing(true);
-      setLoadError(null);
+      setBusy(true);
+      setError("");
       try {
         const [result, chosen, devices] = await Promise.all([
-          personal ? Promise.resolve({ items: [], next_offset: null }) : studentApi<LibraryPage>(catalogPath),
+          studentApi<LibraryPage>(catalogPath),
           profileId ? studentApi<Selection[]>(base + "/library") : Promise.resolve([]),
-          personal && profileId ? studentApi<DeviceLink[]>(base + "/links") : Promise.resolve([]),
+          profileId ? studentApi<DeviceLink[]>(base + "/links") : Promise.resolve([]),
         ]);
         if (active) {
           setCatalog({ path: catalogPath, ...result });
@@ -191,17 +214,20 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
         }
       } catch (e) {
         if (active) {
-          setLoadError({ path: catalogPath, message: e instanceof Error ? e.message : "Unable to load your library." });
+          setCatalog({ path: catalogPath, items: [], next_offset: null });
+          setSelections([]);
+          setLinks([]);
+          setError(e instanceof Error ? e.message : "Unable to load your library.");
         }
       } finally {
-        if (active) setRefreshing(false);
+        if (active) setBusy(false);
       }
     }
     void load();
     return () => {
       active = false;
     };
-  }, [profileId, base, catalogPath, revision, tab, personal]);
+  }, [profileId, base, catalogPath, filter, revision, tab, personal]);
 
   // Poll only selections with active device work, never the whole catalogue.
   const activeIds = selections
@@ -236,56 +262,22 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
     };
   }, [profileId, base, activeIds]);
 
-  function updateSelection(updated: Selection) {
-    if (!updated.id) return;
-    setSelections((previous) => {
-      const existing = previous.find((selection) => selection.id === updated.id);
-      const current = latestSelection(existing, updated);
-      const keep = current.status !== "removed" || current.deliveries.some((delivery) => delivery.status !== "removed");
-      if (!keep) return previous.filter((selection) => selection.id !== current.id);
-      return existing ? previous.map((selection) => selection.id === current.id ? current : selection) : [...previous, current];
-    });
-  }
-
-  function renderDeviceStatuses(selection: Selection) {
-    return getDeviceRecipients(links, selection).map(({ device, delivery }) => {
-      const actionKey = `${selection.id}/${device.link_id}`;
-      const selectionPath = `${base}/library/${selection.id}`;
-      const showActionError = (message: string) => setDeviceErrors((current) => ({ ...current, [actionKey]: message }));
-      const canSend = selection.pack && links.some((link) => link.link_id === device.link_id);
-      return <AssessmentDeviceStatus key={device.device_id || device.link_id}
-        device={device} delivery={delivery} selectionStatus={selection.status}
-        busy={busy} isDelivering={sendingTo === actionKey} actionError={deviceErrors[actionKey]}
-        onSendToDevice={canSend ? (linkId) => void act(async () => {
-          setSendingTo(actionKey);
-          try {
-            updateSelection(await studentApi<Selection>(selectionPath + "/deliveries", "POST", { link_id: linkId }));
-          } finally {
-            setSendingTo("");
-          }
-        }, "", showActionError) : undefined}
-        onRetryRemoval={() => void act(async () => {
-          updateSelection(await studentApi<Selection>(selectionPath + "/retry-removal", "POST"));
-        }, "", showActionError)}
-      />;
-    });
-  }
-
-  async function act(action: () => Promise<void>, success: string, showError: (message: string) => void = setError) {
-    setMutating(true);
-    showError("");
+  async function act(action: () => Promise<void>, success: string) {
+    setBusy(true);
+    setError("");
     setMessage("");
     try {
       await action();
       if (success) {
         setMessage(success);
       }
+      setRevision((v) => v + 1);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Unable to update library.";
-      showError(msg);
+      setError(msg);
       showToast(msg, "error");
     } finally {
-      setMutating(false);
+      setBusy(false);
     }
   }
 
@@ -295,16 +287,16 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
       return;
     }
     setAddingId(pack.set_id);
-    setMessage("");
     setCardErrors((prev) => ({ ...prev, [pack.set_id]: "" }));
     try {
       const selected = await studentApi<Selection>(base + "/library", "POST", { set_id: pack.set_id });
-      updateSelection(selected);
+      if (selected.id) setSelections(previous => [...previous.filter(s => s.id !== selected.id), selected]);
       setMessage("Added to Practice.");
       showToast(`Added to Practice: ${pack.title}`, "success", {
         label: "View in Practice",
         href: `/practice/${profileId}`,
       });
+      setRevision((v) => v + 1);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Couldn’t add this set to Practice. Try again.";
       setCardErrors((prev) => ({ ...prev, [pack.set_id]: msg }));
@@ -314,8 +306,23 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
     }
   }
 
+  function handleProfileSelect(id: string) {
+    setProfileId(id);
+    if (id && typeof localStorage !== "undefined") {
+      localStorage.setItem("study-profile", id);
+    }
+    onProfileChange?.(id);
+    if (id) {
+      router.push("/" + (personal ? "practice" : "library") + "/" + id);
+    }
+    setDetails(null);
+    setOffset(0);
+    setMessage("");
+    setCardErrors({});
+    setSelections([]);
+  }
+
   function selectTab(nextTab: LibraryTab) {
-    setRefreshing(false);
     setRequestedTab(nextTab);
     setFilter({ search: nextTab === "sample" ? "Sample" : "", subject: "", chapter: "" });
     setOffset(0);
@@ -366,7 +373,6 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
     void act(async () => {
       await studentApi("collection/" + encodeURIComponent(pack.set_id), pack.saved ? "DELETE" : "PUT");
       const saved = !pack.saved;
-      setRevision((value) => value + 1);
       setArchive((current) => current && ({
         ...current,
         chapters: current.chapters.map((chapter) => ({
@@ -476,7 +482,7 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
         )}
       </div>
 
-      {!profileId && (
+      {!profiles.length && (
         <div className="empty-state">
           <p>
             <Link href="/profiles">Create a study profile</Link> to select and practice content.
@@ -485,7 +491,7 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
       )}
 
       {/* Cross-page Navigation Link */}
-      {profileId && (!personal || rows.length > 0) && (
+      {profileId && (
         <p className="page-switch-link">
           <Link href={"/" + (personal ? "library" : "practice") + "/" + profileId} className="button secondary">
             {personal ? "Browse Library" : "Open Practice & Downloads"}
@@ -627,12 +633,6 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
             </form>
           )}
 
-          {currentLoadError && <div className="empty-state">
-            <p role="alert">{currentLoadError}</p>
-            <button type="button" className="button secondary" onClick={() => setRevision((value) => value + 1)}>
-              {personal ? "Retry loading Practice" : "Retry loading Library"}
-            </button>
-          </div>}
           {error && <p role="alert" className="error-banner">{error}</p>}
           {message && <p role="status" className="status-banner">{message}</p>}
 
@@ -669,7 +669,7 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
           {browsing && (chapters.length > 0 || iatRows.length > 0) && rows.length > 0 && <h2>Practice packs</h2>}
 
           {/* Continue Practice in personal view */}
-          {personal && profileId && (
+          {personal && profileId && !error && (
             <div className="practice-continue-container">
               <ContinuePractice key={profileId} profileId={profileId} />
             </div>
@@ -691,7 +691,7 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
           </div>}
 
           {/* Empty States */}
-          {!loading && !currentLoadError && (!personal || (profileId && !selections.length)) && !rows.length && !chapters.length && !archiveLoading && !(searchIncludesJee && archiveError)
+          {!loading && !error && !rows.length && !chapters.length && !archiveLoading && !(searchIncludesJee && archiveError)
             && (!browsing || (currentIatPreview && !currentIatPreview.failed && !iatRows.length)) && (
             <div className="empty-state">
               <p>
@@ -742,21 +742,20 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
               .filter((s) => !s.pack)
               .map((s) => (
                 <article className="content-card card-unavailable" key={s.id}>
-                  <h2>Question set unavailable</h2>
-                  {s.status !== "removed" && <button
+                  <h2>{s.set_id}</h2>
+                  <p className="status-pill status-unavailable">Unavailable</p>
+                  <button
                     type="button"
                     className="button danger"
                     disabled={busy}
                     onClick={() =>
                       void act(async () => {
-                        const updated = await studentApi<Selection>(base + "/library/" + s.id, "DELETE");
-                        updateSelection(updated);
+                        await studentApi(base + "/library/" + s.id, "DELETE");
                       }, "Selection removed.")
                     }
                   >
                     Remove from Practice
-                  </button>}
-                  {renderDeviceStatuses(s)}
+                  </button>
                 </article>
               ))}
 
@@ -785,7 +784,7 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
                     </span>
                     <span className="badge badge-meta">{pack.subject}</span>
                     <span className="badge badge-meta">{pack.question_count} questions</span>
-                    {!personal && isSelected && <span className="badge badge-success">In Practice</span>}
+                    {isSelected && <span className="badge badge-success">✓ In Practice</span>}
                   </div>
 
                   <h2>{pack.title}</h2>
@@ -795,7 +794,17 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
 
 
                   {cardError && (
-                    <p className="card-error-state" role="alert">{cardError}</p>
+                    <div className="card-error-state" role="alert">
+                      <p>{cardError}</p>
+                      <button
+                        type="button"
+                        className="button secondary btn-sm"
+                        onClick={() => void handleAdd(pack)}
+                        disabled={busy || isAdding}
+                      >
+                        Retry
+                      </button>
+                    </div>
                   )}
 
                   {/* Action Area for Discovery View */}
@@ -808,11 +817,12 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
                           disabled={busy || !profileId || isAdding}
                           onClick={() => void handleAdd(pack)}
                         >
-                          {isAdding ? "Adding…" : cardError ? "Retry adding to Practice" : "Add to Practice"}
+                          {isAdding ? "Adding…" : "Add to Practice"}
                         </button>
                       ) : (
                         <div className="in-practice-indicator">
-                          <Link href={"/practice/" + profileId} className="button primary">
+                          <span className="in-practice-label">✓ In Practice</span>
+                          <Link href={"/practice/" + profileId} className="button secondary">
                             Open Practice &amp; Downloads
                           </Link>
                         </div>
@@ -851,12 +861,27 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
 
                       <div className="pi-delivery-box">
                         <h3>Assessment Device</h3>
-                        {!isRemoving && !links.length && !selection.deliveries.length && (
+                        {!links.length && !selection.deliveries.length && (
                           <Link className="button secondary" href="/account">Connect a Raspberry Pi</Link>
                         )}
-                        {renderDeviceStatuses(selection)}
-                        {isRemoving && <button type="button" className="button primary" disabled={busy}
-                          onClick={() => void handleAdd(pack)}>{isAdding ? "Adding…" : cardError ? "Retry adding to Practice" : "Add to Practice"}</button>}
+                        {getDeviceRecipients(links, selection).map(({ device, delivery }) => (
+                          <AssessmentDeviceStatus key={device.device_id || device.link_id}
+                            device={device} delivery={delivery} selectionStatus={selection.status}
+                            busy={busy} isDelivering={sendingTo === device.link_id}
+                            onSendToDevice={linkId => void act(async () => {
+                              setSendingTo(linkId);
+                              try {
+                                const updated = await studentApi<Selection>(base + "/library/" + selection.id + "/deliveries", "POST", { link_id: linkId });
+                                if (updated.id) setSelections(previous => previous.map(s => s.id === updated.id ? updated : s));
+                              } finally { setSendingTo(""); }
+                            }, "Request saved. Preparing on device…")}
+                            onRetryRemoval={() => void act(async () => {
+                              await studentApi(base + "/library/" + selection.id + "/retry-removal", "POST");
+                            }, "Removal retry requested.")}
+                          />
+                        ))}
+                        {isRemoving && <button type="button" className="button secondary" disabled={busy || isAdding}
+                          onClick={() => void handleAdd(pack)}>{isAdding ? "Adding…" : "Add to Practice"}</button>}
                       </div>
 
                       {/* Secondary Actions Row */}
@@ -877,8 +902,8 @@ export default function StudentLibrary({ personal, profile }: StudentLibraryProp
                             onClick={() =>
                               void act(async () => {
                                 const updated = await studentApi<Selection>(base + "/library/" + selection.id, "DELETE");
-                                updateSelection(updated);
-                            }, "Removed from Practice.")
+                                if (updated.id) setSelections(previous => previous.map(s => s.id === updated.id ? updated : s));
+                              }, "Removal requested. Waiting for device acknowledgement.")
                             }
                           >
                             Remove from Practice

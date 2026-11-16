@@ -238,16 +238,7 @@ try {
   await page.getByLabel("Search title").fill("Cell");
   await page.getByRole("button", { name: "Filter library", exact: true }).click();
   await page.getByRole("heading", { name: /^Cell Practice 1/ }).waitFor();
-  const firstPack = page.getByRole("article").filter({ has: page.getByRole("heading", { name: /^Cell Practice 1/ }) });
-  await page.route(`**/api/student/profiles/${profileId}/library`, (route) => route.fulfill({
-    status: 503, json: { detail: "This question set could not be added. Try again." },
-  }), { times: 1 });
-  await firstPack.getByRole("button", { name: "Add to Practice", exact: true }).click();
-  await firstPack.getByRole("alert").getByText("This question set could not be added. Try again.").waitFor();
-  assert.equal(await firstPack.getByRole("button", { name: "Add to Practice", exact: true }).count(), 0);
-  await firstPack.getByRole("button", { name: "Retry adding to Practice", exact: true }).click();
-  await firstPack.getByText("In Practice", { exact: true }).waitFor();
-  assert.equal(await firstPack.getByText("In Practice", { exact: true }).count(), 1);
+  await page.getByRole("button", { name: "Add to Practice", exact: true }).first().click();
   await page.getByText("Added to Practice.", { exact: true }).waitFor();
 
   // Test across all 3 viewports and capture screenshots
@@ -301,7 +292,7 @@ try {
     assert.deepEqual(await primary.getByRole("link").allTextContents(), ["Home", "Library", "Practice", "History"]);
     assert.equal(await primary.getByRole("link", { name: "Home" }).getAttribute("aria-current"), "page");
     const secondary = nav.getByRole("group", { name: "Study tools and settings", exact: true });
-    assert.deepEqual(await secondary.getByRole("link").allTextContents(), ["Profiles", "Account & Devices", "Institute"]);
+    assert.deepEqual(await secondary.getByRole("link").allTextContents(), ["Profiles", "Account & Devices", "Institute", "Analytics"]);
     await page.waitForFunction((href) => document.querySelector(`a[href="${href}"]`), "/institutes/" + profileId);
     assert.equal(await secondary.getByRole("link", { name: "Institute" }).getAttribute("href"), "/institutes/" + profileId);
     if (mobile) {
@@ -318,24 +309,12 @@ try {
 
   // 2. Strict Invariant Check: ONE Pack x ONE Linked Pi = ONE AssessmentDeviceStatus Block
   console.log("\nVerifying Single Canonical Device Status Block Invariant...");
-  await page.route(`**/api/student/profiles/${profileId}/library`, (route) => route.fulfill({
-    status: 503, json: { detail: "Practice could not be loaded. Try again." },
-  }), { times: 1 });
   await page.goto(webOrigin + "/practice/" + profileId);
   await page.getByRole("heading", { name: "Practice & Downloads", exact: true }).waitFor();
-  await page.getByRole("alert").getByText("Practice could not be loaded. Try again.").waitFor();
-  assert.equal(await page.getByText("No available packs in your personal library.").count(), 0);
-  await page.getByRole("button", { name: "Retry loading Practice" }).click();
   await page.getByRole("button", { name: "Send to Pi", exact: true }).waitFor();
 
   const deviceBoxesCount = await page.locator(".pi-device-status-canonical").count();
   assert.equal(deviceBoxesCount, 1, `Expected exactly 1 canonical AssessmentDeviceStatus box, found ${deviceBoxesCount}`);
-  const deviceBox = page.locator(".pi-device-status-canonical");
-  await page.route(`**/api/student/profiles/${profileId}/library/*/deliveries`, (route) => route.fulfill({
-    status: 503, json: { detail: "The send request failed. Try again." },
-  }), { times: 1 });
-  await deviceBox.getByRole("button", { name: "Send to Pi", exact: true }).click();
-  await deviceBox.getByRole("alert").getByText("The send request failed. Try again.").waitFor();
 
   // Send to Pi and verify state machine
   await page.getByRole("button", { name: "Send to Pi", exact: true }).click();

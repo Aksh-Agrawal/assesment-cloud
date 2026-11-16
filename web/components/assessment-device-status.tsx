@@ -10,7 +10,6 @@ export interface AssessmentDeviceStatusProps {
   busy?: boolean;
   currentTime?: number;
   className?: string;
-  actionError?: string;
   onSendToDevice?: (linkId: string) => void | Promise<void>;
   onRetryRemoval?: () => void | Promise<void>;
 }
@@ -18,7 +17,7 @@ export interface AssessmentDeviceStatusProps {
 export function getContentDeviceState(selectionStatus: string | undefined, delivery?: Delivery | null, now = Date.now()) {
   const selected = selectionStatus !== "removed";
   const online = Boolean(delivery?.last_seen_at && now - Date.parse(delivery.last_seen_at) < 180000);
-  if (selected && delivery?.operation === "remove") return { label: "Not on device", step: 0, active: false, removal: false, retry: false, send: true };
+  if (selected && delivery?.operation === "remove") return { label: "Preparing on device…", step: 0, active: true, removal: false, retry: false, send: true };
   const removal = !selected || delivery?.operation === "remove";
   if (removal) {
     const removed = delivery?.status === "removed";
@@ -41,7 +40,6 @@ export function getDeviceRecipients(links: DeviceLink[], selection: Selection) {
   const recipients = new Map<string, { device: DeviceLink; delivery?: Delivery }>();
   for (const device of links) {
     const delivery = selection.deliveries.find(d => d.link_id === device.link_id);
-    if (!delivery && (selection.status === "removed" || selection.pack === null)) continue;
     const key = device.device_id || device.link_id;
     const existing = recipients.get(key);
     if (existing?.delivery && (!delivery || (existing.delivery.revision || 0) > (delivery.revision || 0))) continue;
@@ -68,14 +66,13 @@ export function latestSelection(previous: Selection | undefined, incoming: Selec
 }
 
 export default function AssessmentDeviceStatus({ device, delivery, selectionStatus, isDelivering = false,
-  busy = false, currentTime, className = "", actionError, onSendToDevice, onRetryRemoval }: AssessmentDeviceStatusProps) {
+  busy = false, currentTime, className = "", onSendToDevice, onRetryRemoval }: AssessmentDeviceStatusProps) {
   const state = getContentDeviceState(selectionStatus, delivery, currentTime);
   // Pure status view: parent owns geometry-matched loading/empty states.
   return (
     <div className={`pi-device-status-canonical ${className}`} role="region" aria-label={`Device status for ${device.device_name}`}>
       <p className="device-name-heading"><strong>{device.device_name}</strong></p>
       <p className="delivery-status-label" role="status">{state.label}</p>
-      {actionError && <p className="card-error-state" role="alert">{actionError}</p>}
       {state.active && <progress max={4} value={state.step} aria-label={state.removal ? "Removal lifecycle steps" : "Delivery lifecycle steps"} className="progress-bar-lifecycle" />}
       {state.removal && <p className="status-help-text">{delivery?.status === "removed" ? "Removed from this profile. Retained history is safe." : "Retained history is safe."}</p>}
       {state.send && onSendToDevice && <button type="button" className="button secondary" disabled={busy || isDelivering}
