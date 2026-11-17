@@ -43,7 +43,11 @@ from backend.app.services.practice import (
     require_practice,
     retained_content,
 )
-from backend.app.services.recovery import recovery_concepts
+from backend.app.services.recovery import (
+    mix_recovery_questions,
+    recovery_concepts,
+    recovery_evidence,
+)
 from shared.hashing import sha256_bytes
 from shared.models import is_decimal_answer
 
@@ -130,7 +134,7 @@ def setup(profile_id: UUID, request: Request, session: DB, account: Student,
     }
 
 
-def configured_snapshot(snapshot, configuration, attempt_id):
+def configured_questions(snapshot, configuration):
     if configuration.pack_version != snapshot["set"]["version"]:
         raise HTTPException(409, "This question set was updated. Reload the setup to see what's available.")
     eligible = []
@@ -140,10 +144,17 @@ def configured_snapshot(snapshot, configuration, attempt_id):
                 and configuration.difficulty in (None, difficulty)
                 and configuration.question_type in (None, question_type)):
             eligible.append(question)
+    return eligible
+
+
+def configured_snapshot(snapshot, configuration, attempt_id, *, eligible=None):
+    if eligible is None:
+        eligible = configured_questions(snapshot, configuration)
     count = configuration.question_count or len(eligible)
     if not 1 <= count <= min(len(eligible), MAX_PRACTICE_QUESTIONS):
         raise HTTPException(422, "Choose a question count that fits the available questions.")
     if configuration.shuffle:
+        eligible = list(eligible)
         Random(attempt_id.int).shuffle(eligible)
     return {
         **snapshot,
@@ -171,13 +182,26 @@ def start(profile_id: UUID, body: Start, request: Request, session: DB, account:
     previous = session.get(PracticeSession, body.attempt_id)
     if previous is not None:
         return match_start(previous, profile, body)
+    if body.institute_assignment_id is None:
+        # Serialize follow-up selection so concurrent drafts do not reuse a fresh question.
+        session.execute(update(StudyProfile).where(StudyProfile.id == profile.id)
+                        .values(updated_at=StudyProfile.updated_at))
+        session.refresh(profile)
+        previous = session.get(PracticeSession, body.attempt_id)
+        if previous is not None:
+            return match_start(previous, profile, body)
     if session.scalar(select(Attempt.id).where(Attempt.device_attempt_id == body.attempt_id)):
         raise HTTPException(409, "Practice identity unavailable")
     now = request.app.state.clock()
     pack, _ = available_pack(session, account, profile, body.set_id, body.institute_assignment_id, now)
     snapshot = read_practice_pack(request.app.state.storage, pack)
-    if body.configuration is not None:
-        snapshot = configured_snapshot(snapshot, body.configuration, body.attempt_id)
+    if body.institute_assignment_id is None:
+        if body.configuration is not None:
+            eligible = configured_questions(snapshot, body.configuration)
+            snapshot = configured_snapshot(snapshot, body.configuration, body.attempt_id, eligible=eligible)
+        else:
+            eligible = questions(snapshot)
+        snapshot = mix_recovery_questions(session, account, profile, snapshot, eligible, body.attempt_id)
     row = new_draft(profile, pack, snapshot, body.attempt_id, now,
                     assignment_id=body.institute_assignment_id)
     session.add(row)
@@ -244,6 +268,8 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
                 and previous.content_snapshot.get("recovery_stage") == body.stage):
             return practice_view(previous)
         raise HTTPException(409, "Practice identity unavailable")
+    if body.stage is None:
+        raise HTTPException(409, "Recovery questions are included in regular practice.")
     if session.scalar(select(Attempt.id).where(Attempt.device_attempt_id == body.attempt_id)):
         raise HTTPException(409, "Practice identity unavailable")
 
@@ -251,12 +277,12 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
     concept = recovery_concepts(session, account, profile, now).get(concept_id)
     if concept is None:
         raise HTTPException(404, "Recovery concept not found.")
-    if concept.stage(concept_id) != body.stage or (concept.verified_attempt_id and body.stage is None):
-        raise HTTPException(409, "This check has changed. Refresh Analytics.")
+    if concept.check_stage(concept_id) != body.stage or concept.dismissed_at:
+        raise HTTPException(409, "This check has changed. Refresh and try again.")
     if concept.draft_id:
         return practice_view(require_practice(session, account, concept.draft_id))
     if not concept.candidate:
-        raise HTTPException(409, "This recovery check is no longer available. Refresh Analytics.")
+        raise HTTPException(409, "This recovery check is no longer available. Refresh and try again.")
 
     pack_id, question_id = concept.candidate
     pack = session.get(QuestionPack, pack_id)
@@ -264,10 +290,8 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
     question = next((q for q in snapshot["questions"] if q["id"] == question_id), None)
     if question is None:
         raise HTTPException(503, "Recovery question temporarily unavailable.")
-    if body.stage:
-        snapshot["recovery_stage"] = body.stage
-    title = f"Day {concept.retention.day} retention" if body.stage else "Recovery check"
-    snapshot["set"]["title"] = f"{title}: {concept.topic}"[:200]
+    snapshot["recovery_stage"] = body.stage
+    snapshot["set"]["title"] = concept.check_title()
     snapshot["questions"] = [dict(question, position=1)]
     row = new_draft(profile, pack, snapshot, body.attempt_id, now, recovery_concept=concept_id)
     session.add(row)
@@ -459,8 +483,22 @@ def submit(attempt_id: UUID, body: Submit, request: Request, session: DB, accoun
                 session, session.get(Attempt, completed.completed_attempt_id), detail=True
             )
         raise HTTPException(409, "Practice progress changed")
+    snapshot = row.content_snapshot
+    checks_recovery = snapshot.get("automatic_recovery") or row.recovery_concept
+    if checks_recovery:
+        # Concurrent follow-ups for one topic can only verify it once.
+        session.execute(update(StudyProfile).where(StudyProfile.id == row.study_profile_id)
+                        .values(updated_at=StudyProfile.updated_at))
     now = max(request.app.state.clock(), _aware(row.started_at))
     attempt = complete_practice(session, row, body.revision, now)
+    if checks_recovery:
+        profile = session.get(StudyProfile, row.study_profile_id)
+        concepts, _, _ = recovery_evidence(session, account, profile)
+        verified = sorted(
+            concept.topic for concept in concepts.values() if concept.verified_attempt_id == row.id
+        )
+        if verified:
+            attempt.result_snapshot = {**attempt.result_snapshot, "verified_recovery": verified}
     session.commit()
     return history_view(session, attempt, detail=True)
 

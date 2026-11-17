@@ -4,6 +4,7 @@ import json
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from random import Random
 from uuid import UUID
 
 from sqlalchemy import and_, select
@@ -28,6 +29,7 @@ from shared.reliability import normalized
 RETEST_DELAY = timedelta(days=7)
 RECOVERY_CONFIDENCE = {"sure", "not_sure"}
 CONFIDENCE_HISTORY_LIMIT = 8
+FOLLOW_UP_PACK_PREFIX = "recovery-pi-f-"
 
 
 @dataclass(frozen=True)
@@ -93,9 +95,8 @@ class Signals:
         if self.observations < policy.minimum_observations:
             return None
         recent = Counter(self.latest)
-        for correct, reason in ((False, "foundational_practice"), (True, "reinforcement")):
-            if recent["uncertain", correct] > len(self.latest) / 2:
-                return reason
+        if recent["uncertain", False] > len(self.latest) / 2:
+            return "foundational_practice"
         return None
 
     def priority(self, failures, days_since_success, policy):
@@ -136,9 +137,25 @@ class Concept:
     def stage(self, key):
         return self.retention.stage(key) if self.verified_attempt_id else None
 
+    def check_stage(self, key):
+        if self.verified_attempt_id:
+            return self.stage(key)
+        return fingerprint([key, "follow-up", str(self.mistake_attempt_id),
+                            str(self.last_check_attempt_id)])
+
+    def check_due_at(self):
+        if self.verified_attempt_id:
+            return self.retention.due_at
+        return self.due_at if self.retention.reinforced else self.generated_at
+
+    def check_title(self):
+        label = f"Day {self.retention.day} retention" if self.verified_attempt_id else "Recovery check"
+        return f"{label}: {self.topic}"[:200]
+
     def pi_prefix(self, key):
-        stage = self.stage(key)
-        return f"recovery-pi-d{self.retention.day}-{stage[:16]}-" if stage else "recovery-pi-"
+        stage = self.check_stage(key)
+        prefix = f"recovery-pi-d{self.retention.day}-" if self.verified_attempt_id else FOLLOW_UP_PACK_PREFIX
+        return f"{prefix}{stage[:16]}-"
 
     def pi_pack_id(self, profile_id, key):
         if self.candidate is None:
@@ -146,7 +163,6 @@ class Concept:
         fingerprint_value = fingerprint([
             str(profile_id), key, str(self.mistake_attempt_id), *self.candidate,
         ])
-        # Pack IDs are limited to 100 characters. Keep the legacy ID for recovery.
         return self.pi_prefix(key) + fingerprint_value
 
     def priority(self, now, policy):
@@ -161,10 +177,10 @@ class Concept:
             status = "in_progress"
         elif self.dismissed_at:
             status = "dismissed"
-        elif now < self.due_at:
-            status = "waiting"
         elif self.candidate:
             status = "ready"
+        elif now < self.due_at:
+            status = "waiting"
         else:
             status = "no_questions"
         updated_at = max(self.generated_at, self.last_check_at or self.generated_at,
@@ -176,6 +192,7 @@ class Concept:
             "last_check_attempt_id": self.last_check_attempt_id,
             "verified_attempt_id": self.verified_attempt_id,
             "draft_id": self.draft_id if not self.verified_attempt_id else None,
+            "stage": self.check_stage(key) if not self.verified_attempt_id and not self.dismissed_at else None,
             "can_start": active and status == "ready",
             "confidence_history": list(self.confidence_history),
             "recommendation": {
@@ -215,7 +232,7 @@ class Concept:
         }
 
 
-def recovery_concepts(session, account, profile, now, policy=RecoveryPolicy()):
+def recovery_evidence(session, account, profile, policy=RecoveryPolicy()):
     drafts = session.scalars(
         select(PracticeSession)
         .where(PracticeSession.student_account_id == account.id,
@@ -267,36 +284,44 @@ def recovery_concepts(session, account, profile, now, policy=RecoveryPolicy()):
         elif snapshot.get("recovery_concept") and fresh:
             pending[snapshot["recovery_concept"]].append(
                 (UUID(identity), started, snapshot.get("recovery_stage")))
-    if not completed:
-        return {}
-
-    browser_attempts = session.scalars(
-        owned_attempt_query(account)
-        .where(Attempt.study_profile_id == profile.id, Attempt.source == "web")
-    )
-    attempts.update((attempt.id, attempt) for attempt in browser_attempts)
     concepts, signals = {}, defaultdict(Signals)
-    for attempt in sorted(attempts.values(), key=lambda row: (_aware(row.completed_at), row.id)):
-        if attempt.id not in completed:
-            continue
-        snapshot, fresh, started = completed[attempt.id]
-        apply_attempt(concepts, signals, attempt, snapshot, fresh, started, policy)
+    if completed:
+        browser_attempts = session.scalars(
+            owned_attempt_query(account)
+            .where(Attempt.study_profile_id == profile.id, Attempt.source == "web")
+            .where(Attempt.id.in_(select(PracticeSession.completed_attempt_id).where(
+                PracticeSession.study_profile_id == profile.id,
+                PracticeSession.student_account_id == account.id,
+            )))
+        )
+        attempts.update((attempt.id, attempt) for attempt in browser_attempts)
+        for attempt in sorted(attempts.values(), key=lambda row: (_aware(row.completed_at), row.id)):
+            if attempt.id not in completed:
+                continue
+            snapshot, fresh, started = completed[attempt.id]
+            apply_attempt(concepts, signals, attempt, snapshot, fresh, started, policy)
+    return concepts, seen, pending
 
+
+def recovery_concepts(session, account, profile, now, policy=RecoveryPolicy()):
+    concepts, seen, pending = recovery_evidence(session, account, profile, policy)
     dismissals = {row.recommendation_id: row.dismissed_at for row in session.scalars(
         select(RecoveryDismissal).where(RecoveryDismissal.study_profile_id == profile.id)
     )}
     due = {}
     for key, concept in concepts.items():
-        stage = concept.stage(key)
-        if concept.verified_attempt_id and stage is None:
+        stage = concept.check_stage(key)
+        due_at = concept.check_due_at()
+        if stage is None or due_at is None:
             continue
         if not concept.verified_attempt_id:
             dismissal_id = fingerprint([key, str(concept.mistake_attempt_id)])
             if dismissal_id in dismissals:
                 concept.dismissed_at = _aware(dismissals[dismissal_id])
-        due_at = concept.retention.due_at if stage else concept.due_at
         draft = next((ident for ident, started, target in reversed(pending[key])
-                      if started >= due_at and target == stage), None)
+                      if started >= due_at and (target == stage or (
+                          target is None and not concept.verified_attempt_id and started >= concept.due_at
+                      ))), None)
         concept.draft_id = draft
         if not draft and not concept.dismissed_at and now >= due_at:
             due[key] = concept
@@ -305,10 +330,59 @@ def recovery_concepts(session, account, profile, now, policy=RecoveryPolicy()):
     return concepts
 
 
+def mix_recovery_questions(session, account, profile, snapshot, eligible, attempt_id):
+    """Reserve up to one slot per five questions, rounded up, for fresh follow-ups."""
+    concepts, seen, _ = recovery_evidence(session, account, profile)
+    queued = {
+        key: concept for key, concept in concepts.items()
+        if not concept.verified_attempt_id
+    }
+    if not queued:
+        return snapshot
+
+    metadata = snapshot["set"]
+    candidates = defaultdict(list)
+    for question in eligible:
+        key = concept_key(metadata, question)
+        if key in queued and not seen.intersection(question_keys(metadata, question)):
+            candidates[key].append(question)
+    if not candidates:
+        return snapshot
+
+    order = questions(snapshot)
+    limit = (len(order) + 4) // 5
+    keys = sorted(candidates, key=lambda key: (
+        queued[key].last_check_at or queued[key].generated_at, key,
+    ))
+    random = Random(attempt_id.int)
+    followups, selected = [], {}
+    used = set()
+    for key in keys:
+        fresh = [q for q in candidates[key] if not used.intersection(question_keys(metadata, q))]
+        if fresh:
+            question = random.choice(fresh)
+            followups.append(question)
+            selected[question["id"]] = str(queued[key].mistake_attempt_id)
+            used.update(question_keys(metadata, question))
+            if len(followups) == limit:
+                break
+
+    # Keep the ordinary question order and mix in follow-ups at random positions.
+    regular = iter(q for q in order if q["id"] not in selected)
+    positions = dict(zip(random.sample(range(len(order)), len(followups)), followups))
+    mixed = [positions[i] if i in positions else next(regular) for i in range(len(order))]
+    return {
+        **snapshot,
+        "questions": [dict(q, position=i) for i, q in enumerate(mixed, 1)],
+        "automatic_recovery": selected,
+    }
+
+
 def apply_attempt(concepts, signals, attempt, snapshot, fresh, started, policy):
     metadata = snapshot["set"]
     responses = {response.question_id: response for response in attempt.responses}
-    mistakes, checks, recommendations = {}, {}, {}
+    mistakes, checks = {}, {}
+    automatic = snapshot.get("automatic_recovery", {})
     completed_at = _aware(attempt.completed_at)
     for question in questions(snapshot):
         answer = responses.get(question["id"])
@@ -323,12 +397,9 @@ def apply_attempt(concepts, signals, attempt, snapshot, fresh, started, policy):
         )
         signal = signals[key]
         signal.add(observation, question)
-        confident_mistake = correct is False and answer.confidence == "sure"
         is_fresh = answer.question_id in fresh
-        if confident_mistake:
+        if correct is False:
             mistakes[key] = (question, observation)
-        elif concept is None and is_fresh and correct is not None and signal.reason(policy):
-            recommendations[key] = (question, observation)
         if not concept or not is_fresh:
             continue
         if correct is not None:
@@ -337,6 +408,16 @@ def apply_attempt(concepts, signals, attempt, snapshot, fresh, started, policy):
         if stage:
             eligible = started >= concept.retention.due_at and (
                 snapshot.get("recovery_stage") == stage and snapshot.get("recovery_concept") == key
+                if attempt.source == "web" else attempt.question_set_id.startswith(concept.pi_prefix(key))
+            )
+        elif answer.question_id in automatic:
+            eligible = (
+                not concept.verified_attempt_id and started >= concept.generated_at
+                and automatic[answer.question_id] == str(concept.mistake_attempt_id)
+            )
+        elif snapshot.get("recovery_stage") or attempt.question_set_id.startswith(FOLLOW_UP_PACK_PREFIX):
+            eligible = not concept.verified_attempt_id and started >= concept.check_due_at() and (
+                snapshot.get("recovery_stage") == concept.check_stage(key) and snapshot.get("recovery_concept") == key
                 if attempt.source == "web" else attempt.question_set_id.startswith(concept.pi_prefix(key))
             )
         else:
@@ -368,16 +449,16 @@ def apply_attempt(concepts, signals, attempt, snapshot, fresh, started, policy):
         if not passed:
             concept.failures += 1
 
-    for key, (question, observation) in {**recommendations, **mistakes}.items():
+    for key, (question, observation) in mistakes.items():
         previous = concepts.get(key)
         if previous is not None and not previous.verified_attempt_id:
             continue
-        reason = signals[key].reason(policy)
-        due_at = completed_at + RETEST_DELAY if key in mistakes else completed_at
+        reason = signals[key].reason(policy) or "missed_topic"
         concept = Concept(
             subject=metadata["subject"], chapter=metadata["chapter"], topic=question["topic"],
             difficulty=question["difficulty"], mistake_attempt_id=attempt.device_attempt_id,
-            due_at=due_at, generated_at=completed_at, original_reason=reason, signals=signals[key],
+            due_at=completed_at + RETEST_DELAY, generated_at=completed_at,
+            original_reason=reason, signals=signals[key],
         )
         if previous is None:
             concept.confidence_history.append(observation)
@@ -413,12 +494,7 @@ def find_candidates(session, due, seen):
             if not candidate_keys[key].intersection(keys):
                 candidate_keys[key].update(keys)
                 concept.candidate_count += 1
-            target = concept.difficulty
-            if not concept.verified_attempt_id and (
-                concept.original_reason == "foundational_practice" or concept.last_check_passed is False
-            ):
-                target = max(1, target - 1)
-            rank = abs(question["difficulty"] - target)
+            rank = abs(question["difficulty"] - concept.difficulty)
             if key not in ranks or rank < ranks[key]:
                 concept.candidate = (pack.id, question["id"])
                 ranks[key] = rank
@@ -447,6 +523,8 @@ def recovery_analytics_view(session, account, profile, now, *, link_id=None):
     policy = RecoveryPolicy()
     for key, concept in sorted(concepts.items(), key=lambda item: (-item[1].priority(now, policy), item[0])):
         pack = concept.pi_pack_id(profile.id, key)
+        if pack is None and concept.draft_id:
+            pack = next((set_id for set_id in deliveries if set_id.startswith(concept.pi_prefix(key))), None)
         fields = {"pi_status": deliveries.get(pack),
                   "pi_pack_id": pack if pack in deliveries else None}
         recovery_view = concept.view(key, now, active)

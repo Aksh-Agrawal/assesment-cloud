@@ -19,6 +19,7 @@ function harness(route, api) {
   const destinations = [];
   const hooks = { ...React,
     useState(initial) { const i = cursor++; if (!(i in values)) values[i] = initial; return [values[i], v => { values[i] = v; }]; },
+    useRef(current) { const i = cursor++; return values[i] ??= { current }; },
     useEffect(fn) { if (!effect) effect = fn; },
   };
   const Component = compile("../components/student-portal.tsx", {

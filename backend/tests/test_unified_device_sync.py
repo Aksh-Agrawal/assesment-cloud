@@ -243,11 +243,10 @@ def test_device_figure_and_delayed_recovery(client, setup_sync):
     }).status_code == 200
     [ready] = client.get(analytics).json()["recovery"]
     assert ready["can_send_to_pi"]
-    queued = client.post(send, headers=ORIGIN)
+    assert client.post(send, headers=ORIGIN).status_code == 409
+    queued = client.post(send, headers=ORIGIN, params={"stage": ready["stage"]})
     assert queued.status_code == 201, queued.text
-    assert client.post(send, headers=ORIGIN).json() == queued.json()
     service.run_cycle(config, refresh=True)
-    assert client.get(analytics).json()["recovery"][0]["pi_status"] == "installed"
     retest = answer(queued.json()["set_id"], "A", Confidence.NOT_SURE, later)
     service.run_cycle(config, refresh=True)
     [recovered] = client.get(analytics).json()["recovery"]

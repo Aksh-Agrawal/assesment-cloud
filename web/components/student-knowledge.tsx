@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { studentApi } from "@/lib/student-api";
-import { RecoveryActions, type CheckTarget } from "./recovery-actions";
+import { RecoveryActions } from "./recovery-actions";
 import { recoveryReasonLabels, type RecoveryConcept } from "./student-recovery";
 import type { RetentionTopic } from "./student-retention";
 import analytics from "./student-analytics.module.css";
@@ -159,15 +159,15 @@ function Trend({ base, params, selected }: { base: string; params: string; selec
   </section>;
 }
 
-function TopicDetails({ base, windowSize, topic, quadrant, profileId, recovery, retention, onRefresh }: {
+function TopicDetails({ base, windowSize, topic, quadrant, profileId, retention, onRefresh }: {
   base: string; windowSize: number; topic: Topic; quadrant: Quadrant | null; profileId: string;
-  recovery?: RecoveryConcept; retention?: RetentionTopic; onRefresh: () => void;
+  retention?: RetentionTopic; onRefresh: () => void;
 }) {
   const query = new URLSearchParams({ view: "map", window: String(windowSize), topic_id: topic.id });
   if (quadrant) query.set("quadrant", quadrant);
   const { data, pending, retry } = useKnowledgeData<{ evidence: Evidence[]; total: number }>(
     topic.attempt_count ? base + "?" + query : null);
-  const check = [retention, recovery].find(target => target?.can_start || target?.draft_id);
+  const check = retention?.can_start || retention?.draft_id ? retention : null;
   return <section className={styles.detail} id="knowledge-topic-detail" aria-label={topicName(topic) + " details"}>
     <h4>{topicName(topic)}</h4>
     <p>{topic.attempt_count} {topic.attempt_count === 1 ? "attempt" : "attempts"} · {topic.accuracy === null ? "No graded answers" :
@@ -198,20 +198,19 @@ function Priorities({ profileId, recovery, retention, onRefresh }: {
 }) {
   const due = new Map(retention.filter(topic => topic.status === "due" && (topic.can_start || topic.draft_id))
     .map(topic => [topic.id, topic]));
-  const candidates = recovery.flatMap(concept => {
+  const candidates = recovery.flatMap<{ concept: RecoveryConcept; target: RetentionTopic | null; reason: string }>(concept => {
     const recommendation = concept.recommendation;
-    if (!recommendation?.observations || !recoveryReasonLabels[recommendation.reason]) return [];
     const retentionCheck = due.get(concept.id);
-    if (retentionCheck) return [{ concept, target: retentionCheck as CheckTarget, reason: "A delayed check is due after a successful recovery." }];
-    if (["dismissed", "recovered"].includes(concept.status)) return [];
-    return [{ concept, target: concept as CheckTarget, reason: recoveryReasonLabels[recommendation.reason] }];
+    if (retentionCheck) return [{ concept, target: retentionCheck, reason: "A delayed check is due after a successful recovery." }];
+    if (concept.verified_attempt_id || !recommendation) return [];
+    return [{ concept, target: null, reason: recoveryReasonLabels[recommendation.reason] }];
   }).slice(0, 3);
   return <section className={analytics.panel} aria-labelledby="knowledge-priorities">
     <h2 id="knowledge-priorities">What should you revise next?</h2>
     {!candidates.length ? <p>Recommendations appear when your practice gives us a topic to follow up on.</p> :
       <ol className={styles.priorities}>{candidates.map(({ concept, target, reason }) => <li key={concept.id}>
         <div><h3>{concept.topic}</h3><p>{concept.subject} · {concept.chapter}</p><p>{reason}</p></div>
-        {target.can_start || target.draft_id ?
+        {target ?
           <RecoveryActions profileId={profileId} target={{ ...target, can_send_to_pi: false }} onRefresh={onRefresh} /> :
           <Link className="button secondary" href={"/history/" + concept.mistake_attempt_id}>Review attempt</Link>}
       </li>)}</ol>}
@@ -241,7 +240,6 @@ export default function StudentKnowledge({ profileId, windowSize, recovery, rete
   const map = overview.data;
   const overall = map?.overall;
   const selected = list.data?.topics.find(topic => topic.id === open) ?? null;
-  const recoveryById = new Map(recovery.map(concept => [concept.id, concept]));
   const retentionById = new Map(retention.map(topic => [topic.id, topic]));
   const groups = new Map<string, Topic[]>();
   for (const topic of list.data?.topics ?? []) {
@@ -320,7 +318,7 @@ export default function StudentKnowledge({ profileId, windowSize, recovery, rete
                 {quadrant && " · " + topic.quadrants[quadrant] + " matching"}</small>
             </button>)}</div>
             {selected && topics.includes(selected) && <TopicDetails key={selected.id} base={base} windowSize={windowSize} topic={selected}
-              quadrant={quadrant} profileId={profileId} recovery={recoveryById.get(selected.id)} retention={retentionById.get(selected.id)}
+              quadrant={quadrant} profileId={profileId} retention={retentionById.get(selected.id)}
               onRefresh={onRefresh} />}
           </section>)}
           {(offset > 0 || list.data.next_offset !== null) && <div className={analytics.actions}>

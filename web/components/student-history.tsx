@@ -92,11 +92,17 @@ export default function StudentHistory({ route }: { route: string[] }) {
         <div><dt>Accuracy</dt><dd>{(detail.result.accuracy * 100).toFixed(1)}%</dd></div>
         <div><dt>Duration</dt><dd>{displayDuration(detail.result.duration_ms)}</dd></div>
       </dl>
+      {!!detail.result.verified_recovery?.length && <section aria-labelledby="verified-recovery-result">
+        <h3 id="verified-recovery-result">Verified recovery</h3>
+        <ul>{detail.result.verified_recovery.map(topic => <li key={topic}>{topic}</li>)}</ul>
+      </section>}
       <h3>Confidence breakdown</h3><table><thead><tr><th>Confidence</th><th>Answered</th><th>Correct</th><th>Wrong</th></tr></thead>
         <tbody>{Object.entries(detail.result.confidence).map(([label, count]) => <tr key={label}>
           <td>{label.replace("_", " ")}</td><td>{count.total}</td><td>{count.correct}</td><td>{count.wrong}</td></tr>)}</tbody></table>
       <div className="practice-actions"><button onClick={() => addressedQuestion ? router.push("/history/" + attemptId) : setReview("all")}>{addressedQuestion ? "View full attempt" : "Review All"}</button>
         {!addressedQuestion && <button onClick={() => setReview("wrong")}>Review Wrong</button>}
+        {!addressedQuestion && !detail.institute_assignment_id && detail.result.wrong > 0 &&
+          <Link href={"/home/" + detail.study_profile_id}>See what to practise next</Link>}
         <Link href={"/history/profile/" + detail.study_profile_id}>Done / History</Link>
         <Link href={"/analytics/" + detail.study_profile_id}>View Analytics</Link></div>
       {(review !== "none" || addressedQuestion) && <section aria-label="Answer review"><h2>{addressedQuestion ? "Question review" : review === "confident" ? "Confident mistakes" : review === "wrong" ? "Review Wrong" : "Review All"}</h2>

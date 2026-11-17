@@ -340,6 +340,8 @@ def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: 
     from backend.app.api.routes.uploads import save_pack
 
     profile = owned(session, account, profile_id)
+    if stage is None:
+        raise HTTPException(409, "Recovery questions are included in regular practice.")
     session.execute(update(StudyProfile).where(StudyProfile.id == profile.id)
                     .values(updated_at=StudyProfile.updated_at))
     session.refresh(profile)
@@ -352,8 +354,7 @@ def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: 
         raise HTTPException(409, "Connect this study profile to a Raspberry Pi first.")
     now = request.app.state.clock()
     concept = recovery_concepts(session, account, profile, now).get(concept_id)
-    if (not concept or not concept.candidate or concept.stage(concept_id) != stage
-            or (concept.verified_attempt_id and stage is None)):
+    if not concept or not concept.candidate or concept.check_stage(concept_id) != stage:
         raise HTTPException(409, "A fresh recovery question is not available yet.")
     pack_id, question_id = concept.candidate
     data = session.scalar(select(ContentVersion.data).where(ContentVersion.pack_id == pack_id))
@@ -361,8 +362,7 @@ def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: 
     question = next(q for q in content["questions"] if q["id"] == question_id)
     set_id = concept.pi_pack_id(profile.id, concept_id)
     if session.get(QuestionSet, set_id) is None:
-        title = f"Day {concept.retention.day} retention" if stage else "Recovery check"
-        content["set"].update(id=set_id, version=1, title=f"{title}: {concept.topic}"[:200])
+        content["set"].update(id=set_id, version=1, title=concept.check_title())
         content["questions"] = [dict(question, position=1)]
         save_pack(session, request.app.state.storage, content, now, owner_id=account.id)
     row = select_content(session, profile, set_id, now)

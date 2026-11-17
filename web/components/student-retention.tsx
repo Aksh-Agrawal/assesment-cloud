@@ -23,8 +23,8 @@ function displayState(topic: RetentionTopic) {
   return due < today ? "Overdue" : "Upcoming";
 }
 
-export default function StudentRetention({ profileId, topics, onRefresh, onRecovery, recentIds }: {
-  profileId: string; topics: RetentionTopic[]; onRefresh: () => void; onRecovery: () => void; recentIds: Set<string>;
+export default function StudentRetention({ profileId, topics, onRefresh, recentIds }: {
+  profileId: string; topics: RetentionTopic[]; onRefresh: () => void; recentIds: Set<string>;
 }) {
   const states = ["Overdue", "Due today", "Upcoming", "Retained", "Needs reinforcement"];
   const history = topics.flatMap(topic => topic.history.filter(event => recentIds.has(event.attempt_id)).map(event => ({ ...event, topic: topic.topic })))
@@ -53,8 +53,7 @@ export default function StudentRetention({ profileId, topics, onRefresh, onRecov
           {topic.status === "due" && !topic.available_questions && !topic.draft_id &&
             <p>A fresh published question is unavailable.</p>}
           {topic.status === "reinforcement" && <div className={styles.actions}>
-            {topic.retry_at && <p>Recovery check scheduled from {formatDate(topic.retry_at)}.</p>}
-            <button type="button" className="button secondary" onClick={onRecovery}>Open Recovery</button>
+            <Link className="button secondary" href={"/practice/" + profileId}>Open Practice</Link>
           </div>}
           <RecoveryActions key={topic.stage ?? topic.id} profileId={profileId} target={topic} onRefresh={onRefresh} />
         </article>)}

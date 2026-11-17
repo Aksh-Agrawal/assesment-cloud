@@ -35,7 +35,7 @@ export default function StudentAnalytics({ profileId, attempts, recovery, retent
       <StudentPerformance profileId={profileId} attempts={attempts} search={search} windowSize={windowSize} />
       <section className={styles.panel}>
         <h2>Practice follow-up</h2>
-        <p>{recovery.filter(concept => ["ready", "in_progress"].includes(concept.status)).length} recovery checks ready or in progress
+        <p>{recovery.filter(concept => concept.verified_attempt_id).length} verified recoveries
           {" · "}{retention.filter(topic => topic.status === "due").length} retention checks due</p>
         <div className={styles.actions}>
           <button type="button" className="button secondary" onClick={() => setView("Recovery")}>Open Recovery</button>
@@ -44,9 +44,8 @@ export default function StudentAnalytics({ profileId, attempts, recovery, retent
     </>}
     {view === "Knowledge Map" && <StudentKnowledge key={windowSize} profileId={profileId} windowSize={windowSize}
       recovery={recovery} retention={retention} onRefresh={onRefresh} />}
-    {view === "Recovery" && <StudentRecovery profileId={profileId} concepts={recovery} onRefresh={onRefresh} recentIds={recentIds} />}
-    {view === "Retention" && <StudentRetention profileId={profileId} topics={retention} onRefresh={onRefresh} recentIds={recentIds}
-      onRecovery={() => setView("Recovery")} />}
+    {view === "Recovery" && <StudentRecovery profileId={profileId} concepts={recovery} recentIds={recentIds} />}
+    {view === "Retention" && <StudentRetention profileId={profileId} topics={retention} onRefresh={onRefresh} recentIds={recentIds} />}
     {view === "Exam Strategy" && <StudentExamStrategy key={windowSize} profileId={profileId} windowSize={windowSize} />}
   </div>;
 }

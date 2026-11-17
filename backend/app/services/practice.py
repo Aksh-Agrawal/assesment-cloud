@@ -113,6 +113,7 @@ def score_practice(row):
     # Session metadata is outside the pack format.
     snapshot.pop("recovery_concept", None)
     snapshot.pop("recovery_stage", None)
+    snapshot.pop("automatic_recovery", None)
     snapshot.pop("practice_configuration", None)
     validated = validate_pack_bytes(json.dumps(snapshot).encode()).question_set
     by_id = {q.id: q for q in validated.questions}

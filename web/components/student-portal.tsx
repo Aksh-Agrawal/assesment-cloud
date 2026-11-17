@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import StudentHome from "@/components/student-home";
 import StudentProfileForm from "@/components/student-profile-form";
 import authStyles from "./student-auth.module.css";
@@ -47,7 +47,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const isHome = section === "home";
 
   const [rememberedProfile, setRememberedProfile] = useState("");
-  const routeProfile = section === "profiles" || profileSections.includes(section)
+  const routeProfile = isHome || section === "profiles" || profileSections.includes(section)
     ? route[1]
     : section === "history" && route[1] === "profile"
     ? route[2]
@@ -83,8 +83,14 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const [analyticsLoad, setAnalyticsLoad] = useState(0);
   const [attemptSearch, setAttemptSearch] = useState({ profileId: "", query: "" });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileDrawer = useRef<HTMLDialogElement>(null);
   const [loadRevision, setLoadRevision] = useState(0);
   const [workspaceUnavailable, setWorkspaceUnavailable] = useState(false);
+
+  function closeMobileMenu() {
+    mobileDrawer.current?.close();
+    setMobileMenuOpen(false);
+  }
 
   async function refreshProfiles() {
     try {
@@ -115,6 +121,8 @@ export default function StudentPortal({ route }: { route: string[] }) {
     }
     if (profileSections.includes(section)) {
       router.push("/" + section + "/" + newId);
+    } else if (isHome && routeProfile) {
+      router.push("/home/" + newId);
     } else if (section === "history") {
       router.push("/history/profile/" + newId);
     }
@@ -181,6 +189,16 @@ export default function StudentPortal({ route }: { route: string[] }) {
       active = false;
     };
   }, [section, profileId, authPage, analyticsId, routeProfile, analyticsLoad, loadRevision]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    function closeOnDesktop() {
+      if (desktop.matches) closeMobileMenu();
+    }
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [mobileMenuOpen]);
 
   async function perform(action: () => Promise<void>) {
     setError("");
@@ -250,7 +268,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
         (path === "library" && section === "jee-main");
       return (
         <Link key={path} href={studentPath(path)} aria-current={selected ? "page" : undefined}
-          onClick={mobile ? () => setMobileMenuOpen(false) : undefined}>
+          onClick={mobile ? closeMobileMenu : undefined}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
           {label}
         </Link>
@@ -258,104 +276,117 @@ export default function StudentPortal({ route }: { route: string[] }) {
     });
   }
 
-  const workspace = (
-    <>
-      {/* Top Header */}
-      <header className="student-header">
-        <div className="header-inner">
-          <div className="header-brand-group">
-            {!authPage && account && (
-              <button
-                type="button"
-                className="mobile-nav-toggle"
-                id="student-menu-toggle"
-                aria-label="Toggle navigation menu"
-                aria-expanded={mobileMenuOpen}
-                aria-controls="student-mobile-navigation"
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              >
-                ☰
-              </button>
-            )}
-            <Link href="/home" className="brand-lockup">
-              <span className={shellStyles.brandMark} aria-hidden="true">A</span>
-              <span className="brand-title">Assessment</span>
+  function navigationGroups(mobile = false) {
+    return (
+      <>
+        <div role="group" aria-label="Study" className={shellStyles.navigationGroup}>
+          <p className={shellStyles.groupLabel} aria-hidden="true">Study</p>
+          {navigationLinks(primaryNavigation, mobile)}
+        </div>
+        <div role="group" aria-label="Study tools and settings" className={shellStyles.navigationGroup}>
+          <p className={shellStyles.groupLabel} aria-hidden="true">Tools &amp; settings</p>
+          {navigationLinks(secondaryNavigation, mobile)}
+        </div>
+      </>
+    );
+  }
+
+  const header = (
+    <header className="student-header">
+      <div className="header-inner">
+        <div className="header-brand-group">
+          {!authPage && account && (
+            <button
+              type="button"
+              className={`mobile-nav-toggle ${shellStyles.menuButton}`}
+              aria-label="Toggle navigation menu"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="student-mobile-drawer"
+              aria-haspopup="dialog"
+              onClick={(event) => {
+                event.currentTarget.focus();
+                mobileDrawer.current?.showModal();
+                setMobileMenuOpen(true);
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+            </button>
+          )}
+          <Link href="/home" className="brand-lockup">
+            <span className={shellStyles.brandMark} aria-hidden="true">A</span>
+            <span className="brand-title">Assessment</span>
+          </Link>
+        </div>
+
+        {authPage && (
+          <div className="header-utility-cluster">
+            <Link href="/staff/login" className="utility-link external-portal-link">
+              Staff portal
             </Link>
           </div>
+        )}
 
-          {authPage && (
-            <div className="header-utility-cluster">
-              <Link href="/staff/login" className="utility-link external-portal-link">
-                Staff portal
-              </Link>
+        {!authPage && account && activeProfiles.length > 0 && section !== "analytics" && (
+          <div className="header-utility-cluster">
+            <div className="global-profile-pill" title="Active profile">
+              <span className="profile-avatar-circle" aria-hidden="true">
+                {currentSelectedProfile?.name ? currentSelectedProfile.name.charAt(0).toUpperCase() : "S"}
+              </span>
+              <select
+                id="global-profile-select"
+                value={currentSelectedProfile?.id || ""}
+                onChange={(e) => handleProfileSelect(e.target.value)}
+                className="global-profile-select"
+                aria-label="Active profile selector"
+              >
+                {activeProfiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} · {p.exam_context}
+                  </option>
+                ))}
+              </select>
+              <span className="pill-chevron" aria-hidden="true">▾</span>
             </div>
-          )}
-
-          {/* Header Right Utility Cluster */}
-          {!authPage && account && (
-            <div className="header-utility-cluster">
-              {activeProfiles.length > 0 && (
-                <div className="global-profile-pill" title="Active profile">
-                  <span className="profile-avatar-circle" aria-hidden="true">
-                    {currentSelectedProfile?.name ? currentSelectedProfile.name.charAt(0).toUpperCase() : "S"}
-                  </span>
-                  <select
-                    id="global-profile-select"
-                    value={currentSelectedProfile?.id || ""}
-                    onChange={(e) => handleProfileSelect(e.target.value)}
-                    className="global-profile-select"
-                    aria-label="Active profile selector"
-                  >
-                    {activeProfiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} · {p.exam_context}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="pill-chevron" aria-hidden="true">▾</span>
-                </div>
-              )}
-
-              <details className="student-more" onKeyDown={(event) => {
-                if (event.key !== "Escape" || !event.currentTarget.open) return;
-                event.currentTarget.open = false;
-                event.currentTarget.querySelector("summary")?.focus();
-              }}>
-                <summary>More <span aria-hidden="true">▾</span></summary>
-                <nav aria-label="More student pages" className="student-more-menu">
-                  {[
-                    ["teaching", "Teaching"],
-                    ["staff/login", "Staff portal"],
-                  ].map(([path, label]) => (
-                    <Link key={path} href={studentPath(path)} aria-current={section === path ? "page" : undefined}
-                      onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}>{label}</Link>
-                  ))}
-                </nav>
-              </details>
-            </div>
-          )}
-        </div>
-      </header>
-
-      {!authPage && account && (
-        <nav
-          id="student-mobile-navigation"
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            setMobileMenuOpen(false);
-            document.getElementById("student-menu-toggle")?.focus();
-          }}
-          className={`${shellStyles.mobileNavigation} ${shellStyles.workspaceNavigation}`}
-          hidden={!mobileMenuOpen}
-          aria-label="Student mobile navigation"
-        >
-          <div role="group" aria-label="Study">{navigationLinks(primaryNavigation, true)}</div>
-          <div role="group" aria-label="Study tools and settings">{navigationLinks(secondaryNavigation, true)}</div>
-          <div role="group" aria-label="Other portals">
-            <Link href="/teaching" onClick={() => setMobileMenuOpen(false)}>Institute teaching</Link>
-            <Link href="/staff/login" onClick={() => setMobileMenuOpen(false)}>Staff portal</Link>
           </div>
-        </nav>
+        )}
+      </div>
+    </header>
+  );
+
+  const workspace = (
+    <>
+      {!authPage && account && (
+        <dialog
+          id="student-mobile-drawer"
+          ref={mobileDrawer}
+          className={shellStyles.mobileDrawer}
+          aria-label="Study navigation"
+          onCancel={(event) => {
+            event.preventDefault();
+            closeMobileMenu();
+          }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeMobileMenu();
+          }}
+        >
+          <div className={`${shellStyles.sidePanel} ${shellStyles.drawerPanel}`}>
+            <div className={shellStyles.drawerHeader}>
+              <span>Assessment</span>
+              <button type="button" className={shellStyles.menuButton} aria-label="Close navigation menu"
+                onClick={closeMobileMenu}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12 M18 6 6 18" /></svg>
+              </button>
+            </div>
+            <nav className={shellStyles.workspaceNavigation} aria-label="Student mobile navigation">
+              {navigationGroups(true)}
+              <div role="group" aria-label="Other portals" className={shellStyles.navigationGroup}>
+                <p className={shellStyles.groupLabel} aria-hidden="true">Other portals</p>
+                <Link href="/teaching" onClick={closeMobileMenu}>Institute teaching</Link>
+                <Link href="/staff/login" onClick={closeMobileMenu}>Staff portal</Link>
+              </div>
+            </nav>
+          </div>
+        </dialog>
       )}
 
       {authPage ? (
@@ -781,16 +812,31 @@ export default function StudentPortal({ route }: { route: string[] }) {
         Skip to content
       </a>
 
-      <div className={`${shellStyles.frame} ${!authPage && account ? shellStyles.authenticated : ""} ${section === "analytics" ? shellStyles.analytics : ""}`}>
+      <div className={`${shellStyles.frame} ${!authPage && account ? shellStyles.authenticated : ""}`}>
+        {header}
         {!authPage && account && (
-          <aside className={shellStyles.sidebar}>
-            <Link href="/home" className={shellStyles.brand}>
-              <span className={shellStyles.brandMark} aria-hidden="true">A</span> Assessment
-            </Link>
+          <aside className={`${shellStyles.sidePanel} ${shellStyles.sidebar}`}>
             <nav className={shellStyles.workspaceNavigation} aria-label="Study workspace">
-              <div role="group" aria-label="Study">{navigationLinks(primaryNavigation)}</div>
-              <div role="group" aria-label="Study tools and settings">{navigationLinks(secondaryNavigation)}</div>
+              {navigationGroups()}
             </nav>
+            <div className={shellStyles.portalLinks}>
+              <details className="student-more" onKeyDown={(event) => {
+                if (event.key !== "Escape" || !event.currentTarget.open) return;
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }}>
+                <summary>More <span aria-hidden="true">▾</span></summary>
+                <nav aria-label="More student pages" className="student-more-menu">
+                  {[
+                    ["teaching", "Teaching"],
+                    ["staff/login", "Staff portal"],
+                  ].map(([path, label]) => (
+                    <Link key={path} href={studentPath(path)} aria-current={section === path ? "page" : undefined}
+                      onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}>{label}</Link>
+                  ))}
+                </nav>
+              </details>
+            </div>
           </aside>
         )}
 

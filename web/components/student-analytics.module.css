@@ -449,6 +449,10 @@
   font-weight: 650;
 }
 
+.attemptTable a {
+  min-width: 48px;
+}
+
 .viewAll:hover,
 .attemptTable a:hover {
   text-decoration: underline;
@@ -498,34 +502,6 @@
   align-items: start;
 }
 
-.recoveryProgress {
-  display: grid;
-  gap: 6px;
-  width: min(220px, 100%);
-  color: var(--color-text-secondary);
-  font-size: 0.82rem;
-}
-
-.recoveryProgress progress {
-  appearance: none;
-  width: 100%;
-  height: 9px;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-muted);
-  accent-color: var(--correct);
-}
-
-.recoveryProgress progress::-webkit-progress-bar {
-  border-radius: var(--radius-full);
-  background: var(--color-surface-muted);
-}
-
-.recoveryProgress progress::-webkit-progress-value {
-  border-radius: var(--radius-full);
-  background: var(--correct);
-}
-
 .conceptHeader {
   gap: 8px;
 }
@@ -544,11 +520,6 @@
 .badge[data-status="in_progress"] {
   color: var(--color-status-info-text);
   background: var(--color-status-info-bg);
-}
-
-.page .panel .conceptStatus {
-  margin: 12px 0 4px;
-  color: var(--color-text-main);
 }
 
 .actions {

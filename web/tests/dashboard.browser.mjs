@@ -209,7 +209,7 @@ try {
   await practiceControls.getByRole("button", { name: "Previous", exact: true }).click();
   await page.getByText(/^Question 1 of /).waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("group", { name: "Choose one answer" }).getByRole("button").first().click();
+  await page.getByRole("group", { name: "Choose one answer" }).getByRole("button", { name: /Every cell contains a cell wall/ }).click();
   const rated = page.waitForResponse((response) =>
     response.request().method() === "PATCH" && response.url().includes("/api/student/practice/") && response.ok());
   await page.getByRole("button", { name: "Sure", exact: true }).click();
@@ -222,8 +222,9 @@ try {
   await page.getByRole("heading", { name: "Attempt Result" }).waitFor();
   await page.getByText("Confidence breakdown", { exact: true }).waitFor();
   await verifyLayout("attempt-result");
-  await page.getByRole("link", { name: "Home", exact: true }).click();
-  await page.getByRole("heading", { name: "Latest practice score" }).waitFor();
+  await page.getByRole("link", { name: "See what to practise next" }).click();
+  await page.getByRole("heading", { name: "Review your Cell Theory mistake" }).waitFor();
+  await page.getByRole("heading", { name: "Answer breakdown" }).waitFor();
   await page.getByRole("link", { name: "Review IAT Biology · Cell theory" }).waitFor();
   await verifyLayout("returning");
   const currentProfile = await page.getByLabel("Active profile selector").inputValue();
@@ -247,6 +248,30 @@ try {
     headers: mutationHeaders, data: { revision: (await saved.json()).revision },
   });
   assert.equal(submitted.status(), 200);
+
+  await page.goto(webOrigin + "/home");
+  const breakdown = page.getByRole("region", { name: "Answer breakdown" });
+  const recentRange = breakdown.getByRole("button", { name: "Last 2 attempts" });
+  await recentRange.press("Space");
+  assert.equal(await recentRange.getAttribute("aria-pressed"), "true");
+  const savedAttempts = (await (await page.request.get(historyUrl)).json()).items;
+  const expectedCorrect = savedAttempts.reduce((total, attempt) => total + attempt.result.correct, 0);
+  assert.equal(await breakdown.locator('[data-outcome="correct"] dd').textContent(), String(expectedCorrect));
+
+  const recentPractice = page.getByRole("region", { name: "Recent practice" });
+  await recentPractice.getByRole("button", { name: "Personal bests" }).click();
+  const best = [...savedAttempts].sort((a, b) => b.result.accuracy - a.result.accuracy)[0];
+  assert.equal(await recentPractice.getByRole("link", { name: /^Review / }).first().getAttribute("href"),
+    "/history/" + best.attempt_id);
+  const latestRange = breakdown.getByRole("button", { name: "Latest attempt" });
+  assert.notEqual(await recentRange.evaluate(button => getComputedStyle(button).backgroundColor),
+    await latestRange.evaluate(button => getComputedStyle(button).backgroundColor));
+  await verifyLayout("home-personal-bests");
+  await latestRange.click();
+  assert.equal(await breakdown.locator('[data-outcome="correct"] dd').textContent(), String(savedAttempts[0].result.correct));
+  await recentPractice.getByRole("button", { name: "Latest", exact: true }).click();
+  assert.equal(await recentPractice.getByRole("link", { name: /^Review / }).first().getAttribute("href"),
+    "/history/" + draft.attempt_id);
 
   const analyticsErrors = [];
   const captureAnalyticsErrors = message => { if (message.type() === "error") analyticsErrors.push(message.text()); };
@@ -290,19 +315,40 @@ try {
   await page.goto(webOrigin + "/");
   await page.getByLabel("Active profile selector").selectOption(otherProfile);
   await page.getByRole("heading", { name: "Try your first practice set" }).waitFor();
-  assert.equal(await page.getByRole("heading", { name: "Latest practice score" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Answer breakdown" }).count(), 0);
   await page.getByLabel("Active profile selector").selectOption(currentProfile);
-  await page.getByRole("heading", { name: "Latest practice score" }).waitFor();
+  await page.getByRole("heading", { name: "Answer breakdown" }).waitFor();
+
+  const sidebar = page.getByRole("navigation", { name: "Study workspace" }).locator("..");
+  assert.equal((await sidebar.boundingBox()).x, 0);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  assert.equal(await sidebar.evaluate(element =>
+    Math.abs(element.getBoundingClientRect().top - document.querySelector(".student-header").getBoundingClientRect().bottom) < 1
+  ), true);
 
   await page.locator(".student-more summary").press("Enter");
   await page.getByRole("link", { name: "Teaching", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   assert.equal(await page.getByRole("link", { name: "Teaching", exact: true }).count(), 0);
   await page.setViewportSize({ width: 390, height: 900 });
+  assert.equal(await sidebar.isVisible(), false);
   const toggle = page.getByRole("button", { name: "Toggle navigation menu" });
   await toggle.click();
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-  await page.getByRole("navigation", { name: "Student mobile navigation" }).getByRole("link", { name: "Home", exact: true }).press("Escape");
+  const drawer = page.getByRole("dialog", { name: "Study navigation" });
+  const closeDrawer = drawer.getByRole("button", { name: "Close navigation menu" });
+  assert.equal(await closeDrawer.evaluate(button => button === document.activeElement), true);
+  await drawer.getByRole("link", { name: "Home", exact: true }).press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(await toggle.evaluate(button => button === document.activeElement), true);
+  await toggle.click();
+  await page.mouse.click(370, 100);
+  await drawer.waitFor({ state: "hidden" });
+  await toggle.click();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await drawer.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 390, height: 900 });
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   const cookie = (await page.context().cookies(webOrigin)).map((item) => item.name + "=" + item.value).join("; ");
   const legacy = await page.request.post(apiOrigin + "/api/v1/student/profiles", {
@@ -342,8 +388,40 @@ try {
   await page.getByRole("button", { name: "Log in", exact: true }).click();
   await page.waitForURL(webOrigin + "/home");
   await page.getByRole("heading", { name: "Welcome, Mira." }).waitFor();
+
+  const fresh = spawnSync(python, ["-c", [
+    "from datetime import datetime, UTC",
+    "import json",
+    "from pathlib import Path",
+    "from fastapi.testclient import TestClient",
+    "from backend.app.api.routes.uploads import save_pack",
+    "from backend.app.db.models import StudentLibraryPublication",
+    "from backend.app.main import app",
+    "content = json.loads(Path('content/sample_biology.json').read_bytes())",
+    "content['set'].update(id='iat-fresh-cell-theory', title='IAT Cell Theory follow-up')",
+    "content['questions'] = [dict(content['questions'][0], id='iat-fresh-question', question_text='Which cell theory principle applies to all living organisms?')]",
+    "now = datetime.now(UTC)",
+    "with TestClient(app), app.state.session_factory() as session:",
+    " pack = save_pack(session, app.state.storage, content, now)",
+    " session.add(StudentLibraryPublication(pack_id=pack.id, enabled=True, updated_at=now))",
+    " session.commit()",
+  ].join("\n")], { cwd: root, env, encoding: "utf8" });
+  assert.equal(fresh.status, 0, fresh.stderr);
+  await page.goto(webOrigin + "/home/" + currentProfile);
+  const nextAction = page.getByRole("region", { name: "Revisit Cell Theory" });
+  await nextAction.getByText(/You marked 1 answer Sure/).waitFor();
+  await verifyLayout("home-follow-up");
+  await nextAction.getByRole("button", { name: "Start recovery check" }).click();
+  await page.getByText("Which cell theory principle applies to all living organisms?").waitFor();
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await nextAction.getByRole("link", { name: "Resume check" }).click();
+  await page.getByRole("group", { name: "Choose one answer" }).getByRole("button").first().click();
+  await page.getByRole("button", { name: "Sure", exact: true }).click();
+  await page.getByRole("button", { name: "Review and submit", exact: true }).click();
+  await page.getByRole("button", { name: "Submit Assessment", exact: true }).click();
+  await page.getByRole("heading", { name: "Verified recovery" }).waitFor();
   assert.deepEqual(errors, []);
-  console.log("PASS: login and signup, password visibility, published-stream enforcement, legacy profile editing, practice, and responsive Edge checks.");
+  console.log("PASS: student onboarding, profile editing, practice, Home recovery checks, and responsive browser checks.");
 } finally {
   await browser?.close();
   for (const server of servers) server.kill();

@@ -7,7 +7,12 @@ import { formatRelativeTime } from "@/lib/format";
 import type { HistoryAttempt } from "@/lib/practice";
 import { deviceConnectionLabel, studentApi, type Pack, type Selection, type StudentAccount, type StudentDevice, type StudyProfile } from "@/lib/student-api";
 import StudentProfileForm from "@/components/student-profile-form";
+import { RecoveryActions, type CheckTarget } from "./recovery-actions";
+import type { RecoveryConcept } from "./student-recovery";
+import type { RetentionTopic } from "./student-retention";
 import styles from "./student-home.module.css";
+
+const HISTORY_LIMIT = 10;
 
 type Draft = { attempt_id: string; title: string; current_index: number; question_count: number };
 type Workspace = {
@@ -21,6 +26,17 @@ type Workspace = {
   deviceAvailable: boolean;
   error?: string;
 };
+type Reviews = { recovery: RecoveryConcept[]; retention?: RetentionTopic[] };
+
+function canOpenCheck(target: CheckTarget) {
+  return Boolean(target.stage && (target.can_start || target.draft_id || target.pi_status));
+}
+
+function recoveryReason(concept: RecoveryConcept) {
+  const count = concept.recommendation?.priority_factors?.distinct_confident_mistakes ?? 0;
+  if (count > 0) return `You marked ${count} ${count === 1 ? "answer" : "answers"} Sure and missed ${count === 1 ? "it" : "them"}.`;
+  return "You missed a question on this topic.";
+}
 
 function examKeyword(context: string) {
   if (/\b(IAT|IISER)\b/i.test(context)) return "IAT";
@@ -36,6 +52,70 @@ function scoreLabel(attempt: HistoryAttempt) {
 
 function Arrow() {
   return <span aria-hidden="true">→</span>;
+}
+
+function PracticeBreakdown({ attempts }: { attempts: HistoryAttempt[] }) {
+  const [showRecent, setShowRecent] = useState(false);
+  const results = showRecent ? attempts : attempts.slice(0, 1);
+  const counts = results.reduce((totals, { result }) => ({
+    correct: totals.correct + result.correct,
+    wrong: totals.wrong + result.wrong,
+    skipped: totals.skipped + result.skipped,
+  }), { correct: 0, wrong: 0, skipped: 0 });
+  const total = counts.correct + counts.wrong + counts.skipped;
+  const correctEnd = total ? 100 * counts.correct / total : 0;
+  const wrongEnd = total ? 100 * (counts.correct + counts.wrong) / total : 0;
+
+  return <>
+    {attempts.length > 1 && <div className={styles.switcher} role="group" aria-label="Answer breakdown range">
+      <button type="button" className="tab-chip" aria-pressed={!showRecent} onClick={() => setShowRecent(false)}>Latest attempt</button>
+      <button type="button" className="tab-chip" aria-pressed={showRecent} onClick={() => setShowRecent(true)}>Last {attempts.length} attempts</button>
+    </div>}
+    <div className={styles.breakdown} aria-live="polite" aria-atomic="true">
+      <div className={styles.chart} style={{
+        backgroundImage: total ? `conic-gradient(var(--correct) 0% ${correctEnd}%, var(--wrong) ${correctEnd}% ${wrongEnd}%, var(--skipped) ${wrongEnd}% 100%)` : undefined,
+      }}>
+        <span><strong>{total}</strong>Questions</span>
+      </div>
+      <dl className={styles.legend}>
+        <div data-outcome="correct"><dt>Correct</dt><dd>{counts.correct}</dd></div>
+        <div data-outcome="wrong"><dt>Incorrect</dt><dd>{counts.wrong}</dd></div>
+        <div data-outcome="skipped"><dt>Skipped</dt><dd>{counts.skipped}</dd></div>
+      </dl>
+    </div>
+    {!showRecent && <p className={styles.latestScore}><strong>{scoreLabel(attempts[0])}</strong> · {attempts[0].title}</p>}
+  </>;
+}
+
+function PracticeActivity({ attempts, historyPath }: { attempts: HistoryAttempt[]; historyPath: string }) {
+  const [showBests, setShowBests] = useState(false);
+  const rows = (showBests
+    ? [...attempts].sort((a, b) => b.result.accuracy - a.result.accuracy)
+    : attempts).slice(0, 3);
+
+  return <>
+    <div className={styles.switcher} role="group" aria-label="Practice history view">
+      <button type="button" className="tab-chip" aria-pressed={!showBests} onClick={() => setShowBests(false)}>Latest</button>
+      <button type="button" className="tab-chip" aria-pressed={showBests} onClick={() => setShowBests(true)}>Personal bests</button>
+    </div>
+    <div aria-live="polite">
+      {showBests && <p className={styles.rankingHint}>Highest accuracy across your last {attempts.length} {attempts.length === 1 ? "attempt" : "attempts"}.</p>}
+      <ol className={styles.activity}>
+        {rows.map((attempt, index) => <li key={attempt.attempt_id}>
+          <div className={styles.attempt}>
+            {showBests && <span className={styles.rank} aria-label={`Rank ${index + 1}`}>{index + 1}</span>}
+            <div>
+              <strong>{attempt.title}</strong>
+              <p>{attempt.source === "device" ? "Raspberry Pi" : "Web practice"} · {formatRelativeTime(attempt.completed_at)}</p>
+            </div>
+          </div>
+          <span className={styles.result}>{showBests ? `${(attempt.result.accuracy * 100).toFixed(1)}%` : scoreLabel(attempt)}</span>
+          <Link className={styles.textLink} href={`/history/${attempt.attempt_id}`} aria-label={`Review ${attempt.title}`}>Review <Arrow /></Link>
+        </li>)}
+      </ol>
+    </div>
+    <Link className={styles.textLink} href={historyPath}>View history <Arrow /></Link>
+  </>;
 }
 
 function StudySteps({ profileReady, practiceReady, complete }: {
@@ -77,6 +157,8 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
   const router = useRouter();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [revision, setRevision] = useState(0);
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const [review, setReview] = useState<{ profileId: string; revision: number; data?: Reviews }>();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<{ message: string; profileId?: string }>();
   const welcomeHeading = useRef<HTMLHeadingElement>(null);
@@ -99,14 +181,15 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
       const [drafts, selections, history, devices] = await Promise.allSettled([
         studentApi<Draft[]>(path + "/practice"),
         studentApi<Selection[]>(path + "/library"),
-        studentApi<{ items: HistoryAttempt[] }>(path + "/history?limit=3"),
+        studentApi<{ items: HistoryAttempt[] }>(path + "/history?limit=" + HISTORY_LIMIT),
         studentApi<StudentDevice[]>("devices"),
       ]);
       if (!active) return;
 
       const draft = drafts.status === "fulfilled" ? drafts.value[0] : undefined;
       const pack = selections.status === "fulfilled"
-        ? selections.value.find((selection) => selection.status !== "removed" && selection.pack)?.pack ?? undefined
+        ? selections.value.find((selection) => selection.status !== "removed" &&
+          !selection.set_id.startsWith("recovery-pi-") && selection.pack)?.pack ?? undefined
         : undefined;
       const recent = history.status === "fulfilled" ? history.value.items ?? [] : [];
       const error = [drafts, selections, history].some((result) => result.status === "rejected")
@@ -136,6 +219,28 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
     void loadWorkspace();
     return () => { active = false; };
   }, [profileId, exam, revision]);
+
+  useEffect(() => {
+    if (!profileId) return;
+    const id = profileId;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function loadReviews() {
+      try {
+        const data = await studentApi<Reviews>(`profiles/${id}/analytics`);
+        if (!active) return;
+        setReview({ profileId: id, revision: reviewRevision, data });
+        if ([...data.recovery, ...(data.retention ?? [])].some(({ pi_status }) =>
+          pi_status && pi_status !== "installed" && pi_status !== "failed")) {
+          timer = setTimeout(loadReviews, 10000);
+        }
+      } catch {
+        if (active) setReview({ profileId: id, revision: reviewRevision });
+      }
+    }
+    void loadReviews();
+    return () => { active = false; clearTimeout(timer); };
+  }, [profileId, reviewRevision]);
 
   async function createProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -205,6 +310,16 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
   const latest = data?.recent[0];
   const nextPack = data?.pack ?? data?.suggestion;
   const device = data?.device;
+  const draft = data?.draft;
+  const reviews = review?.profileId === profile.id && review.revision === reviewRevision ? review : null;
+  const dueReview = reviews?.data?.retention?.filter(topic => topic.status === "due" && canOpenCheck(topic))
+    .sort((a, b) => Date.parse(a.due_at ?? "") - Date.parse(b.due_at ?? ""))[0];
+  const recovery = reviews?.data?.recovery.filter(concept => !concept.verified_attempt_id && concept.status !== "dismissed") ?? [];
+  const followUp = recovery.find(canOpenCheck);
+  const missed = recovery[0];
+  const missedQuestion = missed?.confidence_history.find(answer =>
+    answer.attempt_id === missed.mistake_attempt_id && answer.is_correct === false);
+  const refreshReviews = () => setReviewRevision(current => current + 1);
   const libraryPath = `/library/${profile.id}`;
   const analyticsPath = `/analytics/${profile.id}`;
   const historyPath = `/history/profile/${profile.id}`;
@@ -219,14 +334,33 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
         <button type="button" className="button secondary" onClick={() => setRevision(revision + 1)}>Refresh Home</button>
       </div>}
       <div className={styles.overview}>
-        <section className={styles.next} aria-labelledby="next-title" aria-busy={!data}>
-          {!data ? <>
+        <section className={styles.next} aria-labelledby="next-title" aria-busy={!data || !reviews}>
+          {!data || !reviews ? <>
             <h2 id="next-title">Getting your study space ready</h2>
-            <p role="status">Loading practice and recent results…</p>
-          </> : data.draft ? <>
+            <p role="status">Loading your next study action…</p>
+          </> : dueReview ? <>
+            <h2 id="next-title">Review due · {dueReview.topic}</h2>
+            <p>Try a fresh question to see what you remember from your recovery check.</p>
+            <RecoveryActions key={dueReview.stage} profileId={profile.id} target={dueReview}
+              onRefresh={refreshReviews} refreshLabel="Refresh next action" />
+          </> : followUp ? <>
+            <h2 id="next-title">Revisit {followUp.topic}</h2>
+            <p>{recoveryReason(followUp)} Try a fresh question to check your understanding.</p>
+            <RecoveryActions key={followUp.stage} profileId={profile.id} target={followUp}
+              onRefresh={refreshReviews} kind="recovery" refreshLabel="Refresh next action" />
+          </> : draft ? <>
             <h2 id="next-title">Pick up where you left off</h2>
-            <p><strong>{data.draft.title}</strong> · Question {data.draft.current_index + 1} of {data.draft.question_count}</p>
-            <Link className={`button secondary ${styles.heroAction}`} href={`/web-practice/${data.draft.attempt_id}`}>Resume practice <Arrow /></Link>
+            <p><strong>{draft.title}</strong> · Question {draft.current_index + 1} of {draft.question_count}</p>
+            {draft.question_count > 0 && <progress className={styles.draftProgress} value={draft.current_index + 1}
+              max={draft.question_count} aria-label="Current question in practice" />}
+            <Link className={`button secondary ${styles.heroAction}`} href={`/web-practice/${draft.attempt_id}`}>Resume practice <Arrow /></Link>
+          </> : missed ? <>
+            <h2 id="next-title">Review your {missed.topic} mistake</h2>
+            <p>{recoveryReason(missed)} Revisit the explanation before your next check.</p>
+            <Link className={`button secondary ${styles.heroAction}`} href={`/history/${missed.mistake_attempt_id}${
+              missedQuestion ? `/question/${encodeURIComponent(missedQuestion.question_id)}` : ""}`}>
+              {missedQuestion ? "Review answer" : "Review attempt"} <Arrow />
+            </Link>
           </> : nextPack ? <>
             <h2 id="next-title">{data.pack ? "Ready for practice" : "Try your first practice set"}</h2>
             <p><strong>{nextPack.title}</strong> · {nextPack.question_count} questions</p>
@@ -243,29 +377,26 @@ export default function StudentHome({ account, profile, hasArchivedProfiles, onP
             <p>Find a subject in the Library, then add a set to Practice when you’re ready.</p>
             <Link className={`button secondary ${styles.heroAction}`} href={libraryPath}>Browse Library <Arrow /></Link>
           </>}
+          {reviews && !reviews.data && <div className={styles.reviewError}>
+            <p role="alert">Couldn’t load recommended checks.</p>
+            <button className={`button secondary ${styles.heroLink}`} type="button" onClick={refreshReviews}>Retry checks</button>
+          </div>}
           {actionError?.profileId === profile.id && <p role="alert" className={styles.heroError}>{actionError.message}</p>}
         </section>
-        <section className={styles.progress} aria-labelledby="progress-title">
-          <h2 id="progress-title">{latest ? "Latest practice score" : "Get to know your confidence"}</h2>
-          {latest ? <><div className={styles.score}>{scoreLabel(latest)}</div><p>{latest.title}</p></> :
-            <p>After a practice set, Analytics shows where confidence matched accuracy and which concepts to revisit.</p>}
+        <section className={styles.progress} aria-labelledby="progress-title" aria-busy={!data}>
+          <h2 id="progress-title">{latest ? "Answer breakdown" : "Practice progress"}</h2>
+          {latest ? <PracticeBreakdown key={profile.id} attempts={data.recent} /> : !data
+            ? <div className={styles.chartPlaceholder} aria-hidden="true" />
+            : <p>{data.error ? "Refresh Home to load your recent results." : "Finish a practice set to see how many questions you got right, missed, or skipped."}</p>}
           {latest && <Link className={styles.textLink} href={analyticsPath}>Open Analytics <Arrow /></Link>}
         </section>
       </div>
       {data && !data.error && !latest && <StudySteps profileReady practiceReady={Boolean(data.draft || data.pack)} complete={false} />}
       <div className={styles.support}>
         <section className={styles.panel} aria-labelledby="recent-title">
-          <div className={styles.sectionHeading}>
-            <h2 id="recent-title">Recent practice</h2>
-            {latest && <Link className={styles.textLink} href={historyPath}>View history <Arrow /></Link>}
-          </div>
-          {latest ? <ul className={styles.activity}>
-            {data.recent.map((attempt) => <li key={attempt.attempt_id}>
-              <div><strong>{attempt.title}</strong><p>{attempt.source === "device" ? "Raspberry Pi" : "Web practice"} · {formatRelativeTime(attempt.completed_at)}</p></div>
-              <span className={styles.result}>{scoreLabel(attempt)}</span>
-              <Link className={styles.textLink} href={`/history/${attempt.attempt_id}`} aria-label={`Review ${attempt.title}`}>Review <Arrow /></Link>
-            </li>)}
-          </ul> : <p>{data?.error ? "Open History to check your saved results." : data ? "Your results will appear here after your first completed set." : "Loading recent practice…"}</p>}
+          <h2 id="recent-title">Recent practice</h2>
+          {latest ? <PracticeActivity key={profile.id} attempts={data.recent} historyPath={historyPath} />
+            : <p>{data?.error ? "Open History to check your saved results." : data ? "Your results will appear here after your first completed set." : "Loading recent practice…"}</p>}
           {data?.error && !latest && <Link className={styles.textLink} href={historyPath}>Open History <Arrow /></Link>}
         </section>
         <section className={styles.panel} aria-labelledby="device-title">
