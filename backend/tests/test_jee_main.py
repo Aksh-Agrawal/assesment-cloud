@@ -41,7 +41,8 @@ def test_jee_main_filters_and_checks_without_exposing_answers(client):
     catalog = client.get(BASE + "/jee-main").json()
     assert catalog["min_year"] == 2018
     assert catalog["chapters"][0]["years"] == [2025, 2026]
-    assert catalog["total"] is None  # Historical index lacks year-specific counts
+    assert catalog["chapters"][0]["count"] == 2
+    assert catalog["total"] == 2
     page = client.get(PATH + "/question", params={"year": 2025}).json()
     assert page["total"] == 1 and page["question"]["id"] == NUMERIC
     assert "answer" not in page["question"] and "solution" not in page["question"]

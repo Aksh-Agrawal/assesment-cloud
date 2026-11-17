@@ -190,9 +190,16 @@ def test_phase3_upgrade_preserves_links_and_guards_library_downgrade(tmp_path, d
         session.add(StudyProfile(id=profile_id, account_id=account_id, name="NEET", exam_context="NEET",
             status="active", created_at=now, updated_at=now))
         session.flush()
-        session.add(ProfileDeviceLink(id=link_id, student_account_id=account_id,
-            study_profile_id=profile_id, device_id=device.id, local_profile_id="old-local",
-            status="active", created_at=now, updated_at=now))
+        historical_links = Table("profile_device_links", MetaData(), autoload_with=engine)
+        historical_ids = tuple(
+            value if dialect == "postgres" else value.hex
+            for value in (link_id, account_id, profile_id)
+        )
+        session.execute(historical_links.insert().values(
+            id=historical_ids[0], student_account_id=historical_ids[1],
+            study_profile_id=historical_ids[2], device_id=device.id, local_profile_id="old-local",
+            status="active", created_at=now, updated_at=now,
+        ))
         session.commit()
     command.upgrade(config, "head")
     command.upgrade(config, "head")
@@ -207,8 +214,10 @@ def test_phase3_upgrade_preserves_links_and_guards_library_downgrade(tmp_path, d
                 "AND relrowsecurity")).scalar() == 3
     command.downgrade(config, "20261028_02")
     with Session(engine) as session:
-        assert session.get(ProfileDeviceLink, link_id).status == "active"
-        session.query(ProfileDeviceLink).delete()
+        assert session.execute(
+            historical_links.select().where(historical_links.c.id == historical_ids[0])
+        ).one().status == "active"
+        session.execute(historical_links.delete())
         session.query(StudyProfile).delete()
         session.query(StudentAccount).delete()
         session.execute(historical_devices.delete())

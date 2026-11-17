@@ -455,6 +455,8 @@ def test_institute_analytics_aggregates_assigned_web_and_device_attempts_only(cl
     assignment = assigned(client, institute, membership, pack_id)
 
     complete(client, profile, assignment)
+    post(client, BASE + "/profiles/" + profile["id"] + "/library",
+         {"set_id": "biology-cell-practice-01"}, 201)
     complete(client, profile)  # Personal practice must not enter institute totals.
 
     now = client.app.state.clock()
