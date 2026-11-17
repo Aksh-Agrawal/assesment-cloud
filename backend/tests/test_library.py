@@ -7,7 +7,10 @@ from sqlalchemy import delete, func, select
 
 from backend.app.db.models import (
     Assignment,
+    Attempt,
+    AttemptResponse,
     LibrarySelection,
+    PracticeSession,
     ProfileContentDelivery,
     ProfileDeviceLink,
     ProfileLinkSession,
@@ -27,8 +30,8 @@ def client(request, tmp_path):
 def cleanup(client):
     yield
     with client.app.state.session_factory() as session:
-        for model in (ProfileContentDelivery, LibrarySelection, StudentLibraryPublication,
-                      ProfileDeviceLink, ProfileLinkSession):
+        for model in (PracticeSession, AttemptResponse, Attempt, ProfileContentDelivery,
+                      LibrarySelection, StudentLibraryPublication, ProfileDeviceLink, ProfileLinkSession):
             session.execute(delete(model))
         session.commit()
 

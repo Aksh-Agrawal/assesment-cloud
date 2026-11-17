@@ -6,12 +6,13 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.engine import make_url
 
 from backend.app.config import Settings
 from backend.app.db.models import (
     Attempt,
+    QuestionSet,
     StudentAccount,
     StudentPasswordCredential,
     StudentSession,
@@ -40,6 +41,12 @@ def client(request, tmp_path):
         issue_test_credential(app)
         yield connection
         with app.state.session_factory() as session:
+            if request.param == "postgres":
+                # Migration tests can leave the test database at a revision without pack ownership.
+                columns = inspect(session.connection()).get_columns(QuestionSet.__tablename__)
+                if any(column["name"] == "owner_account_id" for column in columns):
+                    session.execute(update(QuestionSet).where(QuestionSet.owner_account_id.is_not(None))
+                                    .values(owner_account_id=None))
             for model in (StudentSession, StudentPasswordCredential, StudyProfile, StudentAccount):
                 session.execute(delete(model))
             session.commit()
