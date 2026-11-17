@@ -38,7 +38,7 @@ from backend.app.services.library import (
     selection_view,
 )
 from backend.app.services.profile_links import require_device_profile_link
-from backend.app.services.recovery import recovery_concepts
+from backend.app.services.recovery import recovery_analytics_view, recovery_concepts
 from shared.hashing import sha256_bytes
 
 router = APIRouter(tags=["student library"])
@@ -335,7 +335,8 @@ def queue_install(session, row, link, now):
 
 
 @router.post("/api/v1/student/profiles/{profile_id}/analytics/recovery/{concept_id}/send-to-pi", status_code=201)
-def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: DB, account: Student):
+def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: DB, account: Student,
+                  stage: str | None = Query(default=None, pattern=r"^[a-f0-9]{64}$")):
     from backend.app.api.routes.uploads import save_pack
 
     profile = owned(session, account, profile_id)
@@ -351,7 +352,8 @@ def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: 
         raise HTTPException(409, "Connect this study profile to a Raspberry Pi first.")
     now = request.app.state.clock()
     concept = recovery_concepts(session, account, profile, now).get(concept_id)
-    if not concept or not concept.candidate or concept.verified_attempt_id:
+    if (not concept or not concept.candidate or concept.stage(concept_id) != stage
+            or (concept.verified_attempt_id and stage is None)):
         raise HTTPException(409, "A fresh recovery question is not available yet.")
     pack_id, question_id = concept.candidate
     data = session.scalar(select(ContentVersion.data).where(ContentVersion.pack_id == pack_id))
@@ -359,7 +361,8 @@ def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: 
     question = next(q for q in content["questions"] if q["id"] == question_id)
     set_id = concept.pi_pack_id(profile.id, concept_id)
     if session.get(QuestionSet, set_id) is None:
-        content["set"].update(id=set_id, version=1, title=f"Recovery check: {concept.topic}"[:200])
+        title = f"Day {concept.retention.day} retention" if stage else "Recovery check"
+        content["set"].update(id=set_id, version=1, title=f"{title}: {concept.topic}"[:200])
         content["questions"] = [dict(question, position=1)]
         save_pack(session, request.app.state.storage, content, now, owner_id=account.id)
     row = select_content(session, profile, set_id, now)
@@ -441,6 +444,23 @@ def queue_device_bank(
     return pack_view(matching)
 
 
+@router.get("/api/v1/profile-content/{link_id}/analytics/checks")
+def device_analytics_checks(link_id: UUID, local_profile_id: str, request: Request, session: DB,
+                            device: DeviceActor):
+    link = device_link(session, device, link_id, local_profile_id)
+    account = session.get(StudentAccount, link.student_account_id)
+    profile = session.get(StudyProfile, link.study_profile_id)
+    view = recovery_analytics_view(session, account, profile, request.app.state.clock(), link_id=link.id)
+    limit = 100
+    return {
+        "schema_version": 1, "study_profile_id": profile.id,
+        "recovery": [{**item, "confidence_history": item["confidence_history"][-3:]}
+                     for item in view["recovery"][:limit]],
+        "retention": [{**item, "history": item["history"][-3:]} for item in view["retention"][:limit]],
+        "limited": len(view["recovery"]) > limit or len(view["retention"]) > limit,
+    }
+
+
 @router.get("/api/v1/profile-content/{link_id}/history")
 def device_history(
     link_id: UUID, local_profile_id: str, session: DB, device: DeviceActor,
@@ -454,7 +474,7 @@ def device_history(
     account = session.get(StudentAccount, link.student_account_id)
     rows = session.scalars(owned_attempt_query(account).where(
         Attempt.study_profile_id == link.study_profile_id
-    ).order_by(Attempt.completed_at.desc(), Attempt.id.desc()).offset(offset).limit(limit + 1)).all()
+    ).order_by(Attempt.completed_at.desc(), Attempt.device_attempt_id.desc()).offset(offset).limit(limit + 1)).all()
     items = []
     for row in rows[:limit]:
         item = history_view(session, row)

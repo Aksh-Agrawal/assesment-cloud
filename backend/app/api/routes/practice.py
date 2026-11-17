@@ -20,6 +20,8 @@ from backend.app.db.models import (
     StudyProfile,
 )
 from backend.app.schemas.attempts import ANSWER_PATTERN
+from backend.app.services.exam_strategy import simulate
+from backend.app.services.knowledge import RECENT_WINDOWS, knowledge_view, recent_evidence
 from backend.app.services.library import latest
 from backend.app.services.pairing import _aware
 from backend.app.services.practice import (
@@ -217,6 +219,7 @@ def new_draft(profile, pack, snapshot, attempt_id, now, *, assignment_id=None,
 
 class StartRecovery(StrictInput):
     attempt_id: UUID
+    stage: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 @router.post("/profiles/{profile_id}/analytics/recovery/{concept_id}/start", status_code=201)
@@ -231,7 +234,8 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
         raise HTTPException(409, "Restore this study profile to start a recovery check.")
     previous = session.get(PracticeSession, body.attempt_id)
     if previous is not None:
-        if previous.study_profile_id == profile.id and previous.recovery_concept == concept_id:
+        if (previous.study_profile_id == profile.id and previous.recovery_concept == concept_id
+                and previous.content_snapshot.get("recovery_stage") == body.stage):
             return practice_view(previous)
         raise HTTPException(409, "Practice identity unavailable")
     if session.scalar(select(Attempt.id).where(Attempt.device_attempt_id == body.attempt_id)):
@@ -241,6 +245,8 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
     concept = recovery_concepts(session, account, profile, now).get(concept_id)
     if concept is None:
         raise HTTPException(404, "Recovery concept not found.")
+    if concept.stage(concept_id) != body.stage or (concept.verified_attempt_id and body.stage is None):
+        raise HTTPException(409, "This check has changed. Refresh Analytics.")
     if concept.draft_id:
         return practice_view(require_practice(session, account, concept.draft_id))
     if not concept.candidate:
@@ -252,7 +258,10 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
     question = next((q for q in snapshot["questions"] if q["id"] == question_id), None)
     if question is None:
         raise HTTPException(503, "Recovery question temporarily unavailable.")
-    snapshot["set"]["title"] = f"Recovery check: {concept.topic}"[:200]
+    if body.stage:
+        snapshot["recovery_stage"] = body.stage
+    title = f"Day {concept.retention.day} retention" if body.stage else "Recovery check"
+    snapshot["set"]["title"] = f"{title}: {concept.topic}"[:200]
     snapshot["questions"] = [dict(question, position=1)]
     row = new_draft(profile, pack, snapshot, body.attempt_id, now, recovery_concept=concept_id)
     session.add(row)
@@ -464,7 +473,7 @@ def history(
     if source:
         query = query.where(Attempt.source == source)
     rows = session.scalars(
-        query.order_by(Attempt.completed_at.desc(), Attempt.id.desc())
+        query.order_by(Attempt.completed_at.desc(), Attempt.device_attempt_id.desc())
         .offset(offset)
         .limit(limit + 1)
     ).all()
@@ -472,6 +481,58 @@ def history(
         "items": [history_view(session, row) for row in rows[:limit]],
         "next_offset": offset + limit if len(rows) > limit else None,
     }
+
+
+@router.get("/profiles/{profile_id}/analytics/knowledge")
+def knowledge(
+    profile_id: UUID, session: DB, account: Student,
+    window: int = Query(default=20, ge=5, le=20),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=12, ge=1, le=50),
+):
+    owned(session, account, profile_id)
+    if window not in RECENT_WINDOWS:
+        raise HTTPException(422, "Choose a window of 5, 10 or 20 attempts")
+    return knowledge_view(session, account, profile_id, window, offset, limit)
+
+
+class StrategyMarking(StrictInput):
+    correct: float = Field(gt=0, le=1000, allow_inf_nan=False)
+    wrong: float = Field(ge=-1000, le=0, allow_inf_nan=False)
+    skip: float = Field(ge=-1000, le=0, allow_inf_nan=False)
+
+
+class StrategyInput(StrictInput):
+    window: int = Field(default=20, ge=5, le=20)
+    attempt_id: UUID | None = None
+    marking: StrategyMarking | None = None
+    question_types: dict[QuestionType, StrategyMarking] = Field(default_factory=dict)
+    exceptions: dict[str, StrategyMarking] = Field(default_factory=dict, max_length=50)
+    revisit_budget_minutes: int | None = Field(default=None, ge=1, le=720)
+
+
+@router.post("/profiles/{profile_id}/analytics/exam-strategy")
+def exam_strategy(profile_id: UUID, body: StrategyInput, session: DB, account: Student):
+    owned(session, account, profile_id)
+    if body.window not in RECENT_WINDOWS:
+        raise HTTPException(422, "Choose a window of 5, 10 or 20 attempts")
+    rows, attempts = recent_evidence(session, account, profile_id, body.window)
+    if not attempts:
+        return {"schema_version": 1, "available_attempts": []}
+    selected = str(body.attempt_id) if body.attempt_id else attempts[0]["attempt_id"]
+    target = next((item for item in attempts if item["attempt_id"] == selected), None)
+    if target is None:
+        raise HTTPException(404, "Assessment unavailable in this range")
+    question_ids = {row["question_id"] for row in rows if row["attempt_id"] == selected}
+    if not body.exceptions.keys() <= question_ids:
+        raise HTTPException(422, "A marking exception refers to an unavailable question")
+    return simulate(
+        rows, target, attempts,
+        marking=body.marking.model_dump() if body.marking else None,
+        by_type={key: value.model_dump() for key, value in body.question_types.items()},
+        exceptions={key: value.model_dump() for key, value in body.exceptions.items()},
+        budget_ms=body.revisit_budget_minutes * 60_000 if body.revisit_budget_minutes else None,
+    )
 
 
 @router.get("/history/{attempt_id}")

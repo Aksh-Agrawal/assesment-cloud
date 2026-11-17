@@ -250,6 +250,7 @@ try {
     { name: "05-history", url: webOrigin + "/history/profile/" + profileId },
     { name: "06-institutes", url: webOrigin + "/institutes" },
     { name: "07-account", url: webOrigin + "/account" },
+    { name: "08-analytics", url: webOrigin + "/analytics/" + profileId },
   ];
 
   for (const vp of viewports) {
@@ -268,6 +269,20 @@ try {
 
       if (screenshotsDir) {
         await page.screenshot({ fullPage: true, path: join(screenshotsDir, `${screen.name}-${vp.width}-${vp.name}.png`) });
+      }
+      if (screen.name === "08-analytics") {
+        const analyticsNavigation = page.getByRole("navigation", { name: "Analytics sections" });
+        const range = page.getByLabel("Attempt range");
+        await range.selectOption("5");
+        for (const tab of ["Knowledge Map", "Recovery", "Retention", "Exam Strategy", "Overview"]) {
+          await analyticsNavigation.getByRole("button", { name: tab, exact: true }).click();
+          await page.getByRole("heading", { level: 1, name: tab === "Overview" ? "Analytics overview" : tab }).waitFor();
+          assert.equal(await range.inputValue(), "5");
+          await page.waitForLoadState("networkidle");
+          assert.equal(await page.getByRole("alert").count(), 0);
+          await checkTouchTargetsAndOverflow(page, "Analytics " + tab, vp.name);
+          await runAxeAudit(page, "Analytics " + tab, vp.name);
+        }
       }
       if (screen.name === "03-library") {
         await page.getByLabel("Search title").fill("Cell");

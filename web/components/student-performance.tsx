@@ -114,12 +114,12 @@ function RecentAttempts({ attempts, profileId, search }: {
   </section>;
 }
 
-export default function StudentPerformance({ attempts, profileId, search }: {
+export default function StudentPerformance({ attempts, profileId, search, windowSize }: {
   attempts: HistoryAttempt[];
   profileId: string;
   search: string;
+  windowSize: number;
 }) {
-  const [windowSize, setWindowSize] = useState(RECENT_ATTEMPT_LIMIT);
   const recent = attempts.slice(0, windowSize).reverse();
   const counts = recent.reduce((total, { result, source }) => {
     for (const { key } of outcomes) total[key] += result[key];
@@ -147,7 +147,6 @@ export default function StudentPerformance({ attempts, profileId, search }: {
   const confidenceTicks = [4, 3, 2, 1, 0].map(tick => tick * tickStep);
 
   if (!attempts.length) return <>
-    <h1>Analytics overview</h1>
     <section className={styles.panel} aria-label="Performance">
       <p>Your performance analytics will appear here.</p>
       <Link className="button primary" href={"/practice/" + profileId}>Open Practice</Link>
@@ -155,16 +154,6 @@ export default function StudentPerformance({ attempts, profileId, search }: {
   </>;
 
   return <section className={styles.performance} aria-label="Performance">
-    <div className={styles.rangeControl}>
-      <h1>Analytics overview</h1>
-      <label><span className="visually-hidden">Attempt range</span>
-        <select value={windowSize} onChange={event => setWindowSize(Number(event.target.value))}>
-          <option value={5}>Last 5 attempts</option>
-          <option value={10}>Last 10 attempts</option>
-          <option value={RECENT_ATTEMPT_LIMIT}>Last {RECENT_ATTEMPT_LIMIT} attempts</option>
-        </select>
-      </label>
-    </div>
     <div className={styles.metrics}>
       <section className={styles.panel} aria-labelledby="completed-attempts">
         <h2 id="completed-attempts">Completed attempts</h2>
@@ -232,6 +221,6 @@ export default function StudentPerformance({ attempts, profileId, search }: {
       </section>
       <AccuracyTrend attempts={recent} />
     </div>
-    <RecentAttempts attempts={attempts} profileId={profileId} search={search} />
+    <RecentAttempts attempts={attempts.slice(0, windowSize)} profileId={profileId} search={search} />
   </section>;
 }

@@ -34,8 +34,9 @@ export default function StudentHistory({ route }: { route: string[] }) {
   const [profileId, setProfileId] = useState(initialProfileId || "");
   const [items, setItems] = useState<HistoryAttempt[]>([]);
   const [detail, setDetail] = useState<HistoryAttempt | null>(null);
+  const addressedQuestion = route[1] === "question" ? route[2] : undefined;
   const [review, setReview] = useState<"none" | "all" | "wrong" | "confident">(
-    route[1] === "confident-mistakes" ? "confident" : "none",
+    route[1] === "confident-mistakes" ? "confident" : addressedQuestion ? "all" : "none",
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
@@ -74,8 +75,9 @@ export default function StudentHistory({ route }: { route: string[] }) {
     return () => { active = false; };
   }, [attemptId, profileId, offset, source, revision]);
   const reviewed = detail?.review?.filter(q =>
+    (!addressedQuestion || q.question_id === addressedQuestion) && (
     (review !== "wrong" && review !== "confident") ||
-    (q.is_correct === false && (review !== "confident" || q.confidence === "sure")),
+    (q.is_correct === false && (review !== "confident" || q.confidence === "sure"))),
   );
   if (attemptId) return <section className="practice-result">
     <h1>Attempt Result</h1>{error && <p role="alert">{error}</p>}{busy && <p>Loading result...</p>}
@@ -93,11 +95,11 @@ export default function StudentHistory({ route }: { route: string[] }) {
       <h3>Confidence breakdown</h3><table><thead><tr><th>Confidence</th><th>Answered</th><th>Correct</th><th>Wrong</th></tr></thead>
         <tbody>{Object.entries(detail.result.confidence).map(([label, count]) => <tr key={label}>
           <td>{label.replace("_", " ")}</td><td>{count.total}</td><td>{count.correct}</td><td>{count.wrong}</td></tr>)}</tbody></table>
-      <div className="practice-actions"><button onClick={() => setReview("all")}>Review All</button>
-        <button onClick={() => setReview("wrong")}>Review Wrong</button>
+      <div className="practice-actions"><button onClick={() => addressedQuestion ? router.push("/history/" + attemptId) : setReview("all")}>{addressedQuestion ? "View full attempt" : "Review All"}</button>
+        {!addressedQuestion && <button onClick={() => setReview("wrong")}>Review Wrong</button>}
         <Link href={"/history/profile/" + detail.study_profile_id}>Done / History</Link>
         <Link href={"/analytics/" + detail.study_profile_id}>View Analytics</Link></div>
-      {review !== "none" && <section aria-label="Answer review"><h2>{review === "confident" ? "Confident mistakes" : review === "wrong" ? "Review Wrong" : "Review All"}</h2>
+      {(review !== "none" || addressedQuestion) && <section aria-label="Answer review"><h2>{addressedQuestion ? "Question review" : review === "confident" ? "Confident mistakes" : review === "wrong" ? "Review Wrong" : "Review All"}</h2>
         {reviewed?.map((q, i) => <article key={q.question_id} className="student-link">
           <h3 className="practice-question">{i + 1}. {q.question_text || "Question text unavailable for this retained device result."}</h3>
           {q.figure_url && <Image src={q.figure_url} alt="Figures and notation for this question"
@@ -110,6 +112,7 @@ export default function StudentHistory({ route }: { route: string[] }) {
           {q.solution_figure_url && <Image src={q.solution_figure_url} alt="Figures and notation for the solution"
             width={720} height={480} unoptimized className="question-figure" />}
         </article>)}
+        {addressedQuestion && !reviewed?.length && <p>This question is unavailable in the retained review.</p>}
         {review === "wrong" && !reviewed?.length && <p>No wrong answers.</p>}
         {review === "confident" && !reviewed?.length && <p>No confident mistakes.</p>}
       </section>}

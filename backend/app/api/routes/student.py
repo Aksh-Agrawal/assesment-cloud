@@ -14,16 +14,16 @@ from backend.app.db.models import (
     InstituteMembership,
     LibrarySelection,
     PracticeSession,
-    ProfileContentDelivery,
     ProfileDeviceLink,
     ProfileLinkSession,
+    RecoveryDismissal,
     StudentAccount,
     StudentSession,
     StudyProfile,
 )
 from backend.app.services.auth import token_hash
 from backend.app.services.library import published_profile_streams
-from backend.app.services.recovery import recovery_concepts
+from backend.app.services.recovery import recovery_analytics_view, recovery_concepts
 from backend.app.services.student_auth import COOKIE, current_student, start_session
 
 router = APIRouter(prefix="/api/v1/student", tags=["student"])
@@ -271,29 +271,36 @@ def restore(profile_id: UUID, request: Request, session: DB, account: Student):
 @router.get("/profiles/{profile_id}/analytics")
 def analytics(profile_id: UUID, request: Request, session: DB, account: Student):
     profile = owned(session, account, profile_id)
+    return recovery_analytics_view(session, account, profile, request.app.state.clock())
+
+
+class DismissRecovery(Input):
+    recommendation_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    dismissed: bool = True
+
+
+@router.post("/profiles/{profile_id}/analytics/recovery/{concept_id}/dismiss")
+def dismiss_recovery(profile_id: UUID, concept_id: str, body: DismissRecovery,
+                     request: Request, session: DB, account: Student):
+    profile = owned(session, account, profile_id)
+    session.execute(update(StudyProfile).where(StudyProfile.id == profile.id)
+                    .values(updated_at=StudyProfile.updated_at))
+    session.refresh(profile)
     now = request.app.state.clock()
-    concepts = recovery_concepts(session, account, profile, now)
-    link_id = session.scalar(select(ProfileDeviceLink.id).where(
-        ProfileDeviceLink.study_profile_id == profile.id,
-        ProfileDeviceLink.student_account_id == account.id,
-        ProfileDeviceLink.status == "active",
-    ).order_by(ProfileDeviceLink.created_at.desc()).limit(1))
-    pi_checks = dict(session.execute(
-        select(LibrarySelection.set_id, ProfileContentDelivery.status)
-        .join(ProfileContentDelivery, ProfileContentDelivery.selection_id == LibrarySelection.id)
-        .where(LibrarySelection.study_profile_id == profile.id,
-               LibrarySelection.status == "active",
-               LibrarySelection.set_id.startswith("recovery-pi-"),
-               ProfileContentDelivery.link_id == link_id,
-               ProfileContentDelivery.operation == "install")
-    ).all()) if link_id else {}
-    return {
-        "study_profile_id": profile.id,
-        "recovery": [{**(view := concept.view(key, now, profile.status == "active")),
-                      "can_send_to_pi": link_id is not None and view["can_start"],
-                      "pi_status": pi_checks.get(concept.pi_pack_id(profile.id, key))}
-                     for key, concept in reversed(list(concepts.items()))],
-    }
+    concept = recovery_concepts(session, account, profile, now).get(concept_id)
+    if (profile.status != "active" or concept is None
+            or concept.view(concept_id, now, True)["recommendation"]["id"] != body.recommendation_id
+            or concept.verified_attempt_id or concept.draft_id):
+        raise HTTPException(409, "This recommendation is no longer available.")
+    existing = session.get(RecoveryDismissal, (profile.id, body.recommendation_id))
+    if body.dismissed and existing is None:
+        session.add(RecoveryDismissal(
+            study_profile_id=profile.id, recommendation_id=body.recommendation_id, dismissed_at=now,
+        ))
+    elif not body.dismissed and existing is not None:
+        session.delete(existing)
+    session.commit()
+    return {"dismissed": body.dismissed}
 
 
 @router.delete("/profiles/{profile_id}")

@@ -22,6 +22,7 @@ from app.auth.account_device import sync_account, unlink_relationship
 from app.auth.credentials import CredentialStore, DeviceCredential
 from app.config import AppConfig
 from app.core.models import Confidence, Profile
+from app.data.intelligence import load_intelligence
 from app.data.repo import Repository, SyncStatus
 from app.sync import service
 from app.sync.scheduler import AutoSyncScheduler
@@ -257,6 +258,45 @@ def test_device_figure_and_delayed_recovery(client, setup_sync):
     ]
 
 
+    pack["set"]["id"] = "pi-retention-fresh-fixture"
+    pack["questions"] = [dict(question, id="new-cell-theory-retention",
+                              question_text="What must already exist before a new cell is formed?")]
+    publish(client, pack=pack)
+    day_three = later + timedelta(days=3)
+    client.app.state.clock = lambda: day_three
+    assert client.post(BASE + "/auth/login", headers=ORIGIN, json={
+        "email": "a@example.com", "password": PASSWORD,
+    }).status_code == 200
+    [review] = client.get(analytics).json()["retention"]
+    assert review["day"] == 3 and review["status"] == "due"
+    queued = client.post(send, headers=ORIGIN, params={"stage": review["stage"]})
+    assert queued.status_code == 201, queued.text
+    set_id = queued.json()["set_id"]
+    service.run_cycle(config, refresh=True)
+    on_pi = load_intelligence(config.database_path, local, 5)
+    assert on_pi["retention"][0]["can_open_pack"]
+    retention_attempt = answer(set_id, "A", Confidence.SURE, day_three)
+    pending = load_intelligence(config.database_path, local, 5)
+    assert pending["pending"] and pending["retention"][0]["pending_completion"]
+
+    for _ in range(2):
+        service.run_cycle(config, refresh=True)
+    [state] = client.get(analytics).json()["retention"]
+    assert state["day"] == 7
+    assert [item["attempt_id"] for item in state["history"]] == [retention_attempt]
+    on_pi = load_intelligence(config.database_path, local, 5)
+    assert on_pi["retention"][0]["day"] == 7
+    assert len(on_pi["retention"][0]["history"]) == 1 and not on_pi["pending"]
+    cloud = client.get(analytics + "/knowledge", params={"window": 5}).json()
+    assert on_pi["knowledge"]["overall"]["quadrants"] == cloud["overall"]["quadrants"]
+
+    path = f"/api/v1/profile-content/{mapping['link_id']}/analytics/checks"
+    auth = {"Authorization": "Bearer " + TOKEN}
+    assert client.get(path, headers=auth, params={"local_profile_id": local}).status_code == 200
+    foreign = next(row for row in mappings if row["id"] != mapping["id"])
+    assert client.get(path, headers=auth, params={"local_profile_id": foreign["local_profile_id"]}).status_code == 403
+
+
 def test_numerical_pack_offline_and_upload(client, setup_sync):
     config, _, profiles, mappings, _, _ = setup_sync
     profile = profiles[0]
@@ -276,7 +316,7 @@ def test_numerical_pack_offline_and_upload(client, setup_sync):
     with Repository(config.database_path) as repo:
         app = AssessmentApplication(repo)
         app.start_test(local, "pi-jee-numeric", 1)
-        with pytest.raises(ValueError, match="format"):
+        with pytest.raises(ValueError, match="Enter a valid answer"):
             app.select_answer("A")
         app.select_answer("-2.500")
         app.set_confidence(Confidence.SURE)

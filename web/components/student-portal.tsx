@@ -11,8 +11,10 @@ import StudentLibrary from "@/components/student-library";
 import BrowserPractice from "@/components/browser-practice";
 import StudentInstitutes from "@/components/student-institutes";
 import StudentHistory from "@/components/student-history";
-import StudentPerformance, { RECENT_ATTEMPT_LIMIT } from "@/components/student-performance";
-import StudentRecovery, { type RecoveryConcept } from "@/components/student-recovery";
+import StudentAnalytics from "@/components/student-analytics";
+import { RECENT_ATTEMPT_LIMIT } from "@/components/student-performance";
+import type { RecoveryConcept } from "@/components/student-recovery";
+import type { RetentionTopic } from "@/components/student-retention";
 import analyticsStyles from "./student-analytics.module.css";
 import shellStyles from "./student-shell.module.css";
 import { ToastBanner, showToast } from "@/components/toast";
@@ -75,6 +77,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
   const [analytics, setAnalytics] = useState<{
     profileId: string;
     recovery: RecoveryConcept[];
+    retention: RetentionTopic[];
     attempts: HistoryAttempt[];
   } | null>(null);
   const [analyticsLoad, setAnalyticsLoad] = useState(0);
@@ -147,11 +150,11 @@ export default function StudentPortal({ route }: { route: string[] }) {
           setLoading(false);
           const base = "profiles/" + encodeURIComponent(analyticsId);
           const [recovery, history] = await Promise.all([
-            studentApi<{ recovery: RecoveryConcept[] }>(base + "/analytics"),
+            studentApi<{ recovery: RecoveryConcept[]; retention?: RetentionTopic[] }>(base + "/analytics"),
             studentApi<{ items: HistoryAttempt[] }>(base + "/history?limit=" + RECENT_ATTEMPT_LIMIT),
           ]);
           if (active) {
-            setAnalytics({ profileId: analyticsId, recovery: recovery.recovery, attempts: history.items });
+            setAnalytics({ profileId: analyticsId, recovery: recovery.recovery, retention: recovery.retention ?? [], attempts: history.items });
           }
         }
         if (section === "profiles") {
@@ -707,12 +710,10 @@ export default function StudentPortal({ route }: { route: string[] }) {
                       {!analyticsId && <div className={analyticsStyles.panel}><p>Choose a study profile to see your recovery progress.</p></div>}
                       {error && <button className="button" type="button" onClick={() => setAnalyticsLoad(analyticsLoad + 1)}>Retry Analytics</button>}
                       {analyticsId && !error && (analytics?.profileId === analyticsId ? (
-                        <div className={analyticsStyles.content} key={analyticsId}>
-                          <StudentPerformance profileId={analyticsId} attempts={analytics.attempts}
-                            search={attemptSearch.profileId === analyticsId ? attemptSearch.query : ""} />
-                          <StudentRecovery profileId={analyticsId} concepts={analytics.recovery}
-                            onRefresh={() => setAnalyticsLoad(analyticsLoad + 1)} />
-                        </div>
+                        <StudentAnalytics key={analyticsId} profileId={analyticsId} attempts={analytics.attempts}
+                          recovery={analytics.recovery} retention={analytics.retention}
+                          search={attemptSearch.profileId === analyticsId ? attemptSearch.query : ""}
+                          onRefresh={() => setAnalyticsLoad(count => count + 1)} />
                       ) : <div className={analyticsStyles.loading} role="status">
                         <span className="visually-hidden">Loading analytics…</span>
                         <div /><div /><div />

@@ -19,3 +19,27 @@ The device stores authorized summaries and returned detail evidence in its local
 ## Scope and historical evidence
 
 History belongs to one StudyProfile. Switching profiles must not union another profile's records. The device and web derive metrics from the same History fields and use the same accuracy denominator. Older attempts may not retain question text or figures; clients should report unavailable review content honestly rather than inventing evidence.
+
+
+## Knowledge intelligence v1
+
+| Route | Behavior |
+| --- | --- |
+| `GET /api/v1/student/profiles/{profile_id}/analytics/knowledge?window=20&offset=0&limit=12` | Profile-owned question evidence, four-way counts and percentages, recent attempts and a page of topics. Accepted windows are 5, 10 and 20. |
+| `GET /api/v1/student/profiles/{profile_id}/analytics` | Extends Verified Recovery with recommendation reasons and lifecycle and adds delayed checks. |
+| `POST /api/v1/student/profiles/{profile_id}/analytics/recovery/{topic_id}/dismiss` | Dismisses or restores the current recommendation for this profile. Requires its `recommendation_id` and accepts `dismissed: false` to restore. |
+| Existing recovery `/start` and `/send-to-pi` routes | Existing calls still start initial recovery. Retention uses the current `stage` in the start body or the send-to-Pi query. Stale stages are rejected. |
+| `POST /api/v1/student/profiles/{profile_id}/analytics/exam-strategy` | Uses one completed attempt in the selected window and earlier attempts in that window. Optional base marks, per-type marks, question exceptions and a revisit time budget apply only to this simulation. |
+| `GET /api/v1/profile-content/{link_id}/analytics/checks?local_profile_id=...` | Returns a bounded schedule snapshot and delivery references for the exact active device link. Uses the same profile authorization as History. |
+
+The Knowledge Map uses persisted correctness and retains stable attempt UUID, question ID, response ID, source and set version. Rated percentages use graded answers with explicit confidence. Sure is confident. Not sure and Guessing are uncertain and remain separate in the detailed counts. Skips, missing ratings and ungraded observations are reported separately. Pinned content supplies the recorded subject, chapter, topic, difficulty and question type where available. The current pack format has no separate concept or prerequisite graph. Verified Recovery's existing topic key is shared across equivalent subject, chapter and topic labels.
+
+Reliability, calibration and History select the same completion window with a UUID tie-break. Recovery and retention schedules replay the full profile history so a window change cannot remove a due check or alter its identity. The selected window filters their evidence timelines and completed retention metrics. A repeated confident mistake requires multiple attempts and distinct questions. Legacy device attempts can have unreported questions. They contribute to existing summary metrics when available, with question-level analytics limited to actual response evidence.
+
+Recovery keeps the established seven-day wait for an initial confident mistake. Recent majority uncertain answers with sufficient observations can trigger foundational practice or reinforcement. Priority uses configurable weights for distinct confident mistakes, recent errors, previous failed checks, evidence volume and time since successful verification. A fresh, authorized published question is selected by topic and difficulty. Attempts, drafts and published content are the source of generated and completed recommendations. Migration `20261117_01` persists only dismissals.
+
+A successful Verified Recovery check anchors Day 3, 7 and 21 retrieval. A pass requires a fresh correct answer marked Sure or Not sure. Later stages have at least one day of separation if reviews run late. A failed delayed check returns the topic to recovery with a three-day retry and keeps prior completed reviews. Stage keys use the original verification UUID and day. No additional schedule or completion table is needed. Retention uses UTC timestamps internally and renders dates in the learner's local timezone.
+
+The strategy simulator excludes the target attempt from personal calibration. It prefers confidence with matching topic and difficulty, then topic, subject and confidence alone, with a minimum of six earlier graded observations and a Beta(1,1) prior. The scope of expected marks is the calibrated subset of historically graded questions. Unanswered questions have no inferred outcome. Timing requires a recorded duration, and budgeted revisit excludes questions without usable timing.
+
+History summaries include the recorded marking scheme and `evidence_version: 1`. Detailed reviews add `response_id`, `topic`, `difficulty` and `question_type`. A null response ID identifies a review question without a stored response. No extra upload is required. The Pi combines local attempts and authorized cached History by UUID, preferring its native copy for that attempt. The Pi can complete a delivered check without a connection. The same attempt retry queue submits it, and the cloud then recalculates the schedule. If an updated cloud is unavailable, the Pi remains usable with cached or local evidence. New check packs must be downloaded before they can be opened offline.

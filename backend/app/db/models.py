@@ -283,6 +283,16 @@ class StudyProfile(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class RecoveryDismissal(Base):
+    __tablename__ = "recovery_dismissals"
+
+    study_profile_id: Mapped[UUID] = mapped_column(
+        ForeignKey("study_profiles.id", ondelete="CASCADE"), primary_key=True,
+    )
+    recommendation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    dismissed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ProfileLinkSession(Base):
     __tablename__ = "profile_link_sessions"
     __table_args__ = (

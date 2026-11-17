@@ -112,6 +112,7 @@ def score_practice(row):
     snapshot = dict(row.content_snapshot)
     # Session metadata is outside the pack format.
     snapshot.pop("recovery_concept", None)
+    snapshot.pop("recovery_stage", None)
     snapshot.pop("practice_configuration", None)
     validated = validate_pack_bytes(json.dumps(snapshot).encode()).question_set
     by_id = {q.id: q for q in validated.questions}
@@ -245,6 +246,17 @@ def retained_content(session, attempt):
     return None, [r.question_id for r in sorted(attempt.responses, key=lambda r: r.id)]
 
 
+def question_metadata(question):
+    if not question:
+        return {"topic": None, "difficulty": None, "question_type": None}
+    options = question.get("options")
+    return {
+        "topic": question.get("topic"),
+        "difficulty": question.get("difficulty"),
+        "question_type": None if options is None else "multiple_choice" if options else "numerical",
+    }
+
+
 def history_view(session, attempt, *, detail=False):
     snapshot, order = retained_content(session, attempt)
     by_id = {q["id"]: q for q in questions(snapshot)} if snapshot else {}
@@ -301,6 +313,9 @@ def history_view(session, attempt, *, detail=False):
         "chapter": metadata.get("chapter"),
         "set_id": attempt.question_set_id,
         "version": attempt.question_set_version,
+        "evidence_version": 1,
+        "marking": {"correct": attempt.marking_correct, "wrong": attempt.marking_wrong,
+                    "skip": attempt.marking_skip},
         "started_at": _aware(attempt.started_at).astimezone(UTC),
         "completed_at": _aware(attempt.completed_at).astimezone(UTC),
         "result": result,
@@ -313,12 +328,15 @@ def history_view(session, attempt, *, detail=False):
         response["institute_name"] = institute.name
     if detail:
         answers = {r.question_id: r for r in attempt.responses}
+        order = list(dict.fromkeys([*order, *answers]))
         response["review"] = []
         for qid in order:
             question, answer = by_id.get(qid), answers.get(qid)
             response["review"].append(
                 {
                     "question_id": qid,
+                    "response_id": answer.device_response_id if answer else None,
+                    **question_metadata(question),
                     "question_text": question["question_text"] if question else None,
                     "options": question["options"] if question else [],
                     "figure_url": f"/api/student/history/{attempt.device_attempt_id}/questions/{qid}/figure"

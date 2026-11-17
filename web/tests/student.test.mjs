@@ -29,7 +29,7 @@ function harness(route, api) {
     "./student-analytics.module.css": { __esModule: true, default: {} },
     "./student-shell.module.css": { __esModule: true, default: {} },
     "@/components/student-performance": { __esModule: true, default: "student-performance", RECENT_ATTEMPT_LIMIT: 20 },
-    "@/components/student-recovery": { __esModule: true, default: "student-recovery" },
+    "@/components/student-analytics": { __esModule: true, default: "student-analytics" },
     react: hooks, "@/components/browser-practice": { __esModule: true, default: "browser-practice" },
     "@/components/student-history": { __esModule: true, default: "student-history" }, "@/components/student-library": { __esModule: true, default: "student-library" }, "@/components/student-home": { __esModule: true, default: "student-home" }, "@/components/account-devices": { __esModule: true, default: "account-devices" }, "@/components/profile-links": { __esModule: true, default: "profile-links" }, "next/link": { __esModule: true, default: "a" },
     "@/components/toast": { showToast: () => {}, useToast: () => ({ showToast: () => {} }), ToastBanner: () => null, ToastProvider: ({ children }) => children },
@@ -213,8 +213,10 @@ test("analytics navigation retains selected profile and links only its history",
   assert.deepEqual(h.destinations,["/analytics/p2"]);
   assert.ok(calls.includes("profiles/p1/analytics"));
   assert.ok(calls.includes("profiles/p1/history?limit=20"));
-  assert.ok(h.nodes(tree).some(n=>n.type==="student-performance" && n.props.attempts[0].attempt_id==="a1"));
-  assert.ok(h.nodes(tree).some(n=>n.type==="student-recovery" && n.props.profileId==="p1"));
+  const analytics = h.nodes(tree).find(n => n.type === "student-analytics");
+  assert.equal(analytics.props.attempts[0].attempt_id, "a1");
+  assert.equal(analytics.props.profileId, "p1");
+  assert.deepEqual(analytics.props.retention, []);
 });
 
 test("foreign analytics profile fails closed without a history link",async()=>{

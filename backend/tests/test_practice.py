@@ -421,3 +421,104 @@ def test_practice_figure_uses_the_owned_snapshot_and_checks_integrity(client):
     client.app.state.storage.put(storage_key, png)
     register(client, "other@example.com")
     assert client.get(figure_path).status_code == 404
+
+
+
+def test_knowledge_recommendation_and_delayed_retry(client):
+    _, profile = prepare(client)
+    other = create(client, "Other learner")
+    analytics = f"{BASE}/profiles/{profile['id']}/analytics"
+    initial = client.app.state.clock()
+    client.app.state.clock = lambda: initial
+
+    def advance(days):
+        client.app.state.clock = lambda: initial + timedelta(days=days)
+        login = client.post(BASE + "/auth/login", headers=ORIGIN,
+                            json={"email": "a@example.com", "password": PASSWORD})
+        assert login.status_code == 200, login.text
+
+    def finish(draft, answer, confidence):
+        progress = deepcopy(draft["progress"])
+        progress["phase"] = "submit_confirm"
+        progress["responses"][0].update(selected_key=answer, confidence=confidence)
+        saved, _ = save(client, draft, progress)
+        result = client.post(BASE + "/practice/" + draft["attempt_id"] + "/submit",
+                             headers=ORIGIN, json={"revision": saved["revision"]})
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    first = finish(start(client, profile), "B", "sure")
+    assert first["review"][0]["topic"] == "Cell Theory"
+    assert first["review"][0]["response_id"]
+    knowledge = client.get(analytics + "/knowledge", params={"window": 5}).json()
+    assert knowledge["overall"]["quadrants"]["confident_wrong"] == 1
+    assert knowledge["topics"][0]["evidence"][0]["attempt_id"] == first["attempt_id"]
+    assert client.get(analytics + "/knowledge", params={"window": 7}).status_code == 422
+    other_map = f"{BASE}/profiles/{other['id']}/analytics/knowledge"
+    assert client.get(other_map).json()["overall"]["rated"] == 0
+    strategy = client.post(analytics + "/exam-strategy", headers=ORIGIN,
+                           json={"window": 5}).json()
+    assert strategy["break_even"]["threshold"] == 0.2
+    assert strategy["modelled_questions"] == 0
+
+    [concept] = client.get(analytics).json()["recovery"]
+    route = f"{analytics}/recovery/{concept['id']}"
+    recommendation = concept["recommendation"]
+    assert recommendation["reason"] == "possible_understanding_gap"
+    body = {"recommendation_id": recommendation["id"]}
+    for _ in range(2):
+        assert client.post(route + "/dismiss", headers=ORIGIN, json=body).json()["dismissed"]
+    assert client.get(analytics).json()["recovery"][0]["status"] == "dismissed"
+    assert not client.post(route + "/dismiss", headers=ORIGIN,
+                           json={**body, "dismissed": False}).json()["dismissed"]
+
+    advance(7)
+    assert client.get(analytics).json()["recovery"][0]["status"] == "no_questions"
+    pack = loads(Path("content/sample_biology.json").read_bytes())
+    source = pack["questions"][0]
+    pack["set"]["id"] = "retention-fresh-fixture"
+    pack["questions"] = [dict(source, id=f"retention-q-{index}", position=index,
+                              question_text=f"New cell theory reasoning prompt {index}.")
+                         for index in range(1, 5)]
+    publish(client, pack=pack)
+
+    def check(stage=None):
+        body = {"attempt_id": str(uuid4())}
+        if stage:
+            body["stage"] = stage
+        response = client.post(route + "/start", headers=ORIGIN, json=body)
+        assert response.status_code == 201, response.text
+        assert "correct_key" not in response.text
+        assert client.post(route + "/start", headers=ORIGIN, json=body).json() == response.json()
+        return response.json()
+
+    recovery = check()
+    finish(recovery, "A", "sure")
+    [scheduled] = client.get(analytics).json()["retention"]
+    assert (scheduled["status"], scheduled["day"]) == ("upcoming", 3)
+    advance(10)
+    day_three = check(scheduled["stage"])
+    assert day_three["question_order"] != recovery["question_order"]
+    finish(day_three, "A", "not_sure")
+    [scheduled] = client.get(analytics).json()["retention"]
+    assert [item["day"] for item in scheduled["history"]] == [3]
+    assert scheduled["day"] == 7
+    assert not scheduled["can_start"]
+
+    advance(14)
+    day_seven = check(scheduled["stage"])
+    finish(day_seven, "B", "not_sure")
+    state = client.get(analytics).json()
+    assert state["retention"][0]["status"] == "reinforcement"
+    assert state["recovery"][0]["status"] == "waiting"
+    assert state["retention"][0]["retry_at"] == state["recovery"][0]["due_at"]
+    assert [event["passed"] for event in state["retention"][0]["history"]] == [True, False]
+
+    advance(17)
+    retry = check()
+    assert retry["question_order"] not in [recovery["question_order"],
+                                           day_three["question_order"], day_seven["question_order"]]
+    finish(retry, "A", "sure")
+    [rescheduled] = client.get(analytics).json()["retention"]
+    assert rescheduled["day"] == 3
+    assert len(rescheduled["history"]) == 2
