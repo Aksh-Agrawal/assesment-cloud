@@ -42,7 +42,8 @@ export default function StudentAnalytics({ profileId, attempts, recovery, retent
         </div>
       </section>
     </>}
-    {view === "Knowledge Map" && <StudentKnowledge key={windowSize} profileId={profileId} windowSize={windowSize} />}
+    {view === "Knowledge Map" && <StudentKnowledge key={windowSize} profileId={profileId} windowSize={windowSize}
+      recovery={recovery} retention={retention} onRefresh={onRefresh} />}
     {view === "Recovery" && <StudentRecovery profileId={profileId} concepts={recovery} onRefresh={onRefresh} recentIds={recentIds} />}
     {view === "Retention" && <StudentRetention profileId={profileId} topics={retention} onRefresh={onRefresh} recentIds={recentIds}
       onRecovery={() => setView("Recovery")} />}

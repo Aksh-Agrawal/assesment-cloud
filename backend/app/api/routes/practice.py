@@ -21,7 +21,13 @@ from backend.app.db.models import (
 )
 from backend.app.schemas.attempts import ANSWER_PATTERN
 from backend.app.services.exam_strategy import simulate
-from backend.app.services.knowledge import RECENT_WINDOWS, knowledge_view, recent_evidence
+from backend.app.services.knowledge import (
+    RECENT_WINDOWS,
+    knowledge_map,
+    knowledge_trend,
+    knowledge_view,
+    recent_evidence,
+)
 from backend.app.services.library import latest
 from backend.app.services.pairing import _aware
 from backend.app.services.practice import (
@@ -489,11 +495,33 @@ def knowledge(
     window: int = Query(default=20, ge=5, le=20),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=12, ge=1, le=50),
+    view: Literal["summary", "map"] = "summary",
+    subject: str | None = Query(default=None, max_length=256),
+    chapter: str | None = Query(default=None, max_length=256),
+    sort: Literal["weakest", "misconceptions", "recent"] = "weakest",
+    quadrant: Literal["confident_correct", "confident_wrong", "uncertain_correct", "uncertain_wrong"] | None = None,
+    topic_id: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
 ):
     owned(session, account, profile_id)
     if window not in RECENT_WINDOWS:
         raise HTTPException(422, "Choose a window of 5, 10 or 20 attempts")
+    if view == "map":
+        return knowledge_map(session, account, profile_id, window, offset, limit,
+                             subject=subject, chapter=chapter, sort=sort, quadrant=quadrant, topic_id=topic_id)
     return knowledge_view(session, account, profile_id, window, offset, limit)
+
+
+@router.get("/profiles/{profile_id}/analytics/knowledge/trend")
+def knowledge_history(
+    profile_id: UUID, request: Request, session: DB, account: Student,
+    period: Literal["7", "30", "all"] = "30",
+    subject: str | None = Query(default=None, max_length=256),
+    chapter: str | None = Query(default=None, max_length=256),
+    topic_id: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
+):
+    owned(session, account, profile_id)
+    return knowledge_trend(session, account, profile_id, period, request.app.state.clock(),
+                           subject=subject, chapter=chapter, topic_id=topic_id)
 
 
 class StrategyMarking(StrictInput):

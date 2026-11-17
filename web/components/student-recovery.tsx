@@ -24,6 +24,14 @@ const confidenceLabels = {
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
+export const recoveryReasonLabels: Record<string, string> = {
+  repeated_confident_mistakes: "Confident mistakes recurred on different questions across multiple attempts.",
+  possible_understanding_gap: "A confident mistake suggests a possible understanding gap. Review the explanation.",
+  foundational_practice: "Recent uncertain answers were mostly incorrect. Try a foundational question.",
+  reinforcement: "Recent uncertain answers were mostly correct. Try a fresh question to reinforce the topic.",
+  unsuccessful_check: "The last check did not verify recovery. Practice before trying another fresh question.",
+};
+
 export type RecoveryConcept = {
   id: string;
   subject: string;
@@ -76,13 +84,6 @@ export default function StudentRecovery({
     }
   }
 
-  const reasonLabels: Record<string, string> = {
-    repeated_confident_mistakes: "Confident mistakes recurred on different questions across multiple attempts.",
-    possible_understanding_gap: "A confident mistake suggests a possible understanding gap. Review the explanation.",
-    foundational_practice: "Recent uncertain answers were mostly incorrect. Try a foundational question.",
-    reinforcement: "Recent uncertain answers were mostly correct. Try a fresh question to reinforce the topic.",
-    unsuccessful_check: "The last check did not verify recovery. Practice before trying another fresh question.",
-  };
   const statusLabels = {
     ready: "Ready to check",
     in_progress: "In progress",
@@ -134,7 +135,7 @@ export default function StudentRecovery({
                 Recovery requires a correct answer rated Sure or Not Sure.
               </p>}
               {concept.recommendation && <>
-                <p>{reasonLabels[concept.recommendation.reason]}</p>
+                <p>{recoveryReasonLabels[concept.recommendation.reason]}</p>
                 <p>{concept.recommendation.observations} rated observations
                   {(concept.status === "ready" || concept.status === "no_questions") &&
                     ` · ${concept.recommendation.available_questions} fresh questions available`}

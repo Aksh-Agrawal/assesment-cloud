@@ -241,6 +241,25 @@ try {
   await page.getByRole("button", { name: "Add to Practice", exact: true }).first().click();
   await page.getByText("Added to Practice.", { exact: true }).waitFor();
 
+  // Submit through the same authenticated API used by the web runner.
+  async function practiceRequest(method, path, data) {
+    const response = await page.request.fetch(webOrigin + "/api/student/" + path, {
+      method, data, headers: { Origin: webOrigin },
+    });
+    assert.ok(response.ok(), await response.text());
+    return response.json();
+  }
+  const draft = await practiceRequest("POST", "profiles/" + profileId + "/practice/start", {
+    attempt_id: crypto.randomUUID(), set_id: "biology-cell-practice-01",
+  });
+  const attemptPath = "practice/" + draft.attempt_id;
+  draft.progress.phase = "submit_confirm";
+  Object.assign(draft.progress.responses[0], { selected_key: "B", confidence: "sure" });
+  const saved = await practiceRequest("PATCH", attemptPath, {
+    revision: draft.revision, mutation_id: crypto.randomUUID(), progress: draft.progress,
+  });
+  await practiceRequest("POST", attemptPath + "/submit", { revision: saved.revision });
+
   // Test across all 3 viewports and capture screenshots
   const screens = [
     { name: "01-home", url: webOrigin + "/home" },
@@ -275,11 +294,60 @@ try {
         const range = page.getByLabel("Attempt range");
         await range.selectOption("5");
         for (const tab of ["Knowledge Map", "Recovery", "Retention", "Exam Strategy", "Overview"]) {
-          await analyticsNavigation.getByRole("button", { name: tab, exact: true }).click();
+          if (tab === "Knowledge Map" && vp.name === "desktop") {
+            const request = /\/analytics\/knowledge\?view=map&window=5$/;
+            let release;
+            const gate = new Promise(resolve => { release = resolve; });
+            await page.route(request, async route => {
+              await gate;
+              await route.fulfill({ status: 503, json: { detail: "Try again." } });
+            }, { times: 1 });
+            await analyticsNavigation.getByRole("button", { name: tab, exact: true }).click();
+            try {
+              await page.getByText("Loading confidence results.").first().waitFor();
+            } finally {
+              release();
+            }
+            await page.getByRole("alert").getByText("The knowledge map is unavailable.").waitFor();
+            await page.getByRole("button", { name: "Try again", exact: true }).click();
+          } else {
+            await analyticsNavigation.getByRole("button", { name: tab, exact: true }).click();
+          }
           await page.getByRole("heading", { level: 1, name: tab === "Overview" ? "Analytics overview" : tab }).waitFor();
           assert.equal(await range.inputValue(), "5");
           await page.waitForLoadState("networkidle");
           assert.equal(await page.getByRole("alert").count(), 0);
+          if (tab === "Knowledge Map") {
+            await page.getByText("Unassessed", { exact: true }).first().waitFor();
+            await page.getByLabel("Subject", { exact: true }).selectOption("biology");
+            await page.getByLabel("Chapter", { exact: true }).selectOption("cell: the unit of life");
+            const wrong = page.getByRole("button", { name: /Confident but incorrect/ });
+            await wrong.press("Enter");
+            assert.equal(await wrong.getAttribute("aria-pressed"), "true");
+            await page.getByRole("button", { name: /^Cell Theory/ }).press("Enter");
+            const review = page.getByRole("link", { name: "Review web answer", exact: true });
+            await review.waitFor();
+            assert.equal(await review.getAttribute("href"), "/history/" + draft.attempt_id + "/question/bio-cell-q0001");
+            await page.getByLabel("Metric", { exact: true }).selectOption("high_confidence_error_rate");
+            await page.getByLabel("Time range", { exact: true }).selectOption("all");
+            await page.getByLabel("Trend topic", { exact: true }).selectOption("selected");
+            await page.getByText("View dated values (1)", { exact: true }).click();
+            await page.getByText("100% · 1 Sure answer", { exact: true }).waitFor();
+            await page.getByRole("heading", { name: "What should you revise next?" }).waitFor();
+            await page.getByRole("link", { name: "Review attempt", exact: true }).waitFor();
+            await checkTouchTargetsAndOverflow(page, "Knowledge topic detail", vp.name);
+            await runAxeAudit(page, "Knowledge topic detail", vp.name);
+            if (screenshotsDir) {
+              await page.screenshot({ fullPage: true, path: join(screenshotsDir, `knowledge-${vp.name}.png`) });
+            }
+            if (vp.name === "desktop") {
+              await review.click();
+              await page.waitForURL(/\/history\/[^/]+\/question\/bio-cell-q0001$/);
+              await page.getByRole("heading", { name: "Question review", exact: true }).waitFor();
+              await page.goto(screen.url);
+              await range.selectOption("5");
+            }
+          }
           await checkTouchTargetsAndOverflow(page, "Analytics " + tab, vp.name);
           await runAxeAudit(page, "Analytics " + tab, vp.name);
         }

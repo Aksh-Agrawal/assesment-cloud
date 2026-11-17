@@ -430,6 +430,14 @@ def test_knowledge_recommendation_and_delayed_retry(client):
     analytics = f"{BASE}/profiles/{profile['id']}/analytics"
     initial = client.app.state.clock()
     client.app.state.clock = lambda: initial
+    map_url = analytics + "/knowledge"
+    map_params = {"window": 5, "view": "map"}
+    unassessed = client.get(map_url, params=map_params).json()
+    assert unassessed["overall"]["rated"] == 0
+    assert unassessed["subjects"][0]["label"] == "Biology"
+    assert unassessed["topics"] and all(
+        topic["accuracy"] is None and topic["attempt_count"] == 0 for topic in unassessed["topics"]
+    )
 
     def advance(days):
         client.app.state.clock = lambda: initial + timedelta(days=days)
@@ -445,6 +453,10 @@ def test_knowledge_recommendation_and_delayed_retry(client):
         result = client.post(BASE + "/practice/" + draft["attempt_id"] + "/submit",
                              headers=ORIGIN, json={"revision": saved["revision"]})
         assert result.status_code == 200, result.text
+        retry = client.post(BASE + "/practice/" + draft["attempt_id"] + "/submit",
+                            headers=ORIGIN, json={"revision": saved["revision"]})
+        assert retry.status_code == 200
+        assert retry.json()["attempt_id"] == result.json()["attempt_id"]
         return result.json()
 
     first = finish(start(client, profile), "B", "sure")
@@ -456,12 +468,32 @@ def test_knowledge_recommendation_and_delayed_retry(client):
     assert client.get(analytics + "/knowledge", params={"window": 7}).status_code == 422
     other_map = f"{BASE}/profiles/{other['id']}/analytics/knowledge"
     assert client.get(other_map).json()["overall"]["rated"] == 0
+    assert client.get(other_map, params=map_params).json()["topics"] == []
+    assert client.get(other_map + "/trend").json()["points"] == []
+    filtered = client.get(map_url, params={
+        **map_params, "quadrant": "confident_wrong", "subject": "biology", "sort": "misconceptions",
+    }).json()
+    [mistake] = filtered["topics"]
+    assert filtered["attempt_count"] == 1 and mistake["attempt_count"] == 1
+    assert mistake["topic"] == "Cell Theory" and mistake["accuracy"] == 0
+    assert mistake["rated"] == 1 and mistake["graded"] == 1
+    assert "evidence" not in mistake
+    detail = client.get(map_url, params={
+        **map_params, "topic_id": mistake["id"], "quadrant": "confident_wrong",
+    }).json()
+    [answer] = detail["evidence"]
+    assert detail["total"] == 1 and answer["attempt_id"] == first["attempt_id"]
+    assert client.get(BASE + "/history/" + answer["attempt_id"]).status_code == 200
+    assert client.get(map_url, params={**map_params, "chapter": "unrelated"}).json()["topics"] == []
+    [point] = client.get(map_url + "/trend", params={"period": "7", "topic_id": mistake["id"]}).json()["points"]
+    assert (point["graded"], point["sure"], point["accuracy"], point["high_confidence_error_rate"]) == (1, 1, 0, 1)
     strategy = client.post(analytics + "/exam-strategy", headers=ORIGIN,
                            json={"window": 5}).json()
     assert strategy["break_even"]["threshold"] == 0.2
     assert strategy["modelled_questions"] == 0
 
     [concept] = client.get(analytics).json()["recovery"]
+    assert mistake["id"] == concept["id"]
     route = f"{analytics}/recovery/{concept['id']}"
     recommendation = concept["recommendation"]
     assert recommendation["reason"] == "possible_understanding_gap"
@@ -513,6 +545,9 @@ def test_knowledge_recommendation_and_delayed_retry(client):
     assert state["recovery"][0]["status"] == "waiting"
     assert state["retention"][0]["retry_at"] == state["recovery"][0]["due_at"]
     assert [event["passed"] for event in state["retention"][0]["history"]] == [True, False]
+    register(client, "knowledge-other@example.com")
+    assert client.get(map_url, params=map_params).status_code == 404
+    assert client.get(map_url + "/trend").status_code == 404
 
     advance(17)
     retry = check()
