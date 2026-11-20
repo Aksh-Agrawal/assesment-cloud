@@ -2,11 +2,11 @@
 
 Audit date: 20 November 2026. Project: `assessment-cloud` / `zauazasjyylluogrxkjw`.
 
-**PHASE 1 — DATABASE STABILIZATION: PARTIALLY READY**
+**PHASE 1 - DATABASE STABILIZATION: READY (software verification; production rollout not applied)**
 
-Latest CI-gate preparation and validation results are in section 14. The workflow has not been published or executed on GitHub.
+Latest publication and actual GitHub Actions results are in section 15. Section 14 is the historical preparation snapshot.
 
-Repository improvements and executable regression coverage are prepared. Production was inspected read-only. No production migration, credential change, deployment, commit, push, record reassignment, score correction, or deletion was performed. Approval and the remaining connected PostgreSQL/HTTP verification are required before production rollout and Phase 2 acceptance.
+Repository improvements and executable regression coverage were published with the user's explicit authorization on branch `phase1-db-verification`, in [PR #2](https://github.com/Aksh-Agrawal/startup-cloud/pull/2). Production was inspected read-only during the original audit. No production migration, credential change, deployment, record reassignment, score correction or deletion was performed. No merge or Pi change was performed. Production rollout still requires separate approval.
 
 ## 1. Evidence and scope
 
@@ -431,6 +431,8 @@ If activation fails, keep maintenance mode. An approved schema rollback is `pyth
 
 ## 14. Final GitHub Actions gate review — 20 November 2026
 
+Historical preparation snapshot before publication; section 15 supersedes its pending-CI/publication statements.
+
 **PHASE 1 — PARTIALLY READY.** The gate is prepared and locally validated; its PostgreSQL/HTTP execution is still pending. This section supersedes earlier gate-preparation counts, without changing their historical results. No GitHub publication, commit, push, deployment, live migration, credential change or Pi modification was performed.
 
 ### Gate gaps corrected
@@ -499,3 +501,51 @@ Replace `RUN_ID` with the actual run ID. Do not treat a missing, cancelled, bloc
 Manual dispatch is an alternative only once the workflow is registered/available on the default branch; an unregistered new branch-only workflow should be verified through its approved PR event first.
 
 **After CI passes:** review the additive migration, role-grant debt, backup/restore evidence and exact tested commit; request separate approval for production migration/deployment. Then use the maintenance/backup/preflight/pinned migration/readiness/deployment/resume sequence in section 13. CI success alone authorizes neither a production migration nor a merge/deployment. Phase 1 remains PARTIALLY READY until the required connected and HTTP results are actually obtained and reviewed.
+
+## 15. Authorized publication and connected CI verification - 20 November 2026
+
+The user explicitly authorized publishing the prepared branch, opening a PR and running CI. [PR #2](https://github.com/Aksh-Agrawal/startup-cloud/pull/2) targets `master` from `phase1-db-verification`. Initial commit: `d9177adf8d8ff1c07ab1b3fa1f0ddbb7abc8f21a`. The published tree matched the staged local Git tree exactly. Master was not changed. No merge, production migration/deployment, secret change or Pi modification was performed.
+
+### Actual CI failures and their resolution
+
+| Run | Commit | Actual result |
+|---|---|---|
+| [44742722674](https://github.com/Aksh-Agrawal/startup-cloud/actions/runs/44742722674) | `d9177ad` | Both Python 3.13 and 3.14 jobs failed: 308 passed, one required PostgreSQL schema-audit case failed, one optional runtime case skipped, ten optional modules skipped during collection. |
+| [44743926192](https://github.com/Aksh-Agrawal/startup-cloud/actions/runs/44743926192) | `e1598df` | Both jobs reproduced the same failure with test diagnostics in the Actions log. No required tests were deselected or missing. Python 3.14 pytest: 1 failed, 308 passed, 11 skips including collection skips, 6 warnings in 238.10 seconds. |
+| [44744946235](https://github.com/Aksh-Agrawal/startup-cloud/actions/runs/44744946235) | `e12ff30db86229198ca607cab270785b53441f36` | **PASSED on both Python versions.** Each job: 316 collected cases, **315 required cases passed**, one optional runtime skip and ten optional collection skips. No required case skipped, failed, deselected or missing; no collection errors, duplicate execution or unexpected reports; pytest exit 0. Both completed-result assertions and artifact uploads succeeded. |
+
+The sole failure was a **false type mismatch in the read-only audit utility**, not a changed assessment column or lost row. PostgreSQL reflects the existing four SQLAlchemy `Float` columns (`marking_correct`, `marking_wrong`, `marking_skip`, `score`) as `DOUBLE PRECISION`. Literal compiled-name comparison incorrectly flagged all four. The audit now uses Alembic's dialect-aware type comparison, which recognizes that alias. Six new regression cases verify that the alias is accepted while REAL/Float, integer/Float, varchar-length and timestamp-timezone differences remain detectable. No migration was changed to hide the failure, and no required test was waived.
+
+Actual local follow-up: **7 passed, 1 connected PostgreSQL case skipped, 12 unrelated cases deselected**, using `python -m pytest backend/tests/test_database_stabilization.py -k 'audit_accepts or deployed_upgrade' -q`. The focused runner/permissions run was **29 passed, 1 PostgreSQL case skipped**. Those focused runs are not the full CI gate. Ruff passed across `backend shared schemas tests`; workflow YAML and the added diagnostics/doc trigger parsed and passed static assertions; `git diff --check` passed.
+
+The workflow now emits the last 250 test-log lines on failure, so diagnosis does not depend on downloading an artifact. Audit-document changes also trigger this gate. Neither change weakens the success conditions. A failed mandatory gate remains a failed workflow. The audit-only follow-up commit must also receive green checks before merge; its exact SHA is available on PR #2.
+
+### Verified connected results
+
+The required Windows-blocked verification is now completed on isolated Linux runners. The green run includes deployed-revision upgrade/rerun/rollback/re-upgrade, all 21 populated retention tables, foreign-key/check/unique constraints, prebuilt-index adoption and collision rejection, immutable pack hashes/published bytes/pinned attempt versions, restricted-role ACL/RLS preservation and denial checks, browser retries/server scoring/history, device replay and private-content/profile/revocation authorization. `/health` stayed HTTP 200; PostgreSQL `/ready` returned 503 at deployed/intermediate revisions, 200 at `20261120_02`, and 503 after rollback. Database-unavailable output remained safe. Existing student accounts, archived profiles, nullable legacy observations and valid skipped responses were preserved in the synthetic fixtures.
+
+Artifacts on run `44744946235`: `phase1-python-3.13` (ID `14632896954`) and `phase1-python-3.14` (ID `14632588102`). Both contain the fresh summary, phase-by-phase execution evidence, JUnit and pytest log. The Actions logs were reviewed and explicitly reported `status=PASSED`, `mandatory_cases=315`, `passed=315`, `required_not_passed=[]`, `deselected_required=[]`, `missing_mandatory_files=[]` and `pytest_exitstatus=0`. These are executed results, not collection or preflight-only success.
+
+Reproduce/watch/download this actual run from an authenticated terminal with GitHub CLI:
+
+```powershell
+gh run view 44744946235 --repo Aksh-Agrawal/startup-cloud
+gh run download 44744946235 --repo Aksh-Agrawal/startup-cloud --dir artifacts/phase1-ci-44744946235
+gh pr checks 2 --repo Aksh-Agrawal/startup-cloud --watch
+```
+
+For a new isolated local run use the guarded runner command in section 13 with a fresh disposable PostgreSQL 17 container. No connected or HTTP Phase 1 tests remain blocked by the Windows environment for release verification. Windows itself still cannot execute those cases here; no local workaround was claimed. **PHASE 1 - READY** for software verification. Production approval, current production backup/restore and pre/post-migration reconciliation remain operator rollout prerequisites.
+
+### Isolation, evidence and remaining production boundary
+
+Both failed runs actually provisioned fresh PostgreSQL 17 service containers and installed the pinned backend dependencies, PostgreSQL 17 backup clients, pytest and Ruff. `pip check` and the required module imports succeeded. The logs identify PostgreSQL **17.12**, Python **3.13.18 / 3.14.10**, and Ubuntu **26.04.1**. No production secrets were passed to these jobs. Fresh random host ports, exact loopback/database identity, PostgreSQL-version/empty-or-marked database checks and Supabase-role rejection were enforced before fixtures. The Linux TestClient probe and HTTP suites executed; the Windows socket/TestClient restrictions remain local limitations, rather than an unresolved explanation for the Linux failure.
+
+The 21-table preservation fixture uses synthetic accounts and records created at `20261117_01`, then compares exact rows through both new revisions, repeated head, rollback and re-upgrade. It does not copy or test on live student data. The separate restricted-role suite compares RLS, table/column ACLs, immutable triggers and function security before/after migration, then exercises permitted delivery/save operations and denied deletes/anonymous reads. Immutable pack hashes/bytes and pinned attempt-version mutations are actively rejected. Passing these fixtures demonstrates preservation under the rehearsed migration; it does not replace production backup/restore verification or prove that all historical score/answer columns are append-only.
+
+The optional skips are explicitly visible: nine suites need the independent device checkout, `test_jee_pack_preparation.py` needs optional Pillow, and the contract-copy test needs `DEVICE_REPO_PATH`. They are not represented as passes. The existing device/cloud integration workflow ran separately and succeeded on the initial published commit; this does not substitute for the mandatory PostgreSQL/HTTP cases.
+
+Production records were untouched by this publication and CI. The original audit counts remain dated observations, not newly queried live counts. Broad legacy runtime UPDATE/DELETE and migration-table grants, shared-role application tenant isolation, and physical Pi validation retain the boundaries described in sections 8, 11 and 13. No new public policy or role grant was introduced. Before rollout, the approver must review that existing privilege debt, verify an isolated restore of the actual production backup and reconcile current live counts/invariants.
+
+Repository-governance check: the repository ruleset listing returned no entries, while reading classic `master` branch protection returned HTTP 403 (`Resource not accessible by integration`). Therefore required-check enforcement on merges is **not verified**. A repository administrator must confirm that both `verify (3.13)` and `verify (3.14)` from this workflow, plus existing cloud/integration checks, are required before merging. No branch-protection setting was changed.
+
+After this gate is green on the reviewed PR commit, request **separate merge and production rollout approval**. The exact production commands and stop conditions remain section 13: maintenance/pause writes, verified database and storage backups, read-only old-revision inventory, migration-role `upgrade 20261120_02`, metadata/invariant/index/constraint/RLS checks, approved matching application deployment, `/health` 200 and `/ready` 200/current, then resume. Never run the disposable runner or pytest against production. If approved rollback is needed, retain maintenance and use only `downgrade 20261117_01` plus the prior matching application, then reconcile evidence and readiness.
