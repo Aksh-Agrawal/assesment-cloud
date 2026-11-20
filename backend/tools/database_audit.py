@@ -7,8 +7,9 @@ import json
 import os
 
 from alembic.config import Config
+from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import CheckConstraint, UniqueConstraint, inspect, text
+from sqlalchemy import CheckConstraint, Column, UniqueConstraint, inspect, text
 
 from backend.app.db.models import Base
 from backend.app.db.session import create_database_engine
@@ -32,6 +33,7 @@ INVARIANTS = {
 
 def audit(connection):
     inspector = inspect(connection)
+    type_comparison = MigrationContext.configure(connection).impl
     missing = []
     drift = []
     for name, table in Base.metadata.tables.items():
@@ -45,9 +47,7 @@ def audit(connection):
                 drift.append(f"{name}.{column.name}: missing")
             elif actual["nullable"] != column.nullable:
                 drift.append(f"{name}.{column.name}: nullability")
-            elif str(actual["type"].compile(dialect=connection.dialect)) != str(
-                column.type.compile(dialect=connection.dialect)
-            ):
+            elif type_comparison.compare_type(Column(column.name, actual["type"]), column):
                 drift.append(f"{name}.{column.name}: type")
     missing_indexes = []
     missing_checks = []

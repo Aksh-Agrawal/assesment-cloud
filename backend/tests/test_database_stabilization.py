@@ -198,6 +198,35 @@ def test_metadata_enforces_the_deployed_ownership_contract():
     assert {"ck_attempt_source", "ck_attempt_ownership"} <= checks
 
 
+@pytest.mark.parametrize("actual, expected, differs", [
+    (sa.DOUBLE_PRECISION(), sa.Float(), False),
+    (sa.REAL(), sa.Float(), True),
+    (sa.Integer(), sa.Float(), True),
+    (sa.String(100), sa.String(100), False),
+    (sa.String(50), sa.String(100), True),
+    (sa.DateTime(timezone=False), sa.DateTime(timezone=True), True),
+])
+def test_audit_accepts_postgres_type_aliases_but_rejects_real_drift(monkeypatch, actual, expected, differs):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from backend.tools import database_audit
+
+    metadata = sa.MetaData()
+    sa.Table("type_probe", metadata, sa.Column("value", expected, nullable=False))
+    monkeypatch.setattr(database_audit, "Base", SimpleNamespace(metadata=metadata))
+    inspector = MagicMock()
+    inspector.get_columns.return_value = [{"name": "value", "type": actual, "nullable": False}]
+    for method in ("get_indexes", "get_check_constraints", "get_unique_constraints", "get_foreign_keys"):
+        getattr(inspector, method).return_value = []
+    monkeypatch.setattr(database_audit, "inspect", lambda _: inspector)
+    connection = MagicMock()
+    connection.dialect = postgresql.dialect()
+    assert audit(connection)["column_drift"] == (["type_probe.value: type"] if differs else [])
+
+
 def test_browser_retry_history_pinning_private_isolation_and_archival(tmp_path):
     import json
     from copy import deepcopy
