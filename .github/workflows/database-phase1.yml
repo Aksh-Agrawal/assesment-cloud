@@ -9,6 +9,7 @@ on:
       - 'schemas/**'
       - 'tests/**'
       - 'pyproject.toml'
+      - 'docs/DATABASE_STABILIZATION_AUDIT.md'
       - '.github/workflows/database-phase1.yml'
 
 permissions:
@@ -71,6 +72,12 @@ jobs:
       - name: Require actual completed verification
         run: |
           python -c "import json; r=json.load(open('artifacts/phase1/summary.json')); assert r['status']=='PASSED', r; assert r['mandatory_cases'] > 0; assert not r['required_not_passed']"
+      - name: Show failed test diagnostics
+        if: failure()
+        run: |
+          if [ -f artifacts/phase1/pytest.log ]; then
+            tail -n 250 artifacts/phase1/pytest.log
+          fi
       - name: Upload actual results even on failure
         if: always()
         uses: actions/upload-artifact@v4
