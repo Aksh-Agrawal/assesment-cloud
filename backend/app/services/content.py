@@ -106,8 +106,9 @@ def publish_pack_bytes(
         return PublishResult(row, created=True)
     except Exception:
         session.rollback()
-        if destination.exists():
-            destination.unlink()
+        # A concurrent publisher may have committed this same hash-addressed
+        # artifact. Never unlink canonical bytes on a failed DB transaction.
+        # Unreferenced artifacts can be reconciled later, after checking DB use.
         raise
     finally:
         temporary.unlink(missing_ok=True)

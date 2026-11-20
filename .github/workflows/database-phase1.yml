@@ -1,0 +1,80 @@
+name: Phase 1 database verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'shared/**'
+      - 'schemas/**'
+      - 'tests/**'
+      - 'pyproject.toml'
+      - '.github/workflows/database-phase1.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.13', '3.14']
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # Disposable service credentials only; no repository secrets are read.
+          POSTGRES_USER: phase1_ci
+          POSTGRES_PASSWORD: phase1_ci
+          POSTGRES_DB: questraa_phase1_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U phase1_ci -d questraa_phase1_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install locked backend dependencies
+        run: |
+          python -m pip install -r backend/requirements.lock
+          python -m pip install -e . --no-deps
+          python -m pip install pytest==9.1.1 ruff==0.17.3
+          python -m pip check
+          python -c "import alembic, fastapi, httpx, psycopg, pymupdf, sqlalchemy, starlette, pytest"
+      - name: Install matching PostgreSQL backup clients
+        run: |
+          . /etc/os-release
+          sudo curl --fail --silent --show-error --location \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+            --output /usr/share/keyrings/ci-postgresql.asc
+          echo "deb [signed-by=/usr/share/keyrings/ci-postgresql.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/ci-postgresql.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          /usr/lib/postgresql/17/bin/pg_restore --version
+      - name: Run disposable PostgreSQL and HTTP gates
+        env:
+          PHASE1_DISPOSABLE_SERVER: questraa-phase1-disposable-v1
+          PG_BIN: /usr/lib/postgresql/17/bin
+          WORKFLOW_TEST_ADMIN_URL: postgresql+psycopg://phase1_ci:phase1_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/questraa_phase1_test
+          TEST_DATABASE_URL: postgresql+psycopg://phase1_ci:phase1_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/questraa_phase1_test
+        run: python -m backend.tools.verify_database_phase1 --output artifacts/phase1
+      - name: Require actual completed verification
+        run: |
+          python -c "import json; r=json.load(open('artifacts/phase1/summary.json')); assert r['status']=='PASSED', r; assert r['mandatory_cases'] > 0; assert not r['required_not_passed']"
+      - name: Upload actual results even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase1-python-${{ matrix.python }}
+          path: artifacts/phase1
+          if-no-files-found: warn

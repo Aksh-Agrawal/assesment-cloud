@@ -18,6 +18,7 @@ def test_workflow_restricted_role_permissions(tmp_path):
         pytest.skip("TEST_DATABASE_URL not configured")
     url = make_url(raw)
     assert "test" in (url.database or "").lower()
+    assert url.host in {"localhost", "127.0.0.1"}, "Restricted-role fixtures require a disposable local server"
     if url.drivername == "postgresql":
         url = url.set(drivername="postgresql+psycopg")
     dbname = "workflow_test_" + uuid4().hex[:12]
@@ -52,7 +53,42 @@ def test_workflow_restricted_role_permissions(tmp_path):
     try:
         config = Config("backend/alembic.ini")
         config.attributes["database_url"] = target.render_as_string(hide_password=False)
-        command.upgrade(config, "head")
+        command.upgrade(config, "20261117_01")
+        def authorization_snapshot():
+            with engine.connect() as connection:
+                tables = connection.execute(text(
+                    "SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,c.relacl::text "
+                    "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                    "WHERE n.nspname='public' AND c.relkind='r' ORDER BY c.relname"
+                )).all()
+                policies = connection.execute(text(
+                    "SELECT tablename,policyname,roles::text,cmd,qual,with_check FROM pg_policies "
+                    "WHERE schemaname='public' ORDER BY tablename,policyname"
+                )).all()
+                columns = connection.execute(text(
+                    "SELECT t.relname,a.attname,a.attacl::text FROM pg_attribute a "
+                    "JOIN pg_class t ON t.oid=a.attrelid "
+                    "JOIN pg_namespace n ON n.oid=t.relnamespace "
+                    "WHERE n.nspname='public' AND t.relkind='r' AND a.attnum>0 "
+                    "AND NOT a.attisdropped ORDER BY t.relname,a.attname"
+                )).all()
+                triggers = connection.execute(text(
+                    "SELECT c.relname,t.tgname,pg_get_triggerdef(t.oid) "
+                    "FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid "
+                    "JOIN pg_namespace n ON n.oid=c.relnamespace "
+                    "WHERE n.nspname='public' AND NOT t.tgisinternal ORDER BY c.relname,t.tgname"
+                )).all()
+                functions = connection.execute(text(
+                    "SELECT pg_get_functiondef(p.oid),p.prosecdef,p.proacl::text "
+                    "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
+                    "WHERE n.nspname='public' AND p.proname='assessment_immutable_artifact'"
+                )).all()
+                return tables, policies, columns, triggers, functions
+
+        baseline_authorization = authorization_snapshot()
+        for revision in ("20261120_01", "20261120_02", "head"):
+            command.upgrade(config, revision)
+            assert authorization_snapshot() == baseline_authorization
         with engine.begin() as c:
             c.execute(text("GRANT USAGE ON SCHEMA public TO assessment_backend"))
             assert c.execute(
@@ -65,6 +101,11 @@ def test_workflow_restricted_role_permissions(tmp_path):
                 "SELECT relrowsecurity FROM pg_class WHERE oid='public.profile_content_deliveries'::regclass"
             )).scalar()
             for role in ("anon", "authenticated"):
+                assert not c.execute(text(
+                    "SELECT EXISTS(SELECT 1 FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace "
+                    "WHERE n.nspname='public' AND t.relkind='r' "
+                    "AND has_table_privilege(:role,t.oid,'SELECT'))"
+                ), {"role": role}).scalar()
                 assert not c.execute(text(
                     "SELECT has_table_privilege(:role,'profile_content_deliveries','SELECT')"
                 ), {"role": role}).scalar()
