@@ -109,6 +109,13 @@ class Attempt(Base):
     __tablename__ = "attempts"
     __table_args__ = (
         UniqueConstraint("device_attempt_id", name="uq_attempts_device_attempt_id"),
+        CheckConstraint("source IN ('device', 'web')", name="ck_attempt_source"),
+        CheckConstraint("(ownership_state = 'legacy_unclaimed' AND study_profile_id IS NULL) OR "
+                        "(ownership_state = 'owned' AND study_profile_id IS NOT NULL)",
+                        name="ck_attempt_ownership"),
+        CheckConstraint("duration_ms >= 0", name="ck_attempt_duration"),
+        CheckConstraint("completed_at >= started_at", name="ck_attempt_timeline"),
+        Index("ix_attempts_profile_completed", "study_profile_id", "completed_at", "device_attempt_id"),
         Index("ix_attempts_profile_id", "profile_id"),
         Index("ix_attempts_question_set_id_version", "question_set_id", "question_set_version"),
         Index("ix_attempts_created_at", "created_at"),
@@ -154,6 +161,12 @@ class AttemptResponse(Base):
     __tablename__ = "attempt_responses"
     __table_args__ = (
         UniqueConstraint("attempt_id", "question_id", name="uq_attempt_responses_attempt_question"),
+        CheckConstraint("response_time_ms >= 0", name="ck_response_time"),
+        CheckConstraint("confidence IS NULL OR confidence IN ('sure', 'not_sure', 'guessing', 'unrated')",
+                        name="ck_response_confidence"),
+        # Historical answered rows may lack confidence/verdicts. Never invent them.
+        CheckConstraint("selected_key IS NOT NULL OR (confidence IS NULL AND is_correct IS NULL)",
+                        name="ck_response_skipped"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -205,6 +218,7 @@ class Chapter(Base):
 
 class QuestionSet(Base):
     __tablename__ = "question_sets"
+    __table_args__ = (Index("ix_question_sets_owner_account", "owner_account_id"),)
     set_id: Mapped[str] = mapped_column(String(100), primary_key=True)
     chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id"), index=True)
     title: Mapped[str] = mapped_column(String(200))
@@ -296,6 +310,8 @@ class RecoveryDismissal(Base):
 class ProfileLinkSession(Base):
     __tablename__ = "profile_link_sessions"
     __table_args__ = (
+        Index("ix_profile_link_sessions_owner", "study_profile_id", "student_account_id"),
+        Index("ix_profile_link_sessions_device", "device_id"),
         ForeignKeyConstraint(["study_profile_id", "student_account_id"],
                              ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
         CheckConstraint("status IN ('pending', 'consumed', 'expired', 'cancelled')"),
@@ -315,6 +331,7 @@ class ProfileLinkSession(Base):
 class ProfileDeviceLink(Base):
     __tablename__ = "profile_device_links"
     __table_args__ = (
+        Index("ix_profile_device_links_owner", "study_profile_id", "student_account_id"),
         ForeignKeyConstraint(["study_profile_id", "student_account_id"],
                              ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
         CheckConstraint("status IN ('active', 'revoked')"),
@@ -344,7 +361,8 @@ class StudentLibraryPublication(Base):
 class SavedLibraryItem(Base):
     """Account collection membership, independent of profile practice and delivery."""
     __tablename__ = "saved_library_items"
-    __table_args__ = (CheckConstraint("status IN ('saved', 'removed')"),)
+    __table_args__ = (CheckConstraint("status IN ('saved', 'removed')"),
+                      Index("ix_saved_library_items_set", "set_id"))
     account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT"), primary_key=True)
     set_id: Mapped[str] = mapped_column(ForeignKey("question_sets.set_id", ondelete="RESTRICT"), primary_key=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -355,6 +373,7 @@ class SavedLibraryItem(Base):
 class LibrarySelection(Base):
     __tablename__ = "library_selections"
     __table_args__ = (
+        Index("ix_library_selections_set", "set_id"),
         ForeignKeyConstraint(["study_profile_id", "student_account_id"],
                              ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
         UniqueConstraint("study_profile_id", "set_id", name="uq_profile_library_set"),
@@ -375,6 +394,7 @@ class LibrarySelection(Base):
 class ProfileContentDelivery(Base):
     __tablename__ = "profile_content_deliveries"
     __table_args__ = (
+        Index("ix_profile_delivery_ack_pack", "acknowledged_pack_id"),
         UniqueConstraint("selection_id", "link_id", name="uq_selection_delivery_link"),
         CheckConstraint("status IN ('queued', 'device_seen', 'downloading', 'downloaded', 'installed', 'failed', 'removed', 'removal_requested', 'removing')",
                         name="ck_profile_delivery_status"),
@@ -400,6 +420,7 @@ class PracticeSession(Base):
     """Durable web draft; completion uses the common Attempt/AttemptResponse domain."""
     __tablename__ = "practice_sessions"
     __table_args__ = (
+        Index("ix_practice_sessions_pack", "pack_id"),
         ForeignKeyConstraint(["study_profile_id", "student_account_id"],
                              ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
         CheckConstraint("status IN ('in_progress', 'completed')"),
@@ -493,6 +514,7 @@ class InstituteGroup(Base):
 
 class InstituteGroupMember(Base):
     __tablename__ = "institute_group_members"
+    __table_args__ = (Index("ix_institute_group_members_membership", "membership_id"),)
     group_id: Mapped[UUID] = mapped_column(ForeignKey("institute_groups.id"), primary_key=True)
     membership_id: Mapped[UUID] = mapped_column(ForeignKey("institute_memberships.id"), primary_key=True)
 
@@ -513,6 +535,7 @@ class InstituteAssignment(Base):
 
 class AssignmentRecipient(Base):
     __tablename__ = "institute_assignment_recipients"
+    __table_args__ = (Index("ix_assignment_recipients_membership", "membership_id"),)
     assignment_id: Mapped[UUID] = mapped_column(ForeignKey("institute_assignments.id"), primary_key=True)
     membership_id: Mapped[UUID] = mapped_column(ForeignKey("institute_memberships.id"), primary_key=True)
     study_profile_id: Mapped[UUID] = mapped_column(ForeignKey("study_profiles.id"), index=True)
@@ -522,6 +545,8 @@ class AssignmentRecipient(Base):
 class MobileUploadSession(Base):
     __tablename__ = "mobile_upload_sessions"
     __table_args__ = (
+        Index("ix_mobile_upload_account", "student_account_id"),
+        Index("ix_mobile_upload_link", "link_id"),
         ForeignKeyConstraint(
             ["study_profile_id", "student_account_id"],
             ["study_profiles.id", "study_profiles.account_id"],
