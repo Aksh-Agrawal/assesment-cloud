@@ -62,7 +62,7 @@ def main(argv=None):
         evidence = output / f"execution-{token}.json"
         with (output / "pytest.log").open("w", encoding="utf-8") as log:
             completed = subprocess.run([
-                sys.executable, "-m", "pytest", "tests", "-o", "addopts=", "-q",
+                sys.executable, "-P", "-m", "pytest", "tests", "-o", "addopts=", "-q",
                 "-p", "backend.tools.verify_database_phase1", "--phase1-evidence", str(evidence),
                 "--phase1-token", token, f"--junitxml={output / 'pytest.xml'}",
             ], cwd=device, env=environment, stdout=log, stderr=subprocess.STDOUT, timeout=1200)
