@@ -102,3 +102,39 @@ is resolved; requeue itself grants nothing, and fresh enrollment does not reacti
 old recipients. The safe policy is retention plus attention, not automatic reassignment.
 The real cross-repository local HTTP test covers this entire rejection/preservation path;
 physical-Pi/hosted validation remains pending. See ROLLBACK.md for exact recovery commands.
+
+## Phase 4 file, written and resource-based assignments
+
+Migration `20261122_02` extends InstituteAssignment with explicit types:
+online_assessment, file_submission, written_response and resource_task. Existing
+rows retain their pinned packs and online-assessment behavior. Only the online type
+can carry a QuestionPack and appear in the existing Pi institute catalog. The older
+global hardware Assignment entity and assessment Attempt stores are unchanged.
+
+New non-assessment work may attach teacher-owned private SourceAssets, remain a
+draft before publication, configure availability/deadline/late acceptance, and
+optionally configure a maximum manual review score. The new work/queue APIs are
+paginated and preserve existing consent/group-snapshot scope. File work does not
+enter automatic-scoring analytics or the MCQ Results flow.
+
+AssignmentSubmission retains one student/profile/assignment identity. Drafts can
+be saved only before submission or after a teacher requests revision. Each submit
+creates a retained revision with text, file references, explicit shared-resource
+snapshots, authoritative timestamp, late flag and stable retry identity. Teacher
+feedback appends to a specific latest revision; it cannot edit original work.
+An unconfigured maximum means feedback without numerical scoring. Submitted
+revision/file links and feedback reject database UPDATE/DELETE. Submission identity
+and original file metadata are also protected against reassignment.
+
+New online actions and teacher reads/downloads require current active enrollment,
+recipient snapshot and staff scope. Student historical submission reads/downloads
+remain owned and available after leaving. Sharing one resource as submitted work
+does not grant Library browsing or unrelated file access. Ordinary resource files
+remain separate from assessments and no document processing was added to the Pi.
+
+The existing informational deadline rule remains for online assessments. New file/
+written/resource submissions enforce each assignment's explicit late policy. Late
+work can be accepted and marked late; otherwise submission is rejected without
+discarding the draft. See [API and transitions](ASSIGNMENT_RESOURCE_API.md) and
+[Phase 4 verification](ASSIGNMENT_RESOURCE_MANAGEMENT_REPORT.md). No production
+migration/deployment or Pi modification is implied by this local implementation.

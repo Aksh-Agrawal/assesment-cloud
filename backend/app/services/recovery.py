@@ -257,8 +257,12 @@ def recovery_evidence(session, account, profile, policy=RecoveryPolicy()):
         .add_columns(ContentVersion.data)
     )
     attempts = {}
+    snapshots = {}
     for attempt, data in synced:
-        snapshot = json.loads(data)
+        version_key = (attempt.question_set_id, attempt.question_set_version)
+        if version_key not in snapshots:
+            snapshots[version_key] = json.loads(data)
+        snapshot = dict(snapshots[version_key])
         supplied_ids = {response.question_id for response in attempt.responses}
         if not supplied_ids:
             continue
@@ -326,7 +330,7 @@ def recovery_concepts(session, account, profile, now, policy=RecoveryPolicy()):
         if not draft and not concept.dismissed_at and now >= due_at:
             due[key] = concept
     if due and profile.status == "active":
-        find_candidates(session, due, seen)
+        find_candidates(session, due, seen, account, profile)
     return concepts
 
 
@@ -425,7 +429,7 @@ def apply_attempt(concepts, signals, attempt, snapshot, fresh, started, policy):
                 snapshot.get("recovery_concept") == key and not snapshot.get("recovery_stage")
                 or attempt.source == "device"
             )
-        if eligible:
+        if eligible and correct is not None:
             passed = correct is True and answer.confidence in RECOVERY_CONFIDENCE
             if key not in checks or passed:
                 checks[key] = (observation, passed, stage)
@@ -470,13 +474,20 @@ def apply_attempt(concepts, signals, attempt, snapshot, fresh, started, policy):
         concepts[key] = concept
 
 
-def find_candidates(session, due, seen):
-    # Use the latest staff-published versions visible in the public student library.
+def find_candidates(session, due, seen, account, profile):
+    # New checks may use only currently authorized, selected Library content.
+    selections = select(LibrarySelection.set_id).where(
+        LibrarySelection.student_account_id == account.id,
+        LibrarySelection.study_profile_id == profile.id,
+        LibrarySelection.status == "active",
+    )
     packs = session.execute(
-        latest_packs()
+        latest_packs(account.id)
         .join(ContentVersion, ContentVersion.pack_id == QuestionPack.id)
         .add_columns(ContentVersion.data)
         .where(QuestionPack.subject.in_({concept.subject for concept in due.values()}))
+        .where(QuestionPack.chapter.in_({concept.chapter for concept in due.values()}))
+        .where(QuestionPack.set_id.in_(selections))
         .order_by(QuestionPack.id)
     )
     ranks = {}
@@ -484,6 +495,8 @@ def find_candidates(session, due, seen):
     for pack, data in packs:
         snapshot = json.loads(data)
         for question in questions(snapshot):
+            if not question.get("correct_key") or "options" not in question:
+                continue
             key = concept_key(snapshot["set"], question)
             if key not in due:
                 continue

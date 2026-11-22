@@ -3,10 +3,10 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from shared.reliability import group_key
+from shared.reliability import group_key, unique_evidence
 
 EXPLICIT_LEVELS = ("sure", "not_sure", "guessing")
-STRATEGIES = ("attempt_all", "above_break_even", "skip_uncertain", "revisit")
+STRATEGIES = ("attempt_all", "above_break_even", "skip_uncertain", "revisit", "stronger_subjects")
 
 
 @dataclass(frozen=True)
@@ -26,10 +26,10 @@ def break_even(marks):
                 "always_attempt" if correct > skip else "always_skip"}
     threshold = (skip - wrong) / (correct - wrong)
     if threshold < 0:
-        return {"threshold": None, "rule": "always_attempt"}
+        return {"threshold": None, "rule": "always_attempt" if correct > wrong else "always_skip"}
     if threshold > 1:
-        return {"threshold": None, "rule": "always_skip"}
-    return {"threshold": threshold, "rule": "threshold"}
+        return {"threshold": None, "rule": "always_skip" if correct > wrong else "always_attempt"}
+    return {"threshold": threshold, "rule": "threshold" if correct > wrong else "below_threshold"}
 
 
 def expected_marks(marks, probability):
@@ -40,13 +40,25 @@ def calibration_keys(row):
     level = row.get("confidence")
     if level not in EXPLICIT_LEVELS:
         return
+    concept_ids = tuple(sorted(str(item["id"]) for item in row.get("concepts", [])))
+    kind = row.get("question_type")
+    if concept_ids:
+        if kind and row.get("difficulty") is not None:
+            yield ("concept_type_difficulty", level, concept_ids, kind, row["difficulty"])
+        yield ("concept", level, concept_ids)
     if all(row.get(key) for key in ("subject", "chapter", "topic")):
         topic = group_key(row)
+        if kind:
+            yield ("topic_and_type", level, topic, kind)
         if row.get("difficulty") is not None:
             yield ("topic_and_difficulty", level, topic, row["difficulty"])
         yield ("topic", level, topic)
     if row.get("subject"):
+        if kind:
+            yield ("subject_and_type", level, row["subject"].casefold(), kind)
         yield ("subject", level, row["subject"].casefold())
+    if kind:
+        yield ("confidence_and_type", level, kind)
     yield ("confidence", level)
 
 
@@ -78,6 +90,7 @@ def estimate_row(row, groups, policy):
 
 def simulate(rows, target, attempts, *, marking=None, by_type=None, exceptions=None, budget_ms=None,
              policy=DEFAULT_POLICY):
+    rows = list(unique_evidence(rows))
     identity = target["attempt_id"]
     ids = [item["attempt_id"] for item in attempts]
     # Attempts are in newest-to-oldest order. Equal completion timestamps cannot
@@ -85,6 +98,10 @@ def simulate(rows, target, attempts, *, marking=None, by_type=None, exceptions=N
     older = {item["attempt_id"] for item in attempts[ids.index(identity) + 1:]
              if item["completed_at"] < target["completed_at"]}
     groups = calibration_counts(row for row in rows if row["attempt_id"] in older)
+    subjects = defaultdict(Counter)
+    for row in rows:
+        if row["attempt_id"] in older and row.get("subject") and row["outcome"] in {"correct", "wrong"}:
+            subjects[row["subject"].casefold()][row["outcome"]] += 1
     current = [row for row in rows if row["attempt_id"] == identity]
     marks = marking or target["marking"]
     by_type = by_type or {}
@@ -113,6 +130,11 @@ def simulate(rows, target, attempts, *, marking=None, by_type=None, exceptions=N
                 row["marked_review"], row["difficulty"] is None,
                 row["difficulty"] or 0, -row["probability"], row["question_id"],
             ))
+        elif strategy == "stronger_subjects":
+            def subject_rank(row):
+                probability = estimate(subjects.get((row.get("subject") or "").casefold(), Counter()), policy)["probability"]
+                return (probability is None, -(probability or 0), -row["probability"], row["question_id"])
+            ordered = sorted(modelled, key=subject_rank)
         score = elapsed = attempted = missing_time = 0
         for row in ordered:
             attempt = True
@@ -121,7 +143,7 @@ def simulate(rows, target, attempts, *, marking=None, by_type=None, exceptions=N
             elif strategy == "skip_uncertain":
                 attempt = row["confidence"] == "sure"
             time = row.get("response_time_ms")
-            if strategy == "revisit" and budget_ms is not None:
+            if strategy in {"revisit", "stronger_subjects"} and budget_ms is not None:
                 attempt = attempt and time is not None and elapsed + time <= budget_ms
             if attempt:
                 score += row["expected"]
@@ -155,6 +177,15 @@ def simulate(rows, target, attempts, *, marking=None, by_type=None, exceptions=N
         "recorded_questions": len(current),
         "modelled_questions": len(modelled),
         "modelled_groups": dict(Counter(row["group"] for row in modelled)),
+        "evidence_coverage": len(modelled) / len(current) if current else None,
+        "budget_ms": budget_ms,
+        "assumptions": [
+            "Expected marks cover only recorded graded questions with sufficient earlier evidence.",
+            "Calibration uses a Beta(1,1) prior and excludes the selected and later attempts.",
+            "Broader subject or confidence groups may be used when specific groups are sparse.",
+            "Time budgets apply to revisit and stronger-subject ordering using recorded response times.",
+            "Skipped and ungraded answers have no simulated outcome; this is not a predicted exam score.",
+        ],
         "excluded": dict(excluded),
         "comparisons": comparisons,
         "difficulty_timing": [{"difficulty": level, "observations": len(times),

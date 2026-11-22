@@ -36,6 +36,15 @@ export function deviceConnectionLabel(device: StudentDevice): string {
 }
 
 export type Pack = {
+  exam?: string;
+  display_subject?: string;
+  source?: string;
+  topics?: Record<string, number>;
+  difficulties?: Record<string, number>;
+  marking?: { correct: number; wrong: number; skip: number };
+  can_edit?: boolean;
+  pi_compatible?: boolean;
+  published_at?: string;
   set_id: string;
   version: number;
   title: string;
@@ -91,18 +100,21 @@ export async function studentApi<T>(path: string, method = "GET", body?: unknown
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const value = await response.json();
+  const value = await response.json().catch(() => null);
   if (!response.ok) {
     throw new ApiError(
       response.status,
-      typeof value.detail === "string"
+      typeof value?.detail === "string"
         ? value.detail
-        : value.detail?.errors
+        : value?.detail?.errors
         ? value.detail.message +
           ": " +
           value.detail.errors.map((e: { path: string; message: string }) => e.path + " " + e.message).join("; ")
-        : value.detail?.message || "Please check your details and try again.",
+        : value?.detail?.message || (response.status >= 500
+          ? "Cloud API is temporarily unavailable. Please try again shortly."
+          : "Please check your details and try again."),
     );
   }
+  if (value === null) throw new ApiError(502, "Cloud API returned an unreadable response. Please try again.");
   return value as T;
 }

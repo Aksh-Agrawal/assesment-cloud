@@ -1,17 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import StudentAssignments from "./student-assignments";
 import { useRouter } from "next/navigation";
 import { studentApi, type StudyProfile } from "@/lib/student-api";
 type Membership = { id: string; institute_name: string; study_profile_id: string; status: string };
-type Work = { assignment_id: string; institute_name: string; title: string; instructions: string; due_at: string | null; set_id: string; version: number; attempts: string[] };
 type Preview = { institute_name: string; profile_name: string; request: string };
 export default function StudentInstitutes({ initialProfileId }: { initialProfileId?: string } = {}) {
   const router = useRouter();
   const [members, setMembers] = useState<Membership[]>([]);
   const [profiles, setProfiles] = useState<StudyProfile[]>([]);
   const [profileId, setProfileId] = useState(initialProfileId || "");
-  const [work, setWork] = useState<Work[]>([]);
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
@@ -24,13 +22,6 @@ export default function StudentInstitutes({ initialProfileId }: { initialProfile
       .catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [revision]);
-  useEffect(() => {
-    let active = true;
-    if (profileId) studentApi<Work[]>("profiles/" + profileId + "/institute-work").then(rows => {
-      if (active) setWork(rows);
-    }).catch(e => { if (active) setError(e.message); });
-    return () => { active = false; };
-  }, [profileId, revision]);
   async function perform(action: () => Promise<void>) {
     setBusy(true); setError("");
     try { await action(); } catch (e) { setError(e instanceof Error ? e.message : "Please retry."); }
@@ -63,14 +54,8 @@ export default function StudentInstitutes({ initialProfileId }: { initialProfile
           await studentApi("institutes/" + m.id, "DELETE"); setRevision(v => v + 1);
         });
       }}>Leave institute</button>}</article>)}
-    <h2>Institute Work</h2><label>Institute study profile<select value={profileId} onChange={e => { setProfileId(e.target.value); setWork([]); router.push(e.target.value ? "/institutes/" + e.target.value : "/institutes"); }}>
+    <h2>Your assigned work</h2><label>Institute study profile<select value={profileId} onChange={e => { setProfileId(e.target.value); router.push(e.target.value ? "/institutes/" + e.target.value : "/institutes"); }}>
       <option value="">Choose profile</option>{profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-    {!work.length && <p>No available institute assignments for this profile.</p>}
-    {work.map(w => <article key={w.assignment_id} className="student-link"><h3>{w.title}</h3><p>{w.institute_name}</p>
-      <p>{w.instructions}</p><p>Due: {w.due_at ? new Date(w.due_at).toLocaleString() : "No due date"}</p>
-      <p>{w.attempts.length ? "Completed" : "Not started"}</p>
-      <Link className="button primary" href={"/web-practice/setup/" + profileId + "/" + w.set_id + "/" + w.assignment_id}>Start assignment</Link>
-      {w.attempts.map(id => <p key={id}><Link href={"/history/" + id}>View assignment result</Link></p>)}
-      <p>Linked Raspberry Pi profiles receive this work through Institute Work refresh.</p></article>)}
+    {profileId && <StudentAssignments key={profileId+revision} profileId={profileId} />}
   </section>;
 }

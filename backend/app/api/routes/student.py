@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
@@ -23,6 +23,7 @@ from backend.app.db.models import (
 )
 from backend.app.services.auth import token_hash
 from backend.app.services.library import published_profile_streams
+from backend.app.services.password_recovery import complete_reset, request_reset
 from backend.app.services.recovery import recovery_analytics_view, recovery_concepts
 from backend.app.services.student_auth import COOKIE, current_student, start_session
 
@@ -56,6 +57,36 @@ class Login(Input):
 class Register(Login):
     display_name: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=12, max_length=256)
+
+
+class ForgotPassword(Input):
+    email: str = Field(min_length=3, max_length=255)
+    email_identity = field_validator("email")(Login.email_identity.__func__)
+
+
+class ResetPassword(Input):
+    token: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
+    password: str = Field(min_length=12, max_length=256)
+    confirmation: str = Field(min_length=12, max_length=256)
+
+
+@router.get("/auth/recovery")
+def recovery_availability(request: Request):
+    return {"available": request.app.state.password_reset_delivery is not None}
+
+
+@router.post("/auth/forgot-password", status_code=202)
+def forgot_password(body: ForgotPassword, request: Request, session: DB, background: BackgroundTasks):
+    return request_reset(request, session, body.email, enqueue=background.add_task)
+
+
+@router.post("/auth/reset-password")
+def reset_password(body: ResetPassword, request: Request, response: Response, session: DB):
+    if body.password != body.confirmation:
+        raise HTTPException(422, "Passwords do not match")
+    result = complete_reset(request, session, body.token, body.password)
+    response.delete_cookie(COOKIE, path="/")
+    return result
 
 
 class NewProfile(Input):

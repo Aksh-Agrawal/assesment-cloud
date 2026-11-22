@@ -112,10 +112,13 @@ test("staff routes remain separate and root defaults to student", async () => {
     "@/components/institute-portal": { __esModule: true, default: "institute-portal" },
     "@/components/portal": { __esModule: true, default: "staff-portal" },
     "@/components/student-portal": { __esModule: true, default: "student-portal" },
+    "@/components/student-password-recovery": { __esModule: true, default: "password-recovery" },
   }).default;
   assert.equal((await page({ params: Promise.resolve({}) })).type, "student-portal");
   assert.equal((await page({ params: Promise.resolve({ route: ["staff", "login"] }) })).type, "staff-portal");
   assert.equal((await page({ params: Promise.resolve({ route: ["content"] }) })).type, "staff-portal");
+  assert.equal((await page({ params: Promise.resolve({ route: ["forgot-password"] }) })).props.reset, false);
+  assert.equal((await page({ params: Promise.resolve({ route: ["reset-password"] }) })).props.reset, true);
 });
 test("student proxy enforces published streams on profile edits", async () => {
   const source = readFileSync(new URL("../app/api/student/[...path]/route.ts", import.meta.url), "utf8");

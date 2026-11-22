@@ -27,6 +27,97 @@ class Base(DeclarativeBase):
     pass
 
 
+class KnowledgeConcept(Base):
+    """Curated curriculum identity, independent of immutable question bytes."""
+    __tablename__ = "knowledge_concepts"
+    __table_args__ = (
+        UniqueConstraint("namespace", "slug", name="uq_concept_namespace_slug"),
+        CheckConstraint("status IN ('active','deprecated')", name="ck_concept_status"),
+        CheckConstraint("revision > 0", name="ck_concept_revision"),
+        CheckConstraint("parent_id IS NULL OR parent_id <> id", name="ck_concept_parent"),
+        Index("ix_concept_hierarchy", "namespace", "subject", "chapter"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    namespace: Mapped[str] = mapped_column(String(100))
+    slug: Mapped[str] = mapped_column(String(160))
+    subject: Mapped[str] = mapped_column(String(100))
+    chapter: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(String(4000))
+    parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("knowledge_concepts.id", ondelete="RESTRICT"), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    provenance: Mapped[str] = mapped_column(String(1000))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    reviewed_by: Mapped[int] = mapped_column(ForeignKey("admin_users.id", ondelete="RESTRICT"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ConceptAlias(Base):
+    __tablename__ = "concept_aliases"
+    __table_args__ = (
+        UniqueConstraint("concept_id", "label_key", name="uq_concept_alias"),
+        CheckConstraint("revision > 0", name="ck_alias_revision"),
+        Index("ix_concept_alias_label", "label_key"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    concept_id: Mapped[UUID] = mapped_column(ForeignKey("knowledge_concepts.id", ondelete="RESTRICT"), index=True)
+    label: Mapped[str] = mapped_column(String(200))
+    label_key: Mapped[str] = mapped_column(String(200))
+    provenance: Mapped[str] = mapped_column(String(1000))
+    revision: Mapped[int] = mapped_column(Integer)
+    reviewed_by: Mapped[int] = mapped_column(ForeignKey("admin_users.id", ondelete="RESTRICT"))
+
+
+class QuestionMetadata(Base):
+    """Rebuildable projection; no answer, text, or storage capability."""
+    __tablename__ = "question_metadata"
+    content_version_id: Mapped[int] = mapped_column(ForeignKey("content_versions.id", ondelete="RESTRICT"), primary_key=True)
+    question_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    topic: Mapped[str | None] = mapped_column(String(256))
+    difficulty: Mapped[int | None] = mapped_column(Integer)
+    question_type: Mapped[str | None] = mapped_column(String(32))
+    source_sha256: Mapped[str] = mapped_column(String(64))
+    calculation_version: Mapped[int] = mapped_column(Integer)
+    refreshed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class QuestionConceptMapping(Base):
+    """Append-only review revisions; the latest revision wins, including rejection."""
+    __tablename__ = "question_concept_mappings"
+    __table_args__ = (
+        ForeignKeyConstraint(["content_version_id", "question_id"],
+                             ["question_metadata.content_version_id", "question_metadata.question_id"], ondelete="RESTRICT"),
+        CheckConstraint("revision > 0", name="ck_question_concept_revision"),
+        CheckConstraint("status IN ('approved','pending','rejected')", name="ck_question_concept_status"),
+        Index("ix_question_concept_lookup", "concept_id", "status", "content_version_id", "question_id"),
+    )
+    content_version_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    question_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    concept_id: Mapped[UUID] = mapped_column(ForeignKey("knowledge_concepts.id", ondelete="RESTRICT"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(String(16))
+    provenance: Mapped[str] = mapped_column(String(1000))
+    reviewed_by: Mapped[int] = mapped_column(ForeignKey("admin_users.id", ondelete="RESTRICT"))
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ConceptPrerequisite(Base):
+    __tablename__ = "concept_prerequisites"
+    __table_args__ = (
+        CheckConstraint("prerequisite_id <> concept_id", name="ck_prerequisite_self"),
+        CheckConstraint("revision > 0", name="ck_prerequisite_revision"),
+        Index("ix_prerequisite_target", "concept_id", "active"),
+    )
+    prerequisite_id: Mapped[UUID] = mapped_column(ForeignKey("knowledge_concepts.id", ondelete="RESTRICT"), primary_key=True)
+    concept_id: Mapped[UUID] = mapped_column(ForeignKey("knowledge_concepts.id", ondelete="RESTRICT"), primary_key=True)
+    relationship_type: Mapped[str] = mapped_column(String(32), default="prerequisite")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    provenance: Mapped[str] = mapped_column(String(1000))
+    revision: Mapped[int] = mapped_column(Integer)
+    reviewed_by: Mapped[int] = mapped_column(ForeignKey("admin_users.id", ondelete="RESTRICT"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Device(Base):
     __tablename__ = "devices"
 
@@ -521,10 +612,19 @@ class InstituteGroupMember(Base):
 
 class InstituteAssignment(Base):
     __tablename__ = "institute_assignments"
+    __table_args__ = (
+        CheckConstraint("assignment_type IN ('online_assessment','file_submission','written_response','resource_task')", name="ck_institute_assignment_type"),
+        CheckConstraint("(assignment_type = 'online_assessment' AND pack_id IS NOT NULL) OR (assignment_type <> 'online_assessment' AND pack_id IS NULL)", name="ck_assignment_pack_type"),
+        CheckConstraint("max_score IS NULL OR max_score > 0", name="ck_assignment_max_score"),
+    )
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
     institute_id: Mapped[UUID] = mapped_column(ForeignKey("institutes.id"), index=True)
     created_by_staff_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"))
-    pack_id: Mapped[int] = mapped_column(ForeignKey("question_packs.id", ondelete="RESTRICT"))
+    pack_id: Mapped[int | None] = mapped_column(ForeignKey("question_packs.id", ondelete="RESTRICT"))
+    assignment_type: Mapped[str] = mapped_column(String(24), default="online_assessment", server_default="online_assessment")
+    accept_late: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    max_score: Mapped[float | None] = mapped_column(Float)
+    subject: Mapped[str] = mapped_column(String(64), default="", server_default="")
     title: Mapped[str] = mapped_column(String(200))
     instructions: Mapped[str] = mapped_column(String(4000))
     available_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -584,6 +684,218 @@ class MobileUploadSession(Base):
     source_file_path: Mapped[str | None] = mapped_column(String(500))
     candidate_questions: Mapped[list | None] = mapped_column(JSON)
     metadata_suggestion: Mapped[dict | None] = mapped_column(JSON)
+
+
+class ContentImportJob(Base):
+    """Durable editable review; never a published QuestionSet until validated."""
+    __tablename__ = "content_import_jobs"
+    __table_args__ = (
+        UniqueConstraint("owner_account_id", "idempotency_key"),
+        ForeignKeyConstraint(["study_profile_id", "owner_account_id"],
+                             ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
+        CheckConstraint("status IN ('queued','processing','needs_review','failed','cancelled','published','resource')"),
+        Index("ix_import_owner_profile", "owner_account_id", "study_profile_id", "created_at"),
+        Index("ix_import_queue", "status", "lease_until"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    owner_account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT"))
+    study_profile_id: Mapped[UUID] = mapped_column(Uuid())
+    mobile_session_id: Mapped[UUID | None] = mapped_column(ForeignKey("mobile_upload_sessions.id", ondelete="RESTRICT"))
+    idempotency_key: Mapped[str] = mapped_column(String(100))
+    input_sha256: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20))
+    parser_version: Mapped[str] = mapped_column(String(32), default="universal-1")
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    draft: Mapped[dict] = mapped_column(JSON)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    result_set_id: Mapped[str | None] = mapped_column(ForeignKey("question_sets.set_id", ondelete="RESTRICT"))
+    lease_token: Mapped[str | None] = mapped_column(String(64))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    correction_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SourceAsset(Base):
+    __tablename__ = "source_assets"
+    __table_args__ = (
+        Index("ix_source_job", "job_id"),
+        UniqueConstraint("owner_account_id", "upload_key", name="uq_source_student_upload"),
+        UniqueConstraint("owner_staff_id", "upload_key", name="uq_source_staff_upload"),
+        CheckConstraint("(owner_account_id IS NOT NULL AND owner_staff_id IS NULL) OR (owner_account_id IS NULL AND owner_staff_id IS NOT NULL)", name="ck_source_owner"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    job_id: Mapped[UUID | None] = mapped_column(ForeignKey("content_import_jobs.id", ondelete="RESTRICT"))
+    owner_account_id: Mapped[UUID | None] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT"))
+    owner_staff_id: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id", ondelete="RESTRICT"))
+    upload_key: Mapped[str | None] = mapped_column(String(100))
+    original_filename: Mapped[str] = mapped_column(String(255))
+    mime_type: Mapped[str] = mapped_column(String(100))
+    format: Mapped[str] = mapped_column(String(16))
+    byte_size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    storage_key: Mapped[str] = mapped_column(String(255), unique=True)
+    position: Mapped[int] = mapped_column(Integer)
+    role: Mapped[str] = mapped_column(String(20), default="document")
+    retention_state: Mapped[str] = mapped_column(String(20), default="retained")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LearningResource(Base):
+    """Private ungraded snapshot with retained originals, never a Pi assessment."""
+    __tablename__ = "learning_resources"
+    __table_args__ = (
+        Index("ix_resource_owner_profile", "owner_account_id", "study_profile_id"),
+        Index("ix_resource_owner_status_created", "owner_account_id", "status", "created_at"),
+        CheckConstraint("status IN ('active','archived')", name="ck_resource_status"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    job_id: Mapped[UUID | None] = mapped_column(ForeignKey("content_import_jobs.id", ondelete="RESTRICT"), unique=True)
+    owner_account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT"))
+    study_profile_id: Mapped[UUID | None] = mapped_column(ForeignKey("study_profiles.id", ondelete="RESTRICT"))
+    title: Mapped[str] = mapped_column(String(200))
+    data: Mapped[dict] = mapped_column(JSON)
+    description: Mapped[str] = mapped_column(String(4000), default="", server_default="")
+    resource_type: Mapped[str] = mapped_column(String(32), default="document", server_default="document")
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict, server_default=text("'{}'"))
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ResourceAsset(Base):
+    __tablename__ = "resource_assets"
+    resource_id: Mapped[UUID] = mapped_column(ForeignKey("learning_resources.id", ondelete="RESTRICT"), primary_key=True)
+    asset_id: Mapped[UUID] = mapped_column(ForeignKey("source_assets.id", ondelete="RESTRICT"), primary_key=True)
+    __table_args__ = (Index("ix_resource_assets_asset", "asset_id"),)
+
+
+class ResourceProfile(Base):
+    __tablename__ = "resource_profiles"
+    resource_id: Mapped[UUID] = mapped_column(ForeignKey("learning_resources.id", ondelete="RESTRICT"), primary_key=True)
+    profile_id: Mapped[UUID] = mapped_column(ForeignKey("study_profiles.id", ondelete="RESTRICT"), primary_key=True)
+    __table_args__ = (Index("ix_resource_profiles_profile", "profile_id"),)
+
+
+class ResourceCollection(Base):
+    __tablename__ = "resource_collections"
+    __table_args__ = (UniqueConstraint("owner_account_id", "name"),)
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    owner_account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT"))
+    name: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ResourceCollectionItem(Base):
+    __tablename__ = "resource_collection_items"
+    collection_id: Mapped[UUID] = mapped_column(ForeignKey("resource_collections.id", ondelete="RESTRICT"), primary_key=True)
+    resource_id: Mapped[UUID] = mapped_column(ForeignKey("learning_resources.id", ondelete="RESTRICT"), primary_key=True)
+    __table_args__ = (Index("ix_collection_items_resource", "resource_id"),)
+
+
+class PersonalStudyTask(Base):
+    __tablename__ = "personal_study_tasks"
+    __table_args__ = (
+        ForeignKeyConstraint(["study_profile_id", "owner_account_id"], ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
+        CheckConstraint("status IN ('not_started','in_progress','completed','archived')", name="ck_personal_task_status"),
+        CheckConstraint("priority IN ('low','normal','high')", name="ck_personal_task_priority"),
+        Index("ix_task_owner_profile_status", "owner_account_id", "study_profile_id", "status", "due_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    owner_account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT"))
+    study_profile_id: Mapped[UUID | None] = mapped_column(Uuid())
+    resource_id: Mapped[UUID | None] = mapped_column(ForeignKey("learning_resources.id", ondelete="RESTRICT"))
+    set_id: Mapped[str | None] = mapped_column(ForeignKey("question_sets.set_id", ondelete="RESTRICT"))
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(String(4000), default="")
+    priority: Mapped[str] = mapped_column(String(16), default="normal")
+    status: Mapped[str] = mapped_column(String(16), default="not_started")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AssignmentAttachment(Base):
+    __tablename__ = "assignment_attachments"
+    assignment_id: Mapped[UUID] = mapped_column(ForeignKey("institute_assignments.id", ondelete="RESTRICT"), primary_key=True)
+    asset_id: Mapped[UUID] = mapped_column(ForeignKey("source_assets.id", ondelete="RESTRICT"), primary_key=True)
+    __table_args__ = (Index("ix_assignment_attachment_asset", "asset_id"),)
+
+
+class AssignmentSubmission(Base):
+    __tablename__ = "assignment_submissions"
+    __table_args__ = (
+        UniqueConstraint("assignment_id", "study_profile_id"),
+        ForeignKeyConstraint(["study_profile_id", "owner_account_id"], ["study_profiles.id", "study_profiles.account_id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["assignment_id", "membership_id"], ["institute_assignment_recipients.assignment_id", "institute_assignment_recipients.membership_id"], ondelete="RESTRICT"),
+        CheckConstraint("status IN ('draft','submitted','late','under_review','reviewed','returned','resubmitted')", name="ck_submission_status"),
+        Index("ix_submission_assignment_status", "assignment_id", "status", "updated_at"),
+        Index("ix_submission_owner_profile", "owner_account_id", "study_profile_id"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    assignment_id: Mapped[UUID] = mapped_column(Uuid())
+    membership_id: Mapped[UUID] = mapped_column(Uuid())
+    owner_account_id: Mapped[UUID] = mapped_column(ForeignKey("student_accounts.id", ondelete="RESTRICT"))
+    study_profile_id: Mapped[UUID] = mapped_column(Uuid())
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    latest_number: Mapped[int] = mapped_column(Integer, default=0)
+    draft: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SubmissionRevision(Base):
+    __tablename__ = "assignment_submission_revisions"
+    __table_args__ = (
+        UniqueConstraint("submission_id", "number"),
+        UniqueConstraint("submission_id", "request_key"),
+        CheckConstraint("number > 0", name="ck_submission_revision_number"),
+        CheckConstraint("submission_status IN ('submitted','late','resubmitted')", name="ck_revision_submitted_state"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    submission_id: Mapped[UUID] = mapped_column(ForeignKey("assignment_submissions.id", ondelete="RESTRICT"))
+    number: Mapped[int] = mapped_column(Integer)
+    request_key: Mapped[str] = mapped_column(String(100))
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    response_text: Mapped[str] = mapped_column(String(50000))
+    resource_snapshots: Mapped[list] = mapped_column(JSON, default=list)
+    late: Mapped[bool] = mapped_column(Boolean)
+    submission_status: Mapped[str] = mapped_column(String(20), default="submitted", server_default="submitted")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SubmissionRevisionAsset(Base):
+    __tablename__ = "assignment_submission_assets"
+    revision_id: Mapped[UUID] = mapped_column(ForeignKey("assignment_submission_revisions.id", ondelete="RESTRICT"), primary_key=True)
+    asset_id: Mapped[UUID] = mapped_column(ForeignKey("source_assets.id", ondelete="RESTRICT"), primary_key=True)
+    __table_args__ = (Index("ix_submission_assets_asset", "asset_id"),)
+
+
+class AssignmentFeedback(Base):
+    __tablename__ = "assignment_feedback"
+    __table_args__ = (
+        UniqueConstraint("revision_id", "request_key"),
+        CheckConstraint("action IN ('under_review','reviewed','returned')", name="ck_feedback_action"),
+        CheckConstraint("score IS NULL OR score >= 0", name="ck_feedback_score"),
+        Index("ix_feedback_revision_created", "revision_id", "created_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    revision_id: Mapped[UUID] = mapped_column(ForeignKey("assignment_submission_revisions.id", ondelete="RESTRICT"))
+    staff_user_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id", ondelete="RESTRICT"))
+    request_key: Mapped[str] = mapped_column(String(100))
+    action: Mapped[str] = mapped_column(String(20))
+    notes: Mapped[str] = mapped_column(String(10000))
+    score: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AccountDeviceLink(Base):

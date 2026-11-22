@@ -7,13 +7,15 @@ from datetime import UTC
 from uuid import uuid5
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import selectinload
 
 from backend.app.db.models import (
     Attempt,
     AttemptResponse,
     ContentVersion,
+    Institute,
+    InstituteAssignment,
     PracticeSession,
     QuestionSet,
     StudyProfile,
@@ -258,8 +260,48 @@ def question_metadata(question):
     }
 
 
-def history_view(session, attempt, *, detail=False):
-    snapshot, order = retained_content(session, attempt)
+def history_views(session, account, attempts):
+    """Batch one authorized History page without changing pinned evidence or results."""
+    if not attempts:
+        return []
+    identities = {attempt.id for attempt in attempts}
+    drafts = {row.completed_attempt_id: row for row in session.scalars(select(PracticeSession).where(
+        PracticeSession.completed_attempt_id.in_(identities), PracticeSession.student_account_id == account.id))}
+    sets = {row.set_id: row for row in session.scalars(select(QuestionSet).where(
+        QuestionSet.set_id.in_({attempt.question_set_id for attempt in attempts})))}
+    profiles = {row.id: row for row in session.scalars(select(StudyProfile).where(
+        StudyProfile.id.in_({attempt.study_profile_id for attempt in attempts}), StudyProfile.account_id == account.id))}
+    missing = {(attempt.question_set_id, attempt.question_set_version) for attempt in attempts
+               if attempt.id not in drafts}
+    versions = {}
+    if missing:
+        for row in session.scalars(select(ContentVersion).join(QuestionSet).where(
+            tuple_(ContentVersion.set_id, ContentVersion.version).in_(missing),
+            ContentVersion.pack_id.is_not(None),
+            QuestionSet.owner_account_id.is_(None) | (QuestionSet.owner_account_id == account.id))):
+            content = json.loads(row.data)
+            versions[row.set_id, row.version] = content, [q["id"] for q in questions(content)]
+    retained = {}
+    for attempt in attempts:
+        if attempt.study_profile_id not in profiles:
+            raise HTTPException(404, "Completed attempt not found")
+        draft = drafts.get(attempt.id)
+        retained[attempt.id] = (draft.content_snapshot, draft.question_order) if draft else versions.get(
+            (attempt.question_set_id, attempt.question_set_version),
+            (None, [r.question_id for r in sorted(attempt.responses, key=lambda r: r.id)]))
+    assignment_ids = {attempt.institute_assignment_id for attempt in attempts if attempt.institute_assignment_id}
+    assignments, institutes = {}, {}
+    if assignment_ids:
+        assignments = {row.id: row for row in session.scalars(select(InstituteAssignment).where(
+            InstituteAssignment.id.in_(assignment_ids)))}
+        institutes = {row.id: row for row in session.scalars(select(Institute).where(
+            Institute.id.in_({row.institute_id for row in assignments.values()})))}
+    context = dict(retained=retained, sets=sets, profiles=profiles, assignments=assignments, institutes=institutes)
+    return [history_view(session, attempt, context=context) for attempt in attempts]
+
+
+def history_view(session, attempt, *, detail=False, context=None):
+    snapshot, order = context["retained"][attempt.id] if context else retained_content(session, attempt)
     by_id = {q["id"]: q for q in questions(snapshot)} if snapshot else {}
     metadata = snapshot["set"] if snapshot else {}
     if attempt.result_snapshot is not None:
@@ -299,13 +341,14 @@ def history_view(session, attempt, *, detail=False):
     result["average_response_time_ms"] = (
         round(response_time_ms / len(answered)) if answered else None
     )
-    content_owner = session.get(QuestionSet, attempt.question_set_id)
+    content_owner = context["sets"].get(attempt.question_set_id) if context else session.get(QuestionSet, attempt.question_set_id)
+    profile = context["profiles"][attempt.study_profile_id] if context else session.get(StudyProfile, attempt.study_profile_id)
     response = {
         "attempt_id": attempt.device_attempt_id,
         "study_profile_id": attempt.study_profile_id,
         "source": attempt.source,
         "content_origin": "student_created" if content_owner and content_owner.owner_account_id is not None else "published",
-        "study_profile_name": session.get(StudyProfile, attempt.study_profile_id).name,
+        "study_profile_name": profile.name,
         "institute_assignment_id": attempt.institute_assignment_id,
         "context": "institute" if attempt.institute_assignment_id else "personal",
         "status": "completed",
@@ -322,9 +365,8 @@ def history_view(session, attempt, *, detail=False):
         "result": result,
     }
     if attempt.institute_assignment_id:
-        from backend.app.db.models import Institute, InstituteAssignment
-        assignment = session.get(InstituteAssignment, attempt.institute_assignment_id)
-        institute = session.get(Institute, assignment.institute_id)
+        assignment = context["assignments"][attempt.institute_assignment_id] if context else session.get(InstituteAssignment, attempt.institute_assignment_id)
+        institute = context["institutes"][assignment.institute_id] if context else session.get(Institute, assignment.institute_id)
         response["assignment_title"] = assignment.title
         response["institute_name"] = institute.name
     if detail:

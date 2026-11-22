@@ -18,6 +18,7 @@ const quadrants = [
 const confidenceLabels = { sure: "Sure", not_sure: "Not sure", guessing: "Guessing", unrated: "Unrated" };
 type Quadrant = (typeof quadrants)[number][0];
 type Breakdown = {
+  missing_confidence?: number; explicit_unrated?: number;
   accuracy: number | null; graded: number; rated: number; unrated: number; skipped: number; ungraded: number;
   gap: "possible" | "repeated" | null;
   quadrants: Record<Quadrant, number>; percentages: Record<Quadrant, number | null>;
@@ -185,7 +186,7 @@ function TopicDetails({ base, windowSize, topic, quadrant, profileId, retention,
       <p>Showing {data.evidence.length} of {data.total} {quadrant ? "matching " : ""}recorded answers.</p>
       <ul className={analytics.evidenceList}>{data.evidence.map(answer => <li key={answer.attempt_id + "/" + answer.question_id}>
         <Link href={reviewHref(answer.attempt_id, answer.question_id)}>Review {answer.source === "device" ? "Pi" : "web"} answer</Link>
-        <span>{localDate(answer.completed_at)} · {confidenceLabels[answer.confidence ?? "unrated"] ?? "Unrated"} · {
+        <span>{localDate(answer.completed_at)} · {answer.confidence === null ? "Confidence not recorded" : confidenceLabels[answer.confidence]} · {
           answer.outcome === "wrong" ? "Incorrect" : answer.outcome}</span>
       </li>)}</ul>
     </>}
@@ -269,6 +270,8 @@ export default function StudentKnowledge({ profileId, windowSize, recovery, rete
           </div>
           <p>{overall.rated} of {overall.graded} graded answers were rated across {map.attempt_count} attempts.
             {" "}{overall.unrated} unrated, {overall.skipped} recorded skips, and {overall.ungraded} ungraded answers are outside the squares.</p>
+          {overall.missing_confidence !== undefined && <p>{overall.missing_confidence} confidence ratings not recorded;
+            {" "}{overall.explicit_unrated} explicitly Unrated.</p>}
           {overall.rated > 0 && overall.rated < map.minimum_graded && <p>Limited evidence. Take care when comparing these percentages.</p>}
           {!overall.rated && <Link className="button secondary" href={"/practice/" + profileId}>Practice and rate your confidence</Link>}
         </>}

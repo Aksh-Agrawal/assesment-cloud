@@ -23,17 +23,11 @@ async function proxy(
   if (contentType) {
     headers.set("content-type", contentType);
   }
+  const idempotencyKey = request.headers.get("idempotency-key");
+  if (idempotencyKey) headers.set("idempotency-key", idempotencyKey);
 
   let body: BodyInit | undefined;
   if (!["GET", "HEAD"].includes(request.method)) {
-    if (contentType?.includes("multipart/form-data")) {
-      // Forward form-data / stream as arrayBuffer
-      const buffer = await request.arrayBuffer();
-      if (buffer.byteLength > MAX_BYTES) {
-        return Response.json({ detail: "Upload exceeds 25 MiB" }, { status: 413 });
-      }
-      body = buffer;
-    } else {
       const reader = request.body?.getReader();
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -56,7 +50,6 @@ async function proxy(
         offset += chunk.length;
       }
       body = combined;
-    }
   }
 
   try {
@@ -80,6 +73,9 @@ async function proxy(
     if (disposition) {
       outputHeaders.set("Content-Disposition", disposition);
     }
+    outputHeaders.set("X-Content-Type-Options", "nosniff");
+    const policy = upstream.headers.get("content-security-policy");
+    if (policy) outputHeaders.set("Content-Security-Policy", policy);
 
     return new Response(upstream.body, {
       status: upstream.status,

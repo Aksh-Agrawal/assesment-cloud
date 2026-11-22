@@ -1,3 +1,4 @@
+import { openPiOptions } from "./library-browser-actions.mjs";
 // Optional real browser/API smoke. Requires Playwright and a production web build.
 import { createRequire } from "node:module";
 import { mkdtempSync } from "node:fs";
@@ -112,19 +113,21 @@ try {
   await page.getByRole("link", { name: "Library", exact: true }).click();
   await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
   await assertPageUsable(page);
-  await page.getByRole("button", {name: "Sample Content", exact: true}).click();
+  await page.getByLabel("Source", { exact: true }).selectOption("Sample");
   for (let n = 1; n <= 4; n++) await page.getByRole("heading", {name: `Sample Set ${n} - Sample / Demo Content`, exact: true}).waitFor();
-  await page.getByLabel("Search title").fill("Cell");
-  await page.getByRole("button", { name: "Filter library", exact: true }).click();
+  await page.getByLabel("Source", { exact: true }).selectOption("");
+  await page.getByLabel("Search question sets").fill("Cell Practice");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   await page.getByRole("heading", { name: /^Cell Practice 1/ }).waitFor();
   await page.getByRole("button", { name: "View details", exact: true }).click();
-  await page.getByRole("dialog", { name: "Pack details", exact: true }).waitFor();
+  await page.getByRole("dialog").waitFor();
   await page.getByRole("button", { name: "Close details", exact: true }).click();
   await page.getByRole("button", { name: "Add to Practice", exact: true }).click();
-  await page.getByText("Added to Practice.", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
-  await page.getByRole("heading", { name: "Practice & Downloads", exact: true }).waitFor();
+  await page.getByText("Added to Practice for this study profile.", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "Open Practice", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Practice", exact: true }).waitFor();
   await assertPageUsable(page);
+  await openPiOptions(page);
   await page.getByRole("button", { name: "Send to Pi", exact: true }).click();
   await page.getByText(/^(Queued|Waiting for device)$/).waitFor();
   const deviceHeaders = { Authorization: "Bearer " + credential };
@@ -149,6 +152,7 @@ try {
   await removingStatus.waitFor();
   // Browser refresh must retain the persistent request while the device is offline.
   await page.reload();
+  await openPiOptions(page);
   await removingStatus.waitFor();
   const operationBase = apiOrigin + "/api/v1/profile-content/" + claimedLink.link_id;
   const pending = await fetch(operationBase + "/operations?local_profile_id=" + claimedLink.local_profile_id,
@@ -170,7 +174,8 @@ try {
   assert.equal(removed.status, 200);
   await page.locator(".pi-device-status-canonical").waitFor({ state: "detached" });
   await page.goto(webOrigin+"/library/"+profileUrl.split("/").at(-1));
-  await page.getByRole("button",{name:"My Uploads",exact:true}).click();
+  await page.getByRole("button",{name:"My Library",exact:true}).click();
+  await page.getByRole("button",{name:"Create or manage uploads",exact:true}).click();
   await page.getByRole("button",{name:"Create Question Set",exact:true}).click();
   await page.getByRole("button", {name: "Add Question", exact: true}).click();
   await page.getByRole("button", {name: "Remove Question", exact: true}).last().click();

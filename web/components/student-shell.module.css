@@ -525,3 +525,20 @@
 .frame :global(.practice-runner) :global(.question-navigator) [aria-current]:focus-visible {
   outline: 3px solid var(--color-focus-ring);
 }
+
+/* Library uses the shared educational palette and touch targets. */
+.shell :global(.library-profile-field) { display: grid; gap: 6px; max-width: 360px; margin-block: 20px; }
+.shell :global(.library-filter-form label) { display: grid; gap: 6px; min-width: 0; }
+.shell :global(.library-filter-form input), .shell :global(.library-filter-form select) { width: 100%; min-width: 0; }
+.shell :global(.library-filter-form .filter-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 16px; }
+.shell :global(.library-tabs-nav) { flex-wrap: wrap; }
+.shell :global(.library-tabs-nav [aria-pressed="true"]) { background: var(--color-primary-subtle); color: var(--color-primary-hover); border-color: var(--color-primary-border); }
+.shell :global(.library-chapter-browser) { margin-block: 20px; }
+.shell :global(.student-library-page summary) { min-height: 48px; padding: 12px 4px; cursor: pointer; }
+.shell :global(.student-library-page summary:focus-visible) { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; }
+.shell :global(.library-chapter-browser ul) { padding: 0; list-style: none; display: grid; gap: 8px; }
+.shell :global(.library-chapter-browser button) { text-align: start; white-space: normal; }
+.shell :global(.library-skeleton) { min-height: 220px; background: var(--color-surface-subtle); color: var(--color-text-secondary); }
+.shell :global(.student-library-page .card-actions-row) { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.shell :global(.student-library-page .content-card) { min-width: 0; overflow-wrap: anywhere; }
+.shell :global(.library-details-dialog) { max-height: 85dvh; overflow-y: auto; }

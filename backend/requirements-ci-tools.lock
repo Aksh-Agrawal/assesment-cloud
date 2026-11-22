@@ -1,0 +1,12 @@
+# CI tools and device-source prerequisites; install with the runtime lock.
+# Exact versions match the reviewed local environments. No application dependency changed.
+pytest==9.1.1
+ruff==0.17.3
+iniconfig==2.3.1
+pluggy==1.7.0
+Pygments==2.21.0
+packaging==26.3
+colorama==0.4.6; sys_platform == "win32"
+segno==1.6.6
+PySide6-Essentials==6.12.0
+shiboken6==6.12.0

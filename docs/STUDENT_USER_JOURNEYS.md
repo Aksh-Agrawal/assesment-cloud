@@ -169,3 +169,25 @@ This document defines the canonical student workflows across the `startup-cloud`
 1. Manual creation is the primary, accessible path for ordinary students.
 2. JSON import provides clear client-side validation errors before upload.
 3. Created sets appear under "My Uploads" with standard `[ Add to Practice ]` capability.
+
+## Phase 2 Library journeys
+
+The Library now groups work into Explore, My Library, Practice and Assignments:
+
+1. Explore → exam → subject → chapter → paginated sets → View details. Source and
+   counts come from authorized metadata; topic/difficulty distributions load in details.
+2. Save to My Library keeps an account-level bookmark. My Library also includes owned
+   uploads even without saving. Unsave never removes a profile's Practice selection.
+3. Add to Practice targets the current owned StudyProfile. Open Practice uses the
+   established route for unfinished browser assessments, new practice and Pi delivery.
+4. My Library → Create or manage uploads keeps the existing JSON uploader/manual
+   builder and private immutable-version editor. Return to My Library to browse the
+   unified saved/uploaded list, then choose the target profile for Practice.
+5. Practice → Raspberry Pi and practice options → exact linked device. Installed,
+   failed/retry, unavailable and removal states reuse the canonical status component.
+   Removal retains completed history and pinned content versions.
+6. Assignments opens the existing institute assignment workflow for the active profile.
+
+No Phase 3 extraction or Phase 4 submissions are provided. Unknown exam metadata is
+not inferred from titles. Catalog-wide topic filtering and final rendered verification
+are outstanding; see [Phase 2 report](LIBRARY_RESTRUCTURING_REPORT.md).

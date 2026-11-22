@@ -33,6 +33,7 @@ const seed = spawnSync(python, ["-c", [
   "from backend.app.main import app",
   "content = json.loads(Path('content/sample_biology.json').read_bytes())",
   "content['set']['title'] = 'IAT Biology · Cell theory'",
+  "content['set']['subject'] = 'IAT Biology'",
   "now = datetime.now(UTC)",
   "with TestClient(app), app.state.session_factory() as session:",
   " pack = save_pack(session, app.state.storage, content, now)",
@@ -135,53 +136,39 @@ try {
   seedJeeMainStream(root, python, env);
   const iatProfile = await page.getByLabel("Active profile selector").inputValue();
   await page.goto(webOrigin + "/library/" + iatProfile);
-  const iatTab = page.getByRole("button", { name: "IAT", exact: true });
-  const cellPack = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "IAT Biology · Cell theory" }) });
-  const iatBank = page.getByRole("region", { name: "IAT previous-year questions" });
-  const jeeBank = page.getByRole("heading", { name: "JEE Main previous-year questions" });
-  const cellChapter = iatBank.getByRole("button", { name: /Cell: The Unit of Life/ });
-  await cellChapter.waitFor();
-  assert.equal(await iatTab.getAttribute("aria-pressed"), "true");
-  assert.equal(await jeeBank.count(), 0);
-  assert.deepEqual(await iatBank.getByRole("heading", { level: 3 }).allTextContents(), ["Biology", "Chemistry", "Physics"]);
-  assert.equal(await iatBank.getByRole("listitem").count(), 4);
-  await iatBank.getByRole("button", { name: "Show all 5 chapters" }).click();
-  assert.equal(await iatBank.getByRole("listitem").count(), 5);
-  await iatBank.getByRole("button", { name: "Show fewer chapters" }).click();
+  await page.getByLabel("Exam", { exact: true }).selectOption("IAT");
+  const cellPack = page.getByRole("article").filter({ has: page.getByRole("heading", { name: /^IAT Biology/ }) });
+  await cellPack.waitFor();
+  assert.equal(await page.getByRole("article").count(), 5);
+  assert.deepEqual(await page.getByLabel("Subject", { exact: true }).locator("option").allTextContents(), ["All subjects", "Biology", "Chemistry", "Physics"]);
   await verifyLayout("iat-library");
-  await cellChapter.press("Enter");
-  const chapterDialog = page.getByRole("dialog", { name: "Pack details" });
-  await chapterDialog.getByRole("link", { name: "Start browser practice" }).waitFor();
+  const detailButton = cellPack.getByRole("button", { name: "View details", exact: true });
+  await detailButton.press("Enter");
+  const chapterDialog = page.getByRole("dialog");
+  await chapterDialog.getByRole("heading", { name: "Topics", exact: true }).waitFor();
+  await chapterDialog.getByRole("button", { name: "Add to Practice", exact: true }).waitFor();
   await verifyLayout("iat-chapter-details");
   await page.keyboard.press("Escape");
   await chapterDialog.waitFor({ state: "hidden" });
-  assert.equal(await cellChapter.evaluate((element) => element === document.activeElement), true);
+  assert.equal(await detailButton.evaluate(element => element === document.activeElement), true);
   await page.getByLabel("Subject", { exact: true }).selectOption("Physics");
-  await page.getByRole("button", { name: "Filter library" }).click();
-  await iatBank.getByRole("button", { name: /Kinematics/ }).waitFor();
-  assert.equal(await cellChapter.count(), 0);
-  await page.getByRole("button", { name: "Clear filters" }).click();
-  await cellChapter.click();
-  await chapterDialog.getByRole("button", { name: "Add to My Library" }).click();
-  await chapterDialog.getByRole("button", { name: "Remove from My Library" }).waitFor();
-  await chapterDialog.getByRole("button", { name: "Close details" }).click();
+  await page.getByRole("heading", { name: /Kinematics/ }).waitFor();
+  assert.equal(await cellPack.count(), 0);
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await detailButton.click();
+  await chapterDialog.getByRole("button", { name: "Save to My Library", exact: true }).click();
+  await chapterDialog.getByRole("button", { name: "Unsave", exact: true }).waitFor();
+  await chapterDialog.getByRole("button", { name: "Close details", exact: true }).click();
   await page.getByRole("button", { name: "My Library", exact: true }).click();
   await cellPack.waitFor();
-  const neetTab = page.getByRole("button", { name: "NEET · UPCOMING", exact: true });
-  await neetTab.press("Enter");
-  const neetPreview = page.getByRole("region", { name: "NEET sample preview" });
-  await neetPreview.getByText("Which statement is part of classical cell theory?").waitFor();
-  assert.equal(await neetPreview.getByRole("listitem").count(), 5);
-  assert.equal(await neetPreview.getByRole("button", { name: "Add to Practice" }).count(), 0);
-  await verifyLayout("neet-preview");
-  await page.getByRole("button", { name: "General", exact: true }).click();
-  await jeeBank.waitFor();
-  await cellChapter.waitFor();
-  assert.equal(await cellPack.count(), 0);
-  await verifyLayout("general-exam-banks");
-  await iatBank.getByRole("button", { name: "IAT question bank", exact: true }).click();
-  await cellChapter.waitFor();
-  assert.equal(await jeeBank.count(), 0);
+  assert.equal(await page.getByRole("article").count(), 1);
+  await verifyLayout("saved-library");
+  await page.getByRole("button", { name: "Explore", exact: true }).click();
+  await cellPack.waitFor();
+  assert.equal(await page.getByLabel("Exam", { exact: true }).locator('option[value="NEET"]').count(), 0);
+  // An archive-only stream is not represented as a published pack/category.
+  assert.equal(await page.getByLabel("Exam", { exact: true }).locator('option[value="JEE Main"]').count(), 0);
+  await verifyLayout("explore-catalog");
   await page.goto(webOrigin + "/");
   await page.getByRole("button", { name: "Start practice", exact: true }).click();
   await page.waitForURL(/\/web-practice\/setup\//);
@@ -400,7 +387,8 @@ try {
     "content = json.loads(Path('content/sample_biology.json').read_bytes())",
     "content['set'].update(id='iat-fresh-cell-theory', title='IAT Cell Theory follow-up')",
     "content['questions'] = [dict(content['questions'][0], id='iat-fresh-question', question_text='Which cell theory principle applies to all living organisms?')]",
-    "now = datetime.now(UTC)",
+    "content['set']['subject'] = 'IAT Biology'",
+  "now = datetime.now(UTC)",
     "with TestClient(app), app.state.session_factory() as session:",
     " pack = save_pack(session, app.state.storage, content, now)",
     " session.add(StudentLibraryPublication(pack_id=pack.id, enabled=True, updated_at=now))",

@@ -34,6 +34,7 @@ from backend.app.services.practice import (
     complete_practice,
     fingerprint,
     history_view,
+    history_views,
     owned_attempt_query,
     practice_view,
     question_figure_key,
@@ -522,7 +523,7 @@ def history(
         .limit(limit + 1)
     ).all()
     return {
-        "items": [history_view(session, row) for row in rows[:limit]],
+        "items": history_views(session, account, rows[:limit]),
         "next_offset": offset + limit if len(rows) > limit else None,
     }
 
@@ -533,16 +534,24 @@ def knowledge(
     window: int = Query(default=20, ge=5, le=20),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=12, ge=1, le=50),
-    view: Literal["summary", "map"] = "summary",
+    view: Literal["summary", "map", "concepts"] = "summary",
     subject: str | None = Query(default=None, max_length=256),
     chapter: str | None = Query(default=None, max_length=256),
     sort: Literal["weakest", "misconceptions", "recent"] = "weakest",
     quadrant: Literal["confident_correct", "confident_wrong", "uncertain_correct", "uncertain_wrong"] | None = None,
     topic_id: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
+    namespace: str | None = Query(default=None, max_length=100),
+    concept_id: UUID | None = None,
 ):
     owned(session, account, profile_id)
     if window not in RECENT_WINDOWS:
         raise HTTPException(422, "Choose a window of 5, 10 or 20 attempts")
+    if view == "concepts":
+        from datetime import UTC, datetime
+
+        from backend.app.services.concept_analytics import concept_projection
+        return concept_projection(session, account, profile_id, window, offset, limit, datetime.now(UTC),
+                                  namespace=namespace, subject=subject, chapter=chapter, concept_id=concept_id)
     if view == "map":
         return knowledge_map(session, account, profile_id, window, offset, limit,
                              subject=subject, chapter=chapter, sort=sort, quadrant=quadrant, topic_id=topic_id)
@@ -556,16 +565,17 @@ def knowledge_history(
     subject: str | None = Query(default=None, max_length=256),
     chapter: str | None = Query(default=None, max_length=256),
     topic_id: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
+    concept_id: UUID | None = None,
 ):
     owned(session, account, profile_id)
     return knowledge_trend(session, account, profile_id, period, request.app.state.clock(),
-                           subject=subject, chapter=chapter, topic_id=topic_id)
+                             subject=subject, chapter=chapter, topic_id=topic_id, concept_id=concept_id)
 
 
 class StrategyMarking(StrictInput):
-    correct: float = Field(gt=0, le=1000, allow_inf_nan=False)
-    wrong: float = Field(ge=-1000, le=0, allow_inf_nan=False)
-    skip: float = Field(ge=-1000, le=0, allow_inf_nan=False)
+    correct: float = Field(ge=-1000, le=1000, allow_inf_nan=False)
+    wrong: float = Field(ge=-1000, le=1000, allow_inf_nan=False)
+    skip: float = Field(ge=-1000, le=1000, allow_inf_nan=False)
 
 
 class StrategyInput(StrictInput):

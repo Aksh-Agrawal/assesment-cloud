@@ -1,0 +1,763 @@
+{
+  "base_commit": "6f68a0fba78cd43b1cf544b3762ae6f3995ce4d0",
+  "remote_master_observed": "56f72e2a2f9a815715d09669863c409a67a61c68",
+  "device_commit": "f3459e75a7d55d4ab6b0f8016b119add44660de3",
+  "proposed_branch": "verification/phase6-platform-integration",
+  "counts": {
+    "total": 125,
+    "modified": 63,
+    "added": 62
+  },
+  "files": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "status": "M",
+      "bytes": 6605,
+      "sha256": "d4d4a0a00c3d8063dae35e60cc4da3e1a8e8592640c33384006246ba9ec28157"
+    },
+    {
+      "path": ".github/workflows/database-phase1.yml",
+      "status": "M",
+      "bytes": 3497,
+      "sha256": "06866e31e6a04a150649948e5c9b580237ef9445148c9360afeea52240be5047"
+    },
+    {
+      "path": ".github/workflows/device-cloud-integration.yml",
+      "status": "M",
+      "bytes": 1633,
+      "sha256": "194e509861c85ed7e0a86d82754d02053d9822a6efe90250fe0822e19f9a4f21"
+    },
+    {
+      "path": ".gitignore",
+      "status": "M",
+      "bytes": 440,
+      "sha256": "2bfabd3f7edd26aef72aab4275a80fdbf6fac53e2a483d8a50109e802188a891"
+    },
+    {
+      "path": "backend/alembic/versions/20261122_01_universal_imports.py",
+      "status": "A",
+      "bytes": 6689,
+      "sha256": "cdc58b631d7303c9a106ac52f26300e7df1ae85c0ee2d63608985894759c0bfc"
+    },
+    {
+      "path": "backend/alembic/versions/20261122_02_assignment_resources.py",
+      "status": "A",
+      "bytes": 19684,
+      "sha256": "f88a4e9aa7c8ad121693ded7af6c8ec62ff3324efb0a4e0e198e30d936ab4a81"
+    },
+    {
+      "path": "backend/alembic/versions/20261122_03_knowledge_concepts.py",
+      "status": "A",
+      "bytes": 9024,
+      "sha256": "5511083b2c5580c55bb7a59ed2b0603120377a805e488875e6685be406345fa5"
+    },
+    {
+      "path": "backend/app/api/routes/concepts.py",
+      "status": "A",
+      "bytes": 6782,
+      "sha256": "22b87ad4f4899b4a4bdea73b4a0d90d632f1b0e231fe9b08de479ec5c8e59644"
+    },
+    {
+      "path": "backend/app/api/routes/health.py",
+      "status": "M",
+      "bytes": 1538,
+      "sha256": "0f71ad12f2fbc9b790a1d44b14f5a5a715731ac57ae3726062177af5754dea6d"
+    },
+    {
+      "path": "backend/app/api/routes/imports.py",
+      "status": "A",
+      "bytes": 20215,
+      "sha256": "cde75cdc7d51491d5c318fa3a284052e50ce552ad8ce3ac3d8004114103b517b"
+    },
+    {
+      "path": "backend/app/api/routes/institutes.py",
+      "status": "M",
+      "bytes": 23903,
+      "sha256": "faed9cd2bb25196aad2487801083b9416adfc21a90e5d80ee3b73188c182fb56"
+    },
+    {
+      "path": "backend/app/api/routes/learning.py",
+      "status": "A",
+      "bytes": 23862,
+      "sha256": "bbbddecd1c3fea74cd7515b554c6823ddee6761cb7d770f98f408f879c0878e2"
+    },
+    {
+      "path": "backend/app/api/routes/library.py",
+      "status": "M",
+      "bytes": 34857,
+      "sha256": "8ca2ccf0b0d1bd65cd3154d7f0baa8c9e24ddf2c87f7b3cd211d0801d5a4e083"
+    },
+    {
+      "path": "backend/app/api/routes/mobile_upload.py",
+      "status": "M",
+      "bytes": 43543,
+      "sha256": "202280ee96ecc41aaeb85edfa66cb60a66858a6d164e7651ca415c4fd4a20d0e"
+    },
+    {
+      "path": "backend/app/api/routes/practice.py",
+      "status": "M",
+      "bytes": 27690,
+      "sha256": "f2b8b670ab606905fb8bfcd956d9b91b6626f2054e037485568bb33bcb81242f"
+    },
+    {
+      "path": "backend/app/db/models.py",
+      "status": "M",
+      "bytes": 53108,
+      "sha256": "eb09d7476d9b10fe1b2df253242e497c3eaf41e3d2771183db1f9e948d8b98f7"
+    },
+    {
+      "path": "backend/app/main.py",
+      "status": "M",
+      "bytes": 10895,
+      "sha256": "2b9710947540c7cd9ee4ced502732e075aec7ff9a06cdad6b5a774fccf954787"
+    },
+    {
+      "path": "backend/app/services/assignment_work.py",
+      "status": "A",
+      "bytes": 17513,
+      "sha256": "c6d0665fc4f2ff3580a4c5ca2ce5801219667ae7d50029ec100f426b657bbf09"
+    },
+    {
+      "path": "backend/app/services/concept_analytics.py",
+      "status": "A",
+      "bytes": 6913,
+      "sha256": "32e4d102240936b97ee4fad58607c51804d8dc7595bbf76aa00c0b2c85b270f7"
+    },
+    {
+      "path": "backend/app/services/concepts.py",
+      "status": "A",
+      "bytes": 12125,
+      "sha256": "327be166f46e9128eba6499188d0f254413861e1c166e621682a3e3eb11a2267"
+    },
+    {
+      "path": "backend/app/services/document_import.py",
+      "status": "A",
+      "bytes": 22920,
+      "sha256": "717e5e9524d4096c9799deda11cee5bd74a73cc241add58f09ca92cd1ffa5f5a"
+    },
+    {
+      "path": "backend/app/services/exam_strategy.py",
+      "status": "M",
+      "bytes": 8969,
+      "sha256": "80fd8ffcd8bc426eaede34d0a16ba2e488c2aec477eefcbf7dcf512af4ec08b1"
+    },
+    {
+      "path": "backend/app/services/import_jobs.py",
+      "status": "A",
+      "bytes": 13972,
+      "sha256": "2ee060b2c3e873a730e6ef13ed1b2738a20d7ea57f7fdb2be0a0af79d1c2aaa8"
+    },
+    {
+      "path": "backend/app/services/institute_analytics.py",
+      "status": "M",
+      "bytes": 10491,
+      "sha256": "6360dbf557376517ea34938ed4087bd85ae5742d2c77459630795f475c6ecce9"
+    },
+    {
+      "path": "backend/app/services/institutes.py",
+      "status": "M",
+      "bytes": 4478,
+      "sha256": "705cccbf617af79b036e1c7c977f77e00d04aa598e686bf48c3f647a9aa93cf5"
+    },
+    {
+      "path": "backend/app/services/knowledge.py",
+      "status": "M",
+      "bytes": 16914,
+      "sha256": "54a5a26e40fda088bcbe9be30b7e9142e9bf2790a1885f9c7f543f3cf6ad6f0c"
+    },
+    {
+      "path": "backend/app/services/learning_resources.py",
+      "status": "A",
+      "bytes": 14429,
+      "sha256": "2e9b50c9cc6494524fa4ac81c9145a1576d83c6347507c6b931ddce6e3aa0197"
+    },
+    {
+      "path": "backend/app/services/library.py",
+      "status": "M",
+      "bytes": 10697,
+      "sha256": "b550556effb89fda37f1c119204b1ecf96d0632ebfd595fb84d881ff37ba1970"
+    },
+    {
+      "path": "backend/app/services/library_catalog.py",
+      "status": "A",
+      "bytes": 5288,
+      "sha256": "b17f73f43b40954b8b5c2f02c50e0835fb5730a15d97119720f585142fce49be"
+    },
+    {
+      "path": "backend/app/services/pdf_parser.py",
+      "status": "M",
+      "bytes": 10477,
+      "sha256": "573c3f7b63586b8ae09f042f39ea9c9453e84886b3978bdd74797c5bbb3b5dff"
+    },
+    {
+      "path": "backend/app/services/practice.py",
+      "status": "M",
+      "bytes": 17733,
+      "sha256": "05db0e81e89e841f243c546c4667e8caf454c1caf5cf08a89bf66650bc75fc14"
+    },
+    {
+      "path": "backend/app/services/recovery.py",
+      "status": "M",
+      "bytes": 24542,
+      "sha256": "2c5f3796ff88ee8d6bf7f38e6d248e6416a8624d31e7017b80e4d4f4f6433a1f"
+    },
+    {
+      "path": "backend/app/services/retention.py",
+      "status": "M",
+      "bytes": 3046,
+      "sha256": "32534cdc1c7017c88fb81ce72005975b145a79d8360e6e75ee74a93cb7d56352"
+    },
+    {
+      "path": "backend/requirements-ci-tools.lock",
+      "status": "A",
+      "bytes": 356,
+      "sha256": "00e543bbb55b66ea3f7a2858219bfc63eb77cbe2eec934337df55049aae13edd"
+    },
+    {
+      "path": "backend/requirements-device-ci.lock",
+      "status": "A",
+      "bytes": 923,
+      "sha256": "247a46b7ba5d54054d3b7f7ae28e14ac615f287bd1cc0f02a87ff1e7c1e7169e"
+    },
+    {
+      "path": "backend/requirements.lock",
+      "status": "M",
+      "bytes": 733,
+      "sha256": "4d371bf05396f785652aec0ad1c585b03cccf57b4078a6dd86a656d822962ce4"
+    },
+    {
+      "path": "backend/requirements.txt",
+      "status": "M",
+      "bytes": 223,
+      "sha256": "814944000ee08c78e8ca34281efdf21b71a365087dff5ac3b0e1a3f52db36fcc"
+    },
+    {
+      "path": "backend/tests/test_assignment_resource_migration.py",
+      "status": "A",
+      "bytes": 4827,
+      "sha256": "376915cc37b60f0cf13cce9c9186b35ea1cbb1c478bd212395a1629065769125"
+    },
+    {
+      "path": "backend/tests/test_assignment_resources.py",
+      "status": "A",
+      "bytes": 21115,
+      "sha256": "067f0bb072c81b1138bbaa41782cb0066bbb4bb1feb5bb7455d75efd028a8dc3"
+    },
+    {
+      "path": "backend/tests/test_hosted_verification_config.py",
+      "status": "A",
+      "bytes": 2204,
+      "sha256": "2157da984b5d1c15edbd0a2542574ec0c2a4d35f3a39007ea1500371498a1932"
+    },
+    {
+      "path": "backend/tests/test_library_catalog.py",
+      "status": "A",
+      "bytes": 17427,
+      "sha256": "8e4aa89c0afb0c10ce27f0b83a7e70bafc20c52c203de73cd5887671f4eb989a"
+    },
+    {
+      "path": "backend/tests/test_phase1_verification.py",
+      "status": "M",
+      "bytes": 11829,
+      "sha256": "c5fe264af03527d290d2df5cf28277af19d1c269e823e694753e4e523cd53cc5"
+    },
+    {
+      "path": "backend/tests/test_phase1_verification_runner.py",
+      "status": "M",
+      "bytes": 12534,
+      "sha256": "5f67dd6172164d37e259633bbf1472f1628d3ec919f4e5212f9208f557a7260d"
+    },
+    {
+      "path": "backend/tests/test_phase5_intelligence.py",
+      "status": "A",
+      "bytes": 19618,
+      "sha256": "1a48a4ba90a63a09e9cd217b85c289965784e4bfbb936dff9d44a966fb583fb7"
+    },
+    {
+      "path": "backend/tests/test_phase5_migration.py",
+      "status": "A",
+      "bytes": 3168,
+      "sha256": "3fc9605803b795d9f8ef5096c88b3b4f58c037ec0a197dfa2509527ed81b301f"
+    },
+    {
+      "path": "backend/tests/test_phase6_journeys.py",
+      "status": "A",
+      "bytes": 6738,
+      "sha256": "aeb10d37b31a66adc10134b8887e853e2f7651e864d855660e15fbd618c1cee3"
+    },
+    {
+      "path": "backend/tests/test_phase6_migrations.py",
+      "status": "A",
+      "bytes": 3968,
+      "sha256": "a838d759c4ec3caaf67ca1d0496501af59969b9dc523a007dd01f3fc94848c05"
+    },
+    {
+      "path": "backend/tests/test_unified_device_sync.py",
+      "status": "M",
+      "bytes": 33787,
+      "sha256": "7b0fac22d5c2204a8e4f0d1c48889355512a36f4116043a94420b6a654e54458"
+    },
+    {
+      "path": "backend/tests/test_universal_imports.py",
+      "status": "A",
+      "bytes": 29012,
+      "sha256": "60a8491ed7991be8ac3b4964a54ed6fc7e97047a227d4a177a2b2254eaec5582"
+    },
+    {
+      "path": "backend/tests/test_workflow_permissions.py",
+      "status": "M",
+      "bytes": 22839,
+      "sha256": "58aa0d7d76936db76662e6ab9c32733f3fad5f8847399debc8ae5c3cc6fdd698"
+    },
+    {
+      "path": "backend/tools/audit_library_catalog.py",
+      "status": "A",
+      "bytes": 3451,
+      "sha256": "f737593ca7d0cf80cc744015db0c77091ede248ce7b077a67b97129c4ffd99f6"
+    },
+    {
+      "path": "backend/tools/import_extract.py",
+      "status": "A",
+      "bytes": 1094,
+      "sha256": "a174ab184f7a9ba95656f3a26cbdb8d7256d657e32afa604efb14bfbf297c821"
+    },
+    {
+      "path": "backend/tools/import_worker.py",
+      "status": "A",
+      "bytes": 10695,
+      "sha256": "42328cd4b6cbadcee4262eb79838984fe3bdc019f81136a51e16b6f2f4e56757"
+    },
+    {
+      "path": "backend/tools/verify_database_phase1.py",
+      "status": "M",
+      "bytes": 15896,
+      "sha256": "aa50ac32ea2c4271fb79997ce0f610fb37d79b60415801eecfaa00c37abdedb7"
+    },
+    {
+      "path": "backend/tools/verify_device_phase6.py",
+      "status": "A",
+      "bytes": 4228,
+      "sha256": "c843fd0d72d6366cd75a1c73f1cda10bea18efe71cd4eccaa382fba0f0cce106"
+    },
+    {
+      "path": "docs/ANALYTICS_CONTRACT.md",
+      "status": "M",
+      "bytes": 11760,
+      "sha256": "54f0a53605e768c63e0c4517417ee1b4a97bc71cfece08ee13d25a56cfca6e95"
+    },
+    {
+      "path": "docs/ASSIGNMENT_RESOURCE_API.md",
+      "status": "A",
+      "bytes": 7660,
+      "sha256": "2b901718a94ea8079a58fd9965d5fc32d4f03bb971407815b454d888833e8e5e"
+    },
+    {
+      "path": "docs/ASSIGNMENT_RESOURCE_MANAGEMENT_REPORT.md",
+      "status": "A",
+      "bytes": 29315,
+      "sha256": "18281001930c32d1c522f1bfc107917b1ca508b263fc5014cf65ca6e04f0ad15"
+    },
+    {
+      "path": "docs/DEVICE_CLOUD_CONTRACT.md",
+      "status": "M",
+      "bytes": 12018,
+      "sha256": "755a05449033001493e0190f1b1bec01d357361d17085324b43347b92a2e920d"
+    },
+    {
+      "path": "docs/INSTITUTE_ASSIGNMENT_CONTRACT.md",
+      "status": "M",
+      "bytes": 10553,
+      "sha256": "a6e18387eee7e5647e7702d2147f8dd8b69a19add6d5eb5d875ef04fbcd26c2f"
+    },
+    {
+      "path": "docs/KNOWLEDGE_INTELLIGENCE_PHASE5_REPORT.md",
+      "status": "A",
+      "bytes": 13069,
+      "sha256": "6f71a7ab57ac98795e3a2466049127e9aa70cb63aa0c7380074c81b69def9bd7"
+    },
+    {
+      "path": "docs/LIBRARY_RESTRUCTURING_REPORT.md",
+      "status": "A",
+      "bytes": 21564,
+      "sha256": "966907f5a07a303c387e97a01286a336bf47689db527a5c3de500d935a9b6a07"
+    },
+    {
+      "path": "docs/PACK_FORMAT.md",
+      "status": "M",
+      "bytes": 3647,
+      "sha256": "1ee73dea54dcde9a8f2beaf11813fa0dddb43d7c99f4cd2946afead94293a85d"
+    },
+    {
+      "path": "docs/PHASE6_HOSTED_VERIFICATION_FILES.json",
+      "status": "A",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "path": "docs/PHASE6_HOSTED_VERIFICATION_REPORT.md",
+      "status": "A",
+      "bytes": 30019,
+      "sha256": "c2554af8ffacc0a62eedbb39238eb67c110c9318cfe93d17fdea0f4291c298da"
+    },
+    {
+      "path": "docs/PHASE6_PLATFORM_INTEGRATION_REPORT.md",
+      "status": "A",
+      "bytes": 37783,
+      "sha256": "375af4aeabc84ea3e29a101f12a550a35fe98963042c3fe5958ac1cdf4eb5173"
+    },
+    {
+      "path": "docs/PRODUCTION_RELEASE_CHECKLIST.md",
+      "status": "A",
+      "bytes": 17612,
+      "sha256": "94a9f9661eeee1823b4ff4a28b4514264799029fde3d3d68dc7ea173c3078f0e"
+    },
+    {
+      "path": "docs/PRODUCT_STATE_CONTRACT.md",
+      "status": "M",
+      "bytes": 12033,
+      "sha256": "7d23752134c35052e77c83f9d46f037eb8dc9311c62ce4769869d96e5d83419e"
+    },
+    {
+      "path": "docs/QR_MOBILE_UPLOAD_ARCHITECTURE.md",
+      "status": "M",
+      "bytes": 14745,
+      "sha256": "3b2c80e11b558e5ef593522b887ab9e3016afc7fa57dffd07267822d5fe7a473"
+    },
+    {
+      "path": "docs/STUDENT_LIBRARY_CONTRACT.md",
+      "status": "M",
+      "bytes": 15547,
+      "sha256": "3194c2528c3bb32b881cfae4796dd02d2bf6c776a256c2e016481828949155df"
+    },
+    {
+      "path": "docs/STUDENT_USER_JOURNEYS.md",
+      "status": "M",
+      "bytes": 9253,
+      "sha256": "38cc46f0cac3b836ce3d7ff60e88e88d6dafb0cce4d1675308c65e876f8b211d"
+    },
+    {
+      "path": "docs/UNIVERSAL_IMPORT_API.md",
+      "status": "A",
+      "bytes": 6081,
+      "sha256": "23e89cf190f83685aa3e06115c70ce6f3ff3d1f56104b71de8b4f4958002a867"
+    },
+    {
+      "path": "docs/UNIVERSAL_UPLOAD_IMPLEMENTATION_REPORT.md",
+      "status": "A",
+      "bytes": 22737,
+      "sha256": "76351d130c3bc3133c04a964473dbeab206d3bf6f7a14b4e8a476264794e1e02"
+    },
+    {
+      "path": "schemas/learning-content.json",
+      "status": "A",
+      "bytes": 891,
+      "sha256": "24bb5beb393a51d915aa6d733cb2769d9b184d6e5166e87c5f834311daee3164"
+    },
+    {
+      "path": "shared/reliability.py",
+      "status": "M",
+      "bytes": 7454,
+      "sha256": "46cc8f30a31c09aca65434370569c4052fe9f5a5748c16364ecab98f13a108c1"
+    },
+    {
+      "path": "web/app/api/admin/[...path]/route.ts",
+      "status": "M",
+      "bytes": 2992,
+      "sha256": "a74cf9d900129341be8d60f5544db7cfb6dd361f8339e5c18d955547ad519e14"
+    },
+    {
+      "path": "web/app/api/mobile-upload/[...path]/route.ts",
+      "status": "M",
+      "bytes": 2918,
+      "sha256": "dcdafbb72af8d6d2cd39d46482563696139ce6d5f3bad212fd433f1d15532456"
+    },
+    {
+      "path": "web/app/api/student/[...path]/route.ts",
+      "status": "M",
+      "bytes": 3288,
+      "sha256": "e1598400d68738da93dfd33c3a4557a28ed77b9ceec58211bab3b5ad843c9400"
+    },
+    {
+      "path": "web/app/quick-add/[token]/page.tsx",
+      "status": "M",
+      "bytes": 1251,
+      "sha256": "31d26a3539066d2136fc21454ee0645474aa9eef1975e69feee83b7e4b0d60c2"
+    },
+    {
+      "path": "web/components/content-importer.module.css",
+      "status": "A",
+      "bytes": 2137,
+      "sha256": "234425da85a9ff8cc5305efa333f108348d0032ba969998cc7752f075708261e"
+    },
+    {
+      "path": "web/components/content-importer.tsx",
+      "status": "A",
+      "bytes": 25229,
+      "sha256": "8f85cd93aa77472a8aa21ec7c6588ac90677ac53153263946429b664700cc7dd"
+    },
+    {
+      "path": "web/components/institute-portal.tsx",
+      "status": "M",
+      "bytes": 16401,
+      "sha256": "6f615ce14109cd75bb044f76f2406311eb07c25cfb5d6cdd61d2a1d052dd203e"
+    },
+    {
+      "path": "web/components/learning-workspace.module.css",
+      "status": "A",
+      "bytes": 1964,
+      "sha256": "fd1b8a5b47b730a1dee01796b9a363a50d11ef82df4efcbbb7280652da40226a"
+    },
+    {
+      "path": "web/components/library-resources.tsx",
+      "status": "A",
+      "bytes": 12650,
+      "sha256": "b13775bd03d494316d45545d41a8621be895b18fbd796856fa5135e836a5962f"
+    },
+    {
+      "path": "web/components/personal-study-tasks.tsx",
+      "status": "A",
+      "bytes": 5873,
+      "sha256": "423a794b8a61c9a0bd7bbb172592c11499f334da7d9800e478d76492899acbff"
+    },
+    {
+      "path": "web/components/student-analytics.tsx",
+      "status": "M",
+      "bytes": 4047,
+      "sha256": "f8fc750b61ca633c589a6b10d6191c21f627953225222bf845b92d52876f862a"
+    },
+    {
+      "path": "web/components/student-assignments.tsx",
+      "status": "A",
+      "bytes": 11748,
+      "sha256": "f37e61afcb287282028e8576527374bffe1157b95f97a01ca553cd5649a3b6f2"
+    },
+    {
+      "path": "web/components/student-concepts.tsx",
+      "status": "A",
+      "bytes": 9473,
+      "sha256": "196953d83e8209b942a396e86ff0003342e32551322c1d700f3c20a41caec716"
+    },
+    {
+      "path": "web/components/student-exam-strategy.tsx",
+      "status": "M",
+      "bytes": 11186,
+      "sha256": "2f3c39371882f002fb71b43f2f1a145ddba69956480dbe503c575b684de69cfe"
+    },
+    {
+      "path": "web/components/student-institutes.tsx",
+      "status": "M",
+      "bytes": 4518,
+      "sha256": "0801534e24adcb3093c3adc943a7d1c57342a7a799d7f8af753c82e676c8e537"
+    },
+    {
+      "path": "web/components/student-knowledge.tsx",
+      "status": "M",
+      "bytes": 22176,
+      "sha256": "456069335874ca88f51c93ae6a61fed11a592a17964943ecb8ff3dcae91ffe20"
+    },
+    {
+      "path": "web/components/student-library.tsx",
+      "status": "M",
+      "bytes": 23163,
+      "sha256": "927ae7a2ffaa7eed1065b37121741f21bd25bcd6476e00c5dfc112df9980f95f"
+    },
+    {
+      "path": "web/components/student-recovery.tsx",
+      "status": "M",
+      "bytes": 7528,
+      "sha256": "7f988a7fdd4cf149aeeeac789ddcd1541e9fd2c4b63166b823ad58694b3cae75"
+    },
+    {
+      "path": "web/components/student-retention.tsx",
+      "status": "M",
+      "bytes": 6594,
+      "sha256": "0fef7ca057c4a60e5cb4ab723650964903d10f117cb66dcfd522d2e5ece01176"
+    },
+    {
+      "path": "web/components/student-shell.module.css",
+      "status": "M",
+      "bytes": 13257,
+      "sha256": "e85c3cb1a12230ba9cc27c859254b1e1a01d908f13dfb1aa2dcb5cb921fd7fcb"
+    },
+    {
+      "path": "web/components/student-uploads.tsx",
+      "status": "M",
+      "bytes": 23852,
+      "sha256": "35504efe44a4f3d9ab6bbdff6c6d571db75adcfc6d4f4a5e9972394a13a9fabb"
+    },
+    {
+      "path": "web/components/submission-evidence.tsx",
+      "status": "A",
+      "bytes": 2826,
+      "sha256": "c9914a126cd3a02b03e8b2dee171568121f346c453a98df8bae80a2bc2d77bed"
+    },
+    {
+      "path": "web/components/teacher-assignment-manager.tsx",
+      "status": "A",
+      "bytes": 13092,
+      "sha256": "e682c964c1f4582f06290506edff66eb5f71ed632547cdc7882fa354f9175841"
+    },
+    {
+      "path": "web/eslint.config.mjs",
+      "status": "M",
+      "bytes": 223,
+      "sha256": "ea0ff6bd45d7a8f3dacc61d9e43d19c2bab95cb2c2bb3dedd59405023b703cbf"
+    },
+    {
+      "path": "web/lib/learning.ts",
+      "status": "A",
+      "bytes": 2950,
+      "sha256": "ba473d7170c9ef80a798537b9b5941a34c45421c831dfb6cf9cec703ba20530b"
+    },
+    {
+      "path": "web/lib/student-api.ts",
+      "status": "M",
+      "bytes": 2953,
+      "sha256": "c61cadae1e86c8b700557b43f841a8306b8c58f739bfc08f943c2073b1194abc"
+    },
+    {
+      "path": "web/next-env.d.ts",
+      "status": "M",
+      "bytes": 288,
+      "sha256": "1862ac4bbbc5192d4bf562161df66ea547ed3e67173100656ab606ae9797db2b"
+    },
+    {
+      "path": "web/next.config.ts",
+      "status": "M",
+      "bytes": 423,
+      "sha256": "7d80f855b3dac1c8dc8d01dd5584f3517f8c47333321427d2abfb675d0c0e159"
+    },
+    {
+      "path": "web/package.json",
+      "status": "M",
+      "bytes": 1124,
+      "sha256": "7508c0efc26ad4291002ad80c98ef5d5171cbfe4cf828d8cbc20afaced71f85a"
+    },
+    {
+      "path": "web/tests/assignment-resources.browser.mjs",
+      "status": "A",
+      "bytes": 10894,
+      "sha256": "7f90958f014e301cb3ff869d21732bd0c1abbe86611f6993e35391a75fc013e6"
+    },
+    {
+      "path": "web/tests/assignment-resources.test.mjs",
+      "status": "A",
+      "bytes": 12368,
+      "sha256": "1f79085d438047c900c7f307bc3f08ad7d0b79a30b695e1f0c570cdb93e5020a"
+    },
+    {
+      "path": "web/tests/browser-evidence.mjs",
+      "status": "A",
+      "bytes": 2374,
+      "sha256": "89fdfb8e11b7d6613022f2defdfbb3629c68faff88db06bbd3294c4db37bddc1"
+    },
+    {
+      "path": "web/tests/concepts.test.mjs",
+      "status": "A",
+      "bytes": 6205,
+      "sha256": "f44399d50afebfeda128de8393e1031487eb4be2ee1c9beb8dfedccda43413e7"
+    },
+    {
+      "path": "web/tests/content-lifecycle.browser.mjs",
+      "status": "M",
+      "bytes": 10652,
+      "sha256": "91967230c0f9d57fbdb5c21caddb55db8e29e850cc0cea118aeaea2ad8232d30"
+    },
+    {
+      "path": "web/tests/dashboard.browser.mjs",
+      "status": "M",
+      "bytes": 25255,
+      "sha256": "b9addf9b8d433961eeddb9f3e84e3df655d03c4d86f4124d56dc95b3134fc069"
+    },
+    {
+      "path": "web/tests/import-proxy.test.mjs",
+      "status": "A",
+      "bytes": 2350,
+      "sha256": "d5381cda652a41bd5ba415027589abd1d86c232bcfc3dc7fea049009b47084ae"
+    },
+    {
+      "path": "web/tests/institutes.test.mjs",
+      "status": "M",
+      "bytes": 8935,
+      "sha256": "de4a1c8cd23478d5a506df9ecd34406f1e47bf033d91a12688a8573aa8f09939"
+    },
+    {
+      "path": "web/tests/knowledge-phase5.browser.mjs",
+      "status": "A",
+      "bytes": 9135,
+      "sha256": "b9f165a1e601a15b64284c0b28f172a07da87aea95c65f581d5ce415fa7b8d18"
+    },
+    {
+      "path": "web/tests/learning-contract.test.mjs",
+      "status": "A",
+      "bytes": 1556,
+      "sha256": "1be223b0d2eb0170a762d3572015b18930dc5c1e286567098654cc4d3b3ffbbf"
+    },
+    {
+      "path": "web/tests/library-browser-actions.mjs",
+      "status": "A",
+      "bytes": 698,
+      "sha256": "b30652b6ef5686649499f91e36f4b61d8b8eeaf3771fe19d16f59d318f568d68"
+    },
+    {
+      "path": "web/tests/library-phase2.browser.mjs",
+      "status": "A",
+      "bytes": 10404,
+      "sha256": "93732acd456bd034eb0f13fcf4169a1be83027efe9fe4e91308b696c708ad50a"
+    },
+    {
+      "path": "web/tests/library.test.mjs",
+      "status": "M",
+      "bytes": 11315,
+      "sha256": "4d6c8610dd2af47c6d273a8b3284fcea7f881c5dc027de78c4ecf14c96454bdf"
+    },
+    {
+      "path": "web/tests/platform-live.browser.mjs",
+      "status": "A",
+      "bytes": 9411,
+      "sha256": "764b91e2cd4b1c7b67d66a50b1c2586fed137d3ff5d61a876653bc4f1bc8f703"
+    },
+    {
+      "path": "web/tests/platform.browser.mjs",
+      "status": "A",
+      "bytes": 1113,
+      "sha256": "9a88825c6c5804063cf7f7b3caa75f325562534a7a7187785c282e82bb411839"
+    },
+    {
+      "path": "web/tests/practice.browser.mjs",
+      "status": "M",
+      "bytes": 16798,
+      "sha256": "535c34bedf53db29575a8c7a81337a12b9dada5b3f018a88dcf03b953cfc114f"
+    },
+    {
+      "path": "web/tests/proxy.test.mjs",
+      "status": "M",
+      "bytes": 5389,
+      "sha256": "287028023112f99d96720f294c0228fc3c510d3fdd5fef600eb29323df344a6c"
+    },
+    {
+      "path": "web/tests/student.browser.mjs",
+      "status": "M",
+      "bytes": 19628,
+      "sha256": "afab820ea7106a1fa4aca3a69cbad8878e66d5ac6d214a28696c22dbde2ae3bb"
+    },
+    {
+      "path": "web/tests/universal-import.browser.mjs",
+      "status": "A",
+      "bytes": 7468,
+      "sha256": "0a4de7099803f985b7ae344cb3263209d95175664ac4a7abe37496721ef63e28"
+    },
+    {
+      "path": "web/tests/universal-import.test.mjs",
+      "status": "A",
+      "bytes": 9420,
+      "sha256": "0558025b1f93ae3265f2d69f4ab64261141675fde7664c94ac0e42a6ea86f1f7"
+    },
+    {
+      "path": "web/tests/verify-production-ux.mjs",
+      "status": "M",
+      "bytes": 23171,
+      "sha256": "d34b4c356db16cf5a8505e04a7ccc3d714597a6a943ef57c0bb57ee41d7e6d58"
+    }
+  ]
+}

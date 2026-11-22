@@ -30,7 +30,9 @@ class PasswordAuthentication:
         )
 
     def authenticate(self, session, email, password, dummy_hash):
-        account = session.scalar(select(StudentAccount).where(StudentAccount.email == email))
+        # Serialize credential verification/session creation with password resets.
+        account = session.scalar(select(StudentAccount).where(StudentAccount.email == email)
+                                 .with_for_update().execution_options(populate_existing=True))
         credential = session.get(StudentPasswordCredential, account.id) if account else None
         valid = verify_password(password, credential.password_hash if credential else dummy_hash)
         return account if valid and credential and account.status == "active" else None

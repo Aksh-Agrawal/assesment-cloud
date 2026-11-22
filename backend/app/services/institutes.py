@@ -62,6 +62,7 @@ def work_query(profile_id):
             Institute.status == "active",
             StudyProfile.status == "active",
             InstituteAssignment.status == "active",
+            InstituteAssignment.assignment_type == "online_assessment",
             QuestionSet.owner_account_id.is_(None),
         )
     )

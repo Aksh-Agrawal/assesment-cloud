@@ -11,6 +11,7 @@ backend/runtime/
 backend/releases/
 web/node_modules/
 web/.next/
+web/.next-*/
 web/*.tsbuildinfo
 coverage/
 
@@ -27,3 +28,8 @@ artifacts/
 
 tmp/
 var/
+
+# Local verification outputs retained outside published source.
+output/*-results.xml
+output/*-pg-*/
+output/*.phase*-before

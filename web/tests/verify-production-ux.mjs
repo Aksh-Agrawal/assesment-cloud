@@ -1,3 +1,4 @@
+import { openPiOptions } from "./library-browser-actions.mjs";
 import { createRequire } from "node:module";
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -235,8 +236,8 @@ try {
 
   // Add Cell Practice pack to Practice
   await page.goto(webOrigin + "/library/" + profileId);
-  await page.getByLabel("Search title").fill("Cell");
-  await page.getByRole("button", { name: "Filter library", exact: true }).click();
+  await page.getByLabel("Search question sets").fill("Cell");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   await page.getByRole("heading", { name: /^Cell Practice 1/ }).waitFor();
   await page.getByRole("button", { name: "Add to Practice", exact: true }).first().click();
   await page.getByText("Added to Practice.", { exact: true }).waitFor();
@@ -353,12 +354,12 @@ try {
         }
       }
       if (screen.name === "03-library") {
-        await page.getByLabel("Search title").fill("Cell");
-        await page.getByRole("button", { name: "Filter library", exact: true }).click();
+        await page.getByLabel("Search question sets").fill("Cell");
+        await page.getByRole("button", { name: "Search", exact: true }).click();
         await page.getByRole("button", { name: "View details", exact: true }).first().click();
-        const details = page.getByRole("dialog", { name: "Pack details", exact: true });
-        await details.getByRole("link", { name: "Start browser practice", exact: true }).waitFor();
-        assert.equal(await details.getByRole("link", { name: "Start browser practice", exact: true }).count(), 1);
+        const details = page.getByRole("dialog");
+        await details.getByRole("heading", { name: "Topics", exact: true }).waitFor();
+        assert.equal(await details.locator(".button.primary").count(), 1);
         await runAxeAudit(page, "pack details", vp.name);
         await page.keyboard.press("Escape");
         await details.waitFor({ state: "hidden" });
@@ -393,7 +394,8 @@ try {
   // 2. Strict Invariant Check: ONE Pack x ONE Linked Pi = ONE AssessmentDeviceStatus Block
   console.log("\nVerifying Single Canonical Device Status Block Invariant...");
   await page.goto(webOrigin + "/practice/" + profileId);
-  await page.getByRole("heading", { name: "Practice & Downloads", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Practice", exact: true }).waitFor();
+  await openPiOptions(page);
   await page.getByRole("button", { name: "Send to Pi", exact: true }).waitFor();
 
   const deviceBoxesCount = await page.locator(".pi-device-status-canonical").count();

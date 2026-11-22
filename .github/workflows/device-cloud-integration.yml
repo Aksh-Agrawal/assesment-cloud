@@ -1,29 +1,42 @@
-name: Device cloud contract integration
+name: Device offline compatibility
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   device-cloud:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Aksh-Agrawal/assasement
-          ref: main
+          ref: f3459e75a7d55d4ab6b0f8016b119add44660de3
           path: startup
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - name: Install Python and Qt dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r backend/requirements.lock
-          python -m pip install -e . --no-deps
-          python -m pip install -e "startup[gui]" --no-deps
-          python -m pip install pytest ruff
+          # Device dependencies have their own cryptography range. Resolve this
+          # environment separately; the cloud job tests the cloud's lockfile.
+          python -m pip install -r backend/requirements-device-ci.lock
+          python -m pip install -e . -e "startup[dev,gui]" --no-deps
+          python -m pip check
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0
-      - name: Run authenticated device cloud integration suite
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libxcb-cursor0 libxkbcommon-x11-0 libxcb-xinerama0
+      - name: Require complete device software regressions
         env:
-          DEVICE_REPO_PATH: ${{ github.workspace }}/startup
+          PHASE6_DEVICE_REVISION: f3459e75a7d55d4ab6b0f8016b119add44660de3
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q backend/tests/test_unified_device_sync.py
+        run: python -m backend.tools.verify_device_phase6 --device startup --output artifacts/phase6/device
+      - name: Upload device evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-device-software
+          path: artifacts/phase6/device
+          if-no-files-found: warn

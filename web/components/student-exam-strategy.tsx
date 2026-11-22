@@ -24,6 +24,8 @@ type Strategy = {
     known_time_ms: number; missing_time: number }[];
   difficulty_timing: { difficulty: number; observations: number; average_ms: number }[];
   questions: { id: string; type: string | null }[];
+  assumptions?: string[];
+  evidence_coverage?: number | null;
 };
 
 const names: Record<string, string> = {
@@ -31,12 +33,13 @@ const names: Record<string, string> = {
   multiple_choice: "Multiple choice", numerical: "Numerical",
   attempt_all: "Attempt all", above_break_even: "Attempt above break-even",
   skip_uncertain: "Skip uncertain questions", revisit: "Revisit flagged or harder questions",
+  stronger_subjects: "Prioritize stronger subjects",
 };
 function asPercent(value: number) {
   return new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(value);
 }
 function breakEvenLabel(rule: BreakEven) {
-  if (rule.threshold !== null) return asPercent(rule.threshold) + " break-even probability";
+  if (rule.threshold !== null) return (rule.rule === "below_threshold" ? "Attempt below " : "Attempt above ") + asPercent(rule.threshold) + " break-even probability";
   if (rule.rule === "always_attempt") return "Attempting has higher expected marks";
   if (rule.rule === "always_skip") return "Skipping has higher expected marks";
   return "Equal expected marks";
@@ -45,8 +48,8 @@ function MarksFields({ name, marks }: { name: string; marks: Marks }) {
   return <div className={styles.formFields}>
     {(["correct", "wrong", "skip"] as const).map(key => <label key={key}>
       {key === "correct" ? "Correct marks" : key === "wrong" ? "Wrong marks" : "Skip marks"}
-      <input name={name + key} type="number" required min={key === "correct" ? 0.01 : -1000}
-        max={key === "correct" ? 1000 : 0} step="any" defaultValue={marks[key]} />
+      <input name={name + key} type="number" required min={-1000}
+        max={1000} step="any" defaultValue={marks[key]} />
     </label>)}
   </div>;
 }
@@ -116,6 +119,11 @@ export default function StudentExamStrategy({ profileId, windowSize }: { profile
     <section className={styles.panel}>
       <h2>Attempt or skip</h2>
       <p>Compare expected marks using confidence ratings from earlier graded answers in this range.</p>
+      {result.evidence_coverage !== undefined && <p>{result.evidence_coverage === null ? "No recorded question evidence." :
+        asPercent(result.evidence_coverage) + " of recorded questions have enough evidence for this simulation."}</p>}
+      {result.assumptions && <details className={styles.inspectPanel}><summary>Simulation assumptions</summary>
+        <ul>{result.assumptions.map(assumption => <li key={assumption}>{assumption}</li>)}</ul>
+      </details>}
       <label>Completed assessment
         <select value={selected.attempt_id} disabled={running} onChange={event => setAttempt(event.target.value)}>
           {result.available_attempts.map(item => <option key={item.attempt_id} value={item.attempt_id}>

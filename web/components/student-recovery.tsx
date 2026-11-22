@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { CheckTarget } from "./recovery-actions";
+import { RecoveryActions } from "./recovery-actions";
 import styles from "./student-analytics.module.css";
 
 type ConfidenceAnswer = {
@@ -49,15 +50,19 @@ export type RecoveryConcept = CheckTarget & {
 };
 
 export default function StudentRecovery({
-  profileId, concepts, recentIds,
+  profileId, concepts, recentIds, onRefresh = () => {},
 }: {
   profileId: string;
   concepts: RecoveryConcept[];
   recentIds: Set<string>;
+  onRefresh?: () => void;
 }) {
   const [page, setPage] = useState(0);
+  const [pendingPage, setPendingPage] = useState(0);
   const pageSize = 10;
   const recovered = concepts.filter(concept => concept.verified_attempt_id);
+  const pending = concepts.filter(concept => !concept.verified_attempt_id && concept.status !== "dismissed");
+  const attentionPage = Math.min(pendingPage, Math.max(0, Math.ceil(pending.length / pageSize) - 1));
   const currentPage = Math.min(page, Math.max(0, Math.ceil(recovered.length / pageSize) - 1));
 
   return (
@@ -67,6 +72,25 @@ export default function StudentRecovery({
           <h2 id="recovery-heading">Verified recovery</h2>
           <p>Fresh questions on missed topics can appear in practice. A correct answer rated Sure or Not Sure verifies recovery.</p>
         </div>
+      </div>
+      <div className={styles.panel}>
+        <h3>Needs attention</h3>
+        {!pending.length && <p>Follow-up recommendations appear after a graded mistake.</p>}
+        {pending.slice(attentionPage * pageSize, (attentionPage + 1) * pageSize).map(concept => <article key={concept.id} className={styles.knowledgeDetail}>
+          <h4>{concept.topic}</h4><p>{concept.subject} · {concept.chapter}</p>
+          <p>{concept.last_check_attempt_id && concept.recommendation?.last_check_passed === false ? "Needs reinforcement" :
+            concept.draft_id ? "Check in progress" : concept.can_start ? "Ready to check" : concept.status === "waiting" ? "Scheduled" : "Recommended practice"}.
+            {" "}{recoveryReasonLabels[concept.recommendation?.reason ?? "missed_topic"]}</p>
+          <p>{concept.recommendation?.observations ?? 0} rated observations; {concept.recommendation?.available_questions ?? 0} fresh questions available.</p>
+          <Link href={`/history/${concept.mistake_attempt_id}`}>Review prior mistake</Link>
+          {concept.can_start || concept.draft_id ? <RecoveryActions profileId={profileId} target={concept} kind="recovery" onRefresh={onRefresh} /> :
+            <p>Add suitable questions to Practice when a fresh check is unavailable.</p>}
+        </article>)}
+        {pending.length > pageSize && <div className={styles.actions}>
+          <button type="button" className="button secondary" disabled={!attentionPage} onClick={() => setPendingPage(attentionPage - 1)}>Previous recommendations</button>
+          <span aria-live="polite">Page {attentionPage + 1} of {Math.ceil(pending.length / pageSize)}</span>
+          <button type="button" className="button secondary" disabled={(attentionPage + 1) * pageSize >= pending.length} onClick={() => setPendingPage(attentionPage + 1)}>Next recommendations</button>
+        </div>}
       </div>
       {recovered.length === 0 ? (
         <div className={styles.panel}>

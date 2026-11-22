@@ -92,6 +92,10 @@ class Breakdown:
             self.counts[outcome] += 1
             return
         level = row.get("confidence")
+        if level is None:
+            self.counts["missing_confidence"] += 1
+        elif level == "unrated":
+            self.counts["explicit_unrated"] += 1
         if level not in LEVELS:
             level = "unrated"
         self.levels[level][outcome] += 1
@@ -118,6 +122,8 @@ class Breakdown:
             "rated": rated,
             "graded": graded,
             "unrated": graded - rated,
+            "missing_confidence": self.counts["missing_confidence"],
+            "explicit_unrated": self.counts["explicit_unrated"],
             "skipped": self.counts["skipped"],
             "ungraded": self.counts["ungraded"],
             "accuracy": ratio(self.counts["correct"], graded),

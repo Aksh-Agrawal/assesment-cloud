@@ -163,14 +163,44 @@ def delivery_for_pack(session, link, set_id, version):
     return row[0], pack
 
 
-def selection_view(session, row):
-    pack = latest(session, row.set_id, row.student_account_id)
-    if pack is None:
+def selection_views(session, rows):
+    """Batch practice metadata and recipients; query count does not grow per card."""
+    if not rows:
+        return []
+    from backend.app.db.models import Device, ProfileDeviceLink
+
+    set_ids = {r.set_id for r in rows}
+    available = {p.set_id: p for p in session.scalars(
+        latest_packs(rows[0].student_account_id).where(QuestionPack.set_id.in_(set_ids)))}
+    missing = set_ids - available.keys()
+    fallback = {}
+    if missing:
+        versions = select(QuestionPack.set_id, func.max(QuestionPack.version).label("version")).where(
+            QuestionPack.set_id.in_(missing)).group_by(QuestionPack.set_id).subquery()
+        fallback = {p.set_id: p for p in session.scalars(select(QuestionPack).join(versions,
+            (QuestionPack.set_id == versions.c.set_id) & (QuestionPack.version == versions.c.version)))}
+    recipients = {}
+    devices = {}
+    for delivery, link, device in session.execute(select(ProfileContentDelivery, ProfileDeviceLink, Device)
+        .join(ProfileDeviceLink, ProfileDeviceLink.id == ProfileContentDelivery.link_id)
+        .outerjoin(Device, Device.id == ProfileDeviceLink.device_id)
+        .where(ProfileContentDelivery.selection_id.in_([r.id for r in rows]))):
+        recipients.setdefault(delivery.selection_id, []).append((delivery, link))
+        devices[link.device_id] = device
+    return [selection_view(session, row, cache=(available, fallback, recipients, devices)) for row in rows]
+
+
+def selection_view(session, row, *, cache=None):
+    pack = cache[0].get(row.set_id) if cache else latest(session, row.set_id, row.student_account_id)
+    available = pack is not None
+    if not available and cache:
+        pack = cache[1].get(row.set_id)
+    elif pack is None:
         pack = session.scalar(select(QuestionPack).where(QuestionPack.set_id == row.set_id).order_by(QuestionPack.version.desc()).limit(1))
     deliveries = []
     from backend.app.db.models import Device, ProfileDeviceLink
 
-    candidates = session.execute(
+    candidates = cache[2].get(row.id, []) if cache else session.execute(
         select(ProfileContentDelivery, ProfileDeviceLink)
         .join(ProfileDeviceLink, ProfileDeviceLink.id == ProfileContentDelivery.link_id)
         .where(
@@ -182,6 +212,8 @@ def selection_view(session, row):
     # Historical/relinked recipients never create duplicate blocks for one device.
     recipients = {}
     for delivery, link in candidates:
+        if link.study_profile_id != row.study_profile_id or link.student_account_id != row.student_account_id:
+            continue
         previous = recipients.get(link.device_id)
         rank = (link.status == "active", delivery.revision, _aware(delivery.updated_at))
         if previous is None or rank > previous[0]:
@@ -193,13 +225,13 @@ def selection_view(session, row):
             else "revoked"
             if link.status != "active"
             else "unavailable"
-            if pack is None
+            if not available
             else "queued"
             if delivery.status in {"device_seen", "downloading", "downloaded", "installed"}
             and delivery.acknowledged_pack_id != pack.id
             else delivery.status
         )
-        device = session.get(Device, link.device_id)
+        device = cache[3].get(link.device_id) if cache else session.get(Device, link.device_id)
         deliveries.append({"last_seen_at": _aware(device.last_heartbeat_at) if device and device.last_heartbeat_at else None,
                            "device_id": str(device.device_id) if device else None,
                            "id": delivery.id, "link_id": link.id, "status": state,
@@ -215,6 +247,7 @@ def selection_view(session, row):
         "status": row.status,
         "updated_at": _aware(row.updated_at),
         "version_policy": row.version_policy,
-        "pack": pack_view(pack) if pack else None,
+        "pack": {**pack_view(pack), "availability": "available" if available else "unavailable",
+                 "web_practice": "available" if available else "unavailable"} if pack else None,
         "deliveries": deliveries,
     }

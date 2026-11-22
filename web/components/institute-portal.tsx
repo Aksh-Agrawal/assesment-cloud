@@ -4,10 +4,11 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import type { HistoryAttempt } from "@/lib/practice";
 import styles from "./institute-analytics.module.css";
+import TeacherAssignmentManager from "./teacher-assignment-manager";
 type Institute = { id: string; name: string; role: string };
 type Member = { id: string; profile_name: string; exam_context: string; status: string };
 type Group = { id: string; name: string; members: string[] };
-type Assignment = { id: string; title: string; status: string };
+type Assignment = { id: string; title: string; status: string; assignment_type?: string };
 type Result = { profile_name: string; status: string; attempts: HistoryAttempt[] };
 type ConfidenceCounts = Record<string, { correct: number; incorrect: number }>;
 type AssignmentMetrics = {
@@ -198,17 +199,9 @@ export default function InstitutePortal() {
         <label>Group<select aria-label="Group" name="group" required>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>
         <label>Student membership<select aria-label="Student membership" name="member" required>{members.map(m => <option key={m.id} value={m.id}>{m.profile_name}</option>)}</select></label><button disabled={busy}>Add to group</button></form>
       {groups.map(g => <p key={g.id}>{g.name} / {g.members.length} members</p>)}</>}
-    {id && tab === "Assignments" && <><h2>Assignments</h2><form onSubmit={form(async data => {
-      await api(base + "/assignments","POST",{title:field(data,"title"),instructions:field(data,"instructions"),pack_id:Number(field(data,"pack")),
-        membership_ids:data.getAll("member"),group_ids:data.getAll("group"),due_at:field(data,"due") ? new Date(field(data,"due")).toISOString() : null}); setRevision(v => v + 1);
-    })}><label>Assignment title<input name="title" required /></label><label>Instructions<textarea name="instructions" /></label>
-      <label>Published content version<select name="pack" required>{packs.map(p => <option key={p.id} value={p.id}>{p.title} / v{p.version}</option>)}</select></label>
-      <fieldset><legend>Students</legend>{members.map(m => <label key={m.id}><input type="checkbox" name="member" value={m.id} />{m.profile_name}</label>)}</fieldset>
-      <fieldset><legend>Groups</legend>{groups.map(g => <label key={g.id}><input type="checkbox" name="group" value={g.id} />{g.name}</label>)}</fieldset>
-      <label>Due date (optional)<input name="due" type="datetime-local" /></label><button disabled={busy}>Create assignment</button></form>
-      {assignments.map(a => <p key={a.id}>{a.title} / {a.status}</p>)}</>}
+    {id && tab === "Assignments" && <TeacherAssignmentManager key={id} instituteId={id} members={members} groups={groups} packs={packs} onChange={() => setRevision(v => v + 1)} onResults={assignment => {setAssignmentId(assignment);setTab("Results");}} />}
     {id && tab === "Results" && <><h2>Assignment Results</h2><label>Assignment<select aria-label="Assignment" value={assignmentId} onChange={e => { setAssignmentId(e.target.value); setResults([]); setDetail(null); }}>
-      <option value="">Choose assignment</option>{assignments.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}</select></label>
+      <option value="">Choose assignment</option>{assignments.filter(a=>!a.assignment_type||a.assignment_type==="online_assessment").map(a => <option key={a.id} value={a.id}>{a.title}</option>)}</select></label>
       <button disabled={busy || !assignmentId} onClick={() => void perform(async () => { setResults(await api<Result[]>(base + "/assignments/" + assignmentId + "/results")); setDetail(null); })}>Load assignment results</button>
       {results.map((r,i) => <article className="student-link" key={i}><h3>{r.profile_name}</h3><p>{r.status}</p>{r.attempts.map(a => <p key={a.attempt_id}>{a.source} / {a.result.score} / {a.result.maximum_score} <button onClick={() => void perform(async () => {
         setDetail(await api<HistoryAttempt>(base + "/assignments/" + assignmentId + "/results/" + a.attempt_id));

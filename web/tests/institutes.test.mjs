@@ -39,6 +39,8 @@ function harness(file, props, api) {
     "next/navigation": { useRouter: () => router }, "@/lib/student-api": { studentApi: api }, "@/lib/api": { api },
     "@/lib/api": { api, ApiError: class extends Error {} }, "@/lib/practice": { ...domain, practiceClock: () => 1000 },
     "./institute-analytics.module.css": {},
+    "./student-assignments": { __esModule: true, default: "student-assignments" },
+    "./teacher-assignment-manager": { __esModule: true, default: "teacher-assignment-manager" },
   }).default;
   function render() { cursor = effectCursor = 0; return Component(props); }
   function nodes(tree) {
@@ -98,15 +100,15 @@ test("accept membership uses only reviewed enrollment code", async()=>{
   assert.deepEqual(accepted.body,{code:"ENR-reviewed"});assert.equal(accepted.method,"POST");
 });
 
-test("institute work stays separate and targets assignment-aware existing runner",async()=>{
+test("institute membership screen scopes the assignment workspace to the selected profile",async()=>{
   const h=harness("../components/student-institutes.tsx",{},async(path)=>{
     if(path==="profiles")return[{id:"p1",name:"NEET",status:"active"}];
     if(path==="institutes")return[{id:"m1",institute_name:"Academy",study_profile_id:"p1",status:"active"}];
     return[{assignment_id:"a1",institute_name:"Academy",title:"Mock Test",set_id:"cell",version:1,attempts:[],instructions:"Answer all"}];
   });
-  const tree=await h.flush();assert.match(h.text(tree),/Institute Work/);
-  const start=h.nodes(tree).find(n=>n?.props?.href?.includes("/web-practice/setup/"));
-  assert.equal(start.props.href,"/web-practice/setup/p1/cell/a1");
+  const tree=await h.flush();assert.match(h.text(tree),/Your assigned work/);
+  const work=h.nodes(tree).find(n=>n?.type==="student-assignments");
+  assert.equal(work.props.profileId,"p1");
   assert.ok(!h.nodes(tree).some(n=>n?.props?.href?.includes("/library/")));
 });
 

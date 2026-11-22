@@ -47,7 +47,7 @@ jobs:
         run: |
           python -m pip install -r backend/requirements.lock
           python -m pip install -e . --no-deps
-          python -m pip install pytest==9.1.1 ruff==0.17.3
+          python -m pip install -r backend/requirements-ci-tools.lock
           python -m pip check
           python -c "import alembic, fastapi, httpx, psycopg, pymupdf, sqlalchemy, starlette, pytest"
       - name: Install matching PostgreSQL backup clients

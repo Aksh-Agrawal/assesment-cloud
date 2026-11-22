@@ -106,7 +106,10 @@ def domain_snapshot(engine, names):
         for name in names:
             table = sa.Table(name, metadata, autoload_with=connection)
             rows = connection.execute(sa.select(table).order_by(*table.primary_key.columns)).mappings()
-            result[name] = [dict(row) for row in rows]
+            # Phase 4 only adds assignment settings. Preserve every pre-existing
+            # column exactly; migration-specific tests cover the additive defaults.
+            added = {"assignment_type", "accept_late", "max_score", "subject"} if name == "institute_assignments" else set()
+            result[name] = [{k: v for k, v in row.items() if k not in added} for row in rows]
         return result
 
 
@@ -140,7 +143,7 @@ def test_phase1_readiness_database_transition(database):
     engine, config = database
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(engine=engine)))
     postgres = engine.dialect.name == "postgresql"
-    for revision, current in ((None, False), ("20261120_01", False), ("20261120_02", True)):
+    for revision, current in ((None, False), ("20261120_01", False), ("20261120_02", False), ("20261122_01", False), ("20261122_02", False), ("20261122_03", True)):
         if revision:
             command.upgrade(config, revision)
         assert health() == {"status": "ok"}
@@ -158,7 +161,7 @@ def test_phase1_health_readiness_http_transition(database, tmp_path):
     postgres = engine.dialect.name == "postgresql"
     try:
         with TestClient(app) as client:
-            for revision, current in ((None, False), ("20261120_01", False), ("20261120_02", True)):
+            for revision, current in ((None, False), ("20261120_01", False), ("20261120_02", False), ("20261122_01", False), ("20261122_02", False), ("20261122_03", True)):
                 if revision:
                     command.upgrade(config, revision)
                 assert client.get("/health").json() == {"status": "ok"}
