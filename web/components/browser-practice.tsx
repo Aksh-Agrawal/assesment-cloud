@@ -2,6 +2,7 @@
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import RichText from "@/components/jee-rich-text";
 import PracticeSetup from "@/components/practice-setup";
 import { ApiError } from "@/lib/api";
 import { studentApi } from "@/lib/student-api";
@@ -121,7 +122,7 @@ function PracticeRunner({ attemptId }: { attemptId: string }) {
       <button className="button secondary" disabled={locked} onClick={() => change(p => { p.phase = "question"; })}>Continue Practice</button>
       <button disabled={locked} onClick={() => void execute({ kind: "submit", body: { revision: draft.revision } })}>Submit Assessment</button>
     </> : <>
-      <h2 className="practice-question">{question.question_text}</h2>
+      {draft.rich_text ? <><h2>Question {index + 1}</h2><RichText text={question.question_text} /></> : <h2 className="practice-question">{question.question_text}</h2>}
       {question.figure_url ? (
         <Image src={question.figure_url} alt="Figures and notation for this question" width={720}
           height={480} unoptimized className="question-figure" />
@@ -141,7 +142,7 @@ function PracticeRunner({ attemptId }: { attemptId: string }) {
       </fieldset> : <fieldset disabled={locked || confidence}><legend>Choose one answer</legend>
         {question.options.map(option => <button key={option.key} className="button secondary" aria-pressed={answer.selected_key === option.key}
           onClick={() => change(p => { p.responses[index].selected_key = option.key; p.responses[index].confidence = "unrated"; p.phase = "confidence"; })}>
-          {option.key}. {option.text}</button>)}
+          {option.key}. {draft.rich_text ? <RichText text={option.text} /> : option.text}</button>)}
       </fieldset>}
       {confidence && <fieldset disabled={locked}><legend>How confident are you?</legend>
         {[["sure", "Sure"], ["not_sure", "Not Sure"], ["guessing", "Guessing"], ["unrated", "Continue unrated"]].map(([value, label]) =>

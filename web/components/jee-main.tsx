@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import katex from "katex";
-import sanitizeHtml from "sanitize-html";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { studentApi, type Pack } from "@/lib/student-api";
+import { ApiError } from "@/lib/api";
+import RichText from "@/components/jee-rich-text";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { studentApi, type Pack, type StudyProfile } from "@/lib/student-api";
 
 export type JeeMainChapter = {
   id: string;
@@ -12,90 +12,35 @@ export type JeeMainChapter = {
   title: string;
   count: number | null;
   years: number[];
+  available?: boolean;
+  branch?: string | null;
   library_packs?: Pack[];
 };
-export type JeeMainCatalog = { chapters: JeeMainChapter[]; total: number | null; min_year?: number };
+export type JeeMainCatalog = { chapters: JeeMainChapter[]; total: number | null; min_year?: number; available_total?: number | null; available_chapters?: number };
 type QuestionPage = {
   total: number;
   question: {
+    difficulty?: number; subtopic?: string; annotation_status?: string;
     id: string; paper: string; kind: "choice" | "numeric"; prompt: string;
     options: { key: string; text: string }[];
   };
 };
-type Check = { correct: boolean; answer: string; solution: string };
+type Check = { correct: boolean; answer: string; solution: string; attempt_id: string; study_profile_id: string };
 
-const figureHosts = new Set(["cdn-question-pool.getmarks.app", "cdn.quizrr.in"]);
-const mathTags = [
-  "math", "mi", "mn", "mo", "mtext", "mspace", "mrow", "mfrac", "msqrt", "mroot",
-  "mstyle", "merror", "mpadded", "mphantom", "mfenced", "menclose", "msub", "msup",
-  "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mprescripts", "none",
-  "mtable", "mtr", "mtd", "maligngroup", "malignmark", "mstack", "msrow", "msline",
-  "maction", "semantics",
-];
-const mathAttributes = [
-  "accent", "accentunder", "actiontype", "bevelled", "charalign", "close", "columnalign",
-  "columnlines", "columnspacing", "dir", "display", "displaystyle", "equalcolumns",
-  "equalrows", "frame", "largeop", "linebreak", "lspace", "mathbackground", "mathsize",
-  "mathvariant", "notation", "open", "rowlines", "rowspacing", "separators", "stackalign",
-  "stretchy", "underaccent", "voffset", "width",
-];
-
-function safeFigure(source: string) {
-  const url = source.trim();
-  if (url.length <= 2_000_000 && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url)) return url;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.port &&
-        figureHosts.has(parsed.hostname)) return parsed.href;
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
-
-function RichText({ text }: { text: string }) {
-  const html = useMemo(() => {
-    const math: string[] = [];
-    const input = text.replace(/<(\/?)(?:mml|m):(?=[a-z])/gi, "<$1")
-      .replace(/\\begin\{array\}[\s\S]*?\\end\{array\}/g,
-        block => block.replace(/<br\s*\/?\s*>/gi, " ").replaceAll("$", ""));
-    const marked = input.replace(/\$\$([\s\S]*?)\$\$|\$([^$]+)\$/g, (_, display, inline) => {
-      const expression = (display ?? inline).replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-      return "ZZJEEMATH" + (math.push(katex.renderToString(expression, {
-        displayMode: display !== undefined, trust: false, throwOnError: false,
-        strict: "ignore", maxExpand: 500, maxSize: 30,
-      })) - 1) + "ZZ";
-    });
-    return sanitizeHtml(marked, {
-      allowedTags: ["p", "div", "span", "br", "b", "strong", "i", "em", "u", "sub", "sup",
-        "ul", "ol", "li", "blockquote", "table", "thead", "tbody", "tr", "th", "td", "img", ...mathTags],
-      allowedAttributes: {
-        ...Object.fromEntries(mathTags.map(tag => [tag, mathAttributes])),
-        img: ["src", "alt", "loading", "referrerpolicy"], th: ["colspan", "rowspan"], td: ["colspan", "rowspan"],
-      },
-      allowedSchemes: ["https"],
-      allowedSchemesByTag: { img: ["https", "data"] },
-      transformTags: {
-        img: (_tag, attributes): sanitizeHtml.Tag => {
-          const src = safeFigure(attributes.src || "");
-          return src ? {
-            tagName: "img", attribs: {
-              src, alt: attributes.alt || "Figure supplied with the question",
-              loading: "lazy", referrerpolicy: "no-referrer",
-            },
-          } : { tagName: "span", attribs: {}, text: "Figure unavailable." };
-        },
-      },
-    }).split(/(<[^>]+>)/g).map(segment => segment.startsWith("<") ? segment :
-      segment.replace(/ZZJEEMATH(\d+)ZZ/g, (_, index) => math[Number(index)] ?? "")).join("");
-  }, [text]);
-  return <div className="jee-rich-text" dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
-export default function JeeMain({ initialChapterId, libraryHref = "/library" }: {
+export default function JeeMain({ initialChapterId, initialProfileId, onProfileChange, libraryHref = "/library" }: {
+  initialProfileId?: string;
+  onProfileChange?: (id: string) => void;
   initialChapterId?: string;
   libraryHref?: string;
 }) {
+  const [profiles, setProfiles] = useState<StudyProfile[]>([]);
+  const [profileId, setProfileId] = useState(initialProfileId || "");
+  const [profileError, setProfileError] = useState("");
+  const [profileRetry, setProfileRetry] = useState(0);
+  const [confidence, setConfidence] = useState("");
+  const [answerLocked, setAnswerLocked] = useState(false);
+  const startedAt = useRef(0);
+  const pendingAnswer = useRef<Record<string, unknown> | null>(null);
   const [catalog, setCatalog] = useState<JeeMainCatalog | null>(null);
   const [location, setLocation] = useState({ chapterId: "", year: "", index: 0 });
   const [page, setPage] = useState<QuestionPage | null>(null);
@@ -114,11 +59,24 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
 
   useEffect(() => {
     let active = true;
+    studentApi<StudyProfile[]>("profiles").then(rows => {
+      if (!active) return;
+      const choices = rows.filter(item => item.status === "active");
+      setProfiles(choices);
+      setProfileError("");
+      const preferred = initialProfileId || localStorage.getItem("study-profile");
+      setProfileId(choices.find(item => item.id === preferred)?.id || choices[0]?.id || "");
+    }).catch(error => { if (active) setProfileError(error.message); });
+    return () => { active = false; };
+  }, [initialProfileId, profileRetry]);
+
+  useEffect(() => {
+    let active = true;
     studentApi<JeeMainCatalog>("jee-main").then(data => {
       if (active) {
         setCatalog(data);
-        const first = data.chapters.find((chapter) => chapter.id === initialChapterId) ?? data.chapters[0];
-        setLocation(previous => previous.chapterId || !data.chapters.length
+        const first = data.chapters.find((chapter) => chapter.id === initialChapterId && chapter.available) ?? data.chapters.find(chapter => chapter.available);
+        setLocation(previous => previous.chapterId || !first
           ? previous : { chapterId: first.id, year: "", index: 0 });
       }
     }).catch(error => { if (active) setLoadError(error.message); });
@@ -131,7 +89,7 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
     const query = new URLSearchParams({ index: String(index) });
     if (year) query.set("year", year);
     studentApi<QuestionPage>(path + "/question?" + query).then(data => {
-      if (active) setPage(data);
+      if (active) { setPage(data); startedAt.current = performance.now(); }
     }).catch(error => { if (active) setLoadError(error.message); });
     return () => { active = false; };
   }, [chapterId, index, path, retry, year]);
@@ -140,6 +98,9 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
     setPage(null);
     setAnswer("");
     setResult(null);
+    setConfidence("");
+    pendingAnswer.current = null;
+    setAnswerLocked(false);
     setCheckError("");
     setLoadError("");
     setSaveMessage("");
@@ -167,14 +128,24 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
 
   async function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!page || checking || !answer.trim()) return;
+    if (!page || checking || !answer.trim() || !profileId || !confidence) return;
+    if (page.question.kind === "numeric" && !/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(answer.trim())) {
+      setCheckError("Enter a number, such as 12 or 0.5."); return;
+    }
     setChecking(true);
+    setAnswerLocked(true);
     setCheckError("");
     try {
-      setResult(await studentApi<Check>(path + "/check", "POST", {
-        question_id: page.question.id, answer: answer.trim(),
-      }));
+      pendingAnswer.current ??= {
+        question_id: page.question.id, answer: answer.trim(), profile_id: profileId,
+        confidence, attempt_id: crypto.randomUUID(),
+        response_time_ms: Math.min(604800000, Math.max(0, Math.round(performance.now() - startedAt.current))),
+      };
+      setResult(await studentApi<Check>(path + "/check", "POST", pendingAnswer.current));
     } catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        pendingAnswer.current = null; setAnswerLocked(false);
+      }
       setCheckError(error instanceof Error ? error.message : "Unable to check this answer.");
     } finally {
       setChecking(false);
@@ -185,10 +156,20 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
     <section className="jee-main-page" aria-labelledby="jee-main-title">
       <Link href={libraryHref}>Back to Library</Link>
       <h1 id="jee-main-title">JEE Main</h1>
-      <p>Practise previous-year questions from MARKS, one at a time.</p>
-      {catalog && <p>{catalog.total === null
-        ? `Question total unavailable across ${catalog.chapters.length} chapters`
-        : `${catalog.total.toLocaleString()} questions across ${catalog.chapters.length} chapters`}</p>}
+      <p>Now available: JEE Main organic and inorganic chemistry. Other subjects and physical chemistry are coming later.</p>
+      <label>Study profile<select aria-label="Study profile" value={profileId}
+        disabled={checking || Boolean(result) || answerLocked} onChange={event => {
+          setProfileId(event.target.value); localStorage.setItem("study-profile", event.target.value);
+          onProfileChange?.(event.target.value);
+        }}>
+        <option value="">Choose a study profile</option>
+        {profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+      </select></label>
+      {profileError && <div><p role="alert">{profileError}</p><button type="button" className="button secondary" onClick={() => setProfileRetry(value => value + 1)}>Retry study profiles</button></div>}
+      {!profileId && <p>Choose or <Link href="/profiles">create a study profile</Link> to save your answers and learning progress.</p>}
+      {catalog && <p>{catalog.available_total == null
+        ? `Question total unavailable across ${catalog.available_chapters ?? 0} available chapters`
+        : `${catalog.available_total.toLocaleString()} questions across ${catalog.available_chapters ?? 0} available chapters`}</p>}
       {loadError && <div>
         <p role="alert">{loadError}</p>
         <button className="button" type="button" onClick={() => { setLoadError(""); setRetry(retry + 1); }}>Try again</button>
@@ -205,15 +186,15 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
       </div>}
       {chapter && <div className="jee-filters">
         <label>Subject<select value={chapter.subject} disabled={checking} onChange={event => {
-          const next = catalog?.chapters.find(item => item.subject === event.target.value);
+          const next = catalog?.chapters.find(item => item.subject === event.target.value && item.available);
           if (next) move({ chapterId: next.id, year: "", index: 0 });
         }}>
-          {subjects.map(subject => <option key={subject}>{subject}</option>)}
+          {subjects.map(subject => <option key={subject} disabled={!catalog?.chapters.some(item => item.subject === subject && item.available)}>{subject}{catalog?.chapters.some(item => item.subject === subject && item.available) ? "" : " · Coming later"}</option>)}
         </select></label>
         <label>Chapter<select value={chapterId} disabled={checking} onChange={event =>
           move({ chapterId: event.target.value, year: "", index: 0 })}>
           {catalog?.chapters.filter(item => item.subject === chapter.subject).map(item =>
-            <option key={item.id} value={item.id}>{item.title}</option>)}
+            <option key={item.id} value={item.id} disabled={!item.available}>{item.title}{item.available ? "" : " · Coming later"}</option>)}
         </select></label>
         <label>Year<select value={year} disabled={checking} onChange={event =>
           move({ chapterId, year: event.target.value, index: 0 })}>
@@ -221,13 +202,16 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
           {chapter.years.map(value => <option key={value}>{value}</option>)}
         </select></label>
       </div>}
+      {catalog && !chapter && !loadError && <p>No chemistry chapters are available yet.</p>}
       {chapter && !page && !loadError && <p role="status">Loading question…</p>}
       {page && <article className="jee-question">
         <h2>Question {index + 1} of {page.total}</h2>
         <p>{page.question.paper}</p>
+        {page.question.difficulty && <p>Difficulty: {({1: "Easy", 3: "Standard", 5: "Hard"} as Record<number, string>)[page.question.difficulty] ?? page.question.difficulty}</p>}
+        {page.question.subtopic && <p>{page.question.subtopic}{page.question.annotation_status === "provisional" ? " · Suggested topic" : ""}</p>}
         <RichText text={page.question.prompt} />
         <form onSubmit={event => void check(event)}>
-          <fieldset disabled={checking || Boolean(result)}>
+          <fieldset disabled={checking || Boolean(result) || answerLocked}>
             <legend>{page.question.kind === "numeric" ? "Enter your answer" : "Choose one answer"}</legend>
             {page.question.kind === "numeric" ? (
               <input aria-label="Numerical answer" inputMode="decimal" autoComplete="off"
@@ -244,7 +228,12 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
               </div>
             ))}
           </fieldset>
-          {!result && <button type="submit" className="button primary" disabled={checking || !answer.trim()}>
+          {!result && <label>How confident are you?<select aria-label="Answer confidence" value={confidence}
+            disabled={checking || answerLocked} onChange={event => setConfidence(event.target.value)}>
+            <option value="">Choose confidence</option><option value="sure">Sure</option>
+            <option value="not_sure">Not sure</option><option value="guessing">Guessing</option>
+          </select></label>}
+          {!result && <button type="submit" className="button primary" disabled={checking || !answer.trim() || !profileId || !confidence}>
             {checking ? "Checking…" : "Check answer"}
           </button>}
           {checkError && <p role="alert">{checkError}</p>}
@@ -252,6 +241,7 @@ export default function JeeMain({ initialChapterId, libraryHref = "/library" }: 
         {result && <div role="status">
           <p><strong>{result.correct ? "Correct" : "Incorrect"}</strong> · Answer: {result.answer}</p>
           {result.solution && <RichText text={result.solution} />}
+          <p>Saved to {profiles.find(profile => profile.id === result.study_profile_id)?.name || "your study profile"}. <Link href={"/history/" + result.attempt_id}>View in History</Link></p>
         </div>}
         <div className="paging-actions" role="group" aria-label="Question navigation">
           <button type="button" className="button secondary" data-paging-icon="previous" aria-label="Previous question"

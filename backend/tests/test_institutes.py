@@ -413,7 +413,7 @@ def test_populated_institute_migration_refuses_destructive_downgrade(client):
     cfg = Config("backend/alembic.ini")
     cfg.attributes["database_url"] = client.app.state.settings.database_url
     if client.app.state.engine.dialect.name == "sqlite":
-        command.stamp(cfg, "head")
+        command.stamp(cfg, "20261029_03")
     with pytest.raises(RuntimeError, match="Institute data"):
         command.downgrade(cfg, "20261029_02")
     assert len(client.get(S).json()) == 1

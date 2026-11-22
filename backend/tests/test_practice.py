@@ -267,7 +267,7 @@ def test_practice_data_prevents_downgrade_and_save_conflict_is_safe(client):
     config = Config("backend/alembic.ini")
     config.attributes["database_url"] = client.app.state.settings.database_url
     if client.app.state.engine.dialect.name == "sqlite":
-        command.stamp(config, "head")
+        command.stamp(config, "20261029_02")
     with pytest.raises(RuntimeError, match="Practice data exists"):
         command.downgrade(config, "20261029_01")
     # SQLite may already have applied unrelated downgrade DDL when the guard fires.

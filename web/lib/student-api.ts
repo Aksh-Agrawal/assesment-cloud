@@ -45,6 +45,7 @@ export type Pack = {
   can_edit?: boolean;
   pi_compatible?: boolean;
   published_at?: string;
+  available?: boolean;
   set_id: string;
   version: number;
   title: string;

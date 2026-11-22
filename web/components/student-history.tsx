@@ -1,5 +1,6 @@
 "use client";
 import Image from "next/image";
+import RichText from "@/components/jee-rich-text";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -81,7 +82,7 @@ export default function StudentHistory({ route }: { route: string[] }) {
   );
   if (attemptId) return <section className="practice-result">
     <h1>Attempt Result</h1>{error && <p role="alert">{error}</p>}{busy && <p>Loading result...</p>}
-    {detail && <><h2>{detail.title}</h2><p>{detail.study_profile_name || "Study profile name unavailable"} · {detail.content_origin === "student_created" ? "Student-created content" : "Published content"}</p><p>{detail.institute_assignment_id ? "Institute Assignment / " + detail.institute_name + " / " + detail.assignment_title : "Personal Practice"}</p>
+    {detail && <><h2>{detail.title}</h2><p>{detail.study_profile_name || "Study profile name unavailable"} · {detail.content_origin === "student_created" ? "Student-created content" : detail.content_origin === "jee_archive" ? "JEE question bank" : "Published content"}</p><p>{detail.institute_assignment_id ? "Institute Assignment / " + detail.institute_name + " / " + detail.assignment_title : "Personal Practice"}</p>
       <p>{detail.source === "web" ? "Web" : "Raspberry Pi"} · {new Date(detail.completed_at).toLocaleString()}</p>
       <dl className="result-grid">
         <div><dt>Score</dt><dd>{detail.result.score}</dd></div>
@@ -107,14 +108,14 @@ export default function StudentHistory({ route }: { route: string[] }) {
         <Link href={"/analytics/" + detail.study_profile_id}>View Analytics</Link></div>
       {(review !== "none" || addressedQuestion) && <section aria-label="Answer review"><h2>{addressedQuestion ? "Question review" : review === "confident" ? "Confident mistakes" : review === "wrong" ? "Review Wrong" : "Review All"}</h2>
         {reviewed?.map((q, i) => <article key={q.question_id} className="student-link">
-          <h3 className="practice-question">{i + 1}. {q.question_text || "Question text unavailable for this retained device result."}</h3>
+          {detail.rich_text && q.question_text ? <><h3>Question {i + 1}</h3><RichText text={q.question_text} /></> : <h3 className="practice-question">{i + 1}. {q.question_text || "Question text unavailable for this retained device result."}</h3>}
           {q.figure_url && <Image src={q.figure_url} alt="Figures and notation for this question"
             width={720} height={480} unoptimized className="question-figure" />}
-          {q.options.map(option => <p key={option.key}>{option.key}. {option.text}</p>)}
+          {q.options.map(option => <div key={option.key}>{option.key}. {detail.rich_text ? <RichText text={option.text} /> : option.text}</div>)}
           <p>Selected answer: {q.selected_key || "Skipped"}</p><p>Correct answer: {q.correct_key || "Not available"}</p>
           <p>Confidence: {q.confidence?.replace("_", " ") || "No answer"}</p>
           <p>{q.is_correct === true ? "Correct" : q.is_correct === false ? "Wrong" : "Skipped"}</p>
-          {q.marked_review && <p>Marked for review</p>}{q.explanation && <p>Explanation: {q.explanation}</p>}
+          {q.marked_review && <p>Marked for review</p>}{q.explanation && (detail.rich_text ? <div><p>Explanation:</p><RichText text={q.explanation} /></div> : <p>Explanation: {q.explanation}</p>)}
           {q.solution_figure_url && <Image src={q.solution_figure_url} alt="Figures and notation for the solution"
             width={720} height={480} unoptimized className="question-figure" />}
         </article>)}

@@ -4,6 +4,7 @@ export type AnswerState = {
 };
 export type Progress = { current_index: number; phase: "question" | "confidence" | "submit_confirm"; responses: AnswerState[] };
 export type Practice = {
+  rich_text?: boolean;
   attempt_id: string; study_profile_id: string; status: string; revision: number;
   set_id: string; version: number; title: string; subject: string; chapter: string;
   question_order: string[]; progress: Progress;
@@ -17,6 +18,7 @@ export type Result = {
   confidence: Record<string, { total: number; correct: number; wrong: number }>;
 };
 export type HistoryAttempt = {
+  rich_text?: boolean;
   content_origin?: string; study_profile_name?: string;
   assignment_title?: string; institute_name?: string; institute_assignment_id?: string | null; context?: "personal" | "institute";
   attempt_id: string; study_profile_id: string; source: "web" | "device"; title: string;

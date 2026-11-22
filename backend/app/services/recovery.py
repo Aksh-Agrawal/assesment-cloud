@@ -1,6 +1,7 @@
 """Derive Verified Recovery and its delayed checks from completed profile evidence."""
 
 import json
+import re
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -20,6 +21,14 @@ from backend.app.db.models import (
     QuestionSet,
     RecoveryDismissal,
 )
+from backend.app.services.jee_learning import (
+    ARCHIVE_PREFIX,
+    annotations,
+    archive_rows,
+    archive_snapshot,
+    enrich_snapshot,
+)
+from backend.app.services.jee_scope import EXCLUDED_QUESTION_IDS, chapter_branch
 from backend.app.services.library import latest_packs
 from backend.app.services.pairing import _aware
 from backend.app.services.practice import fingerprint, owned_attempt_query, questions
@@ -51,7 +60,9 @@ def concept_key(metadata, question):
 
 def question_keys(metadata, question):
     return (
-        ("id", metadata["id"], question["id"]),
+        (("jee-id", question["id"]) if metadata["subject"].casefold().startswith("jee main ")
+         and re.fullmatch(r"[a-f0-9]{24}", question["id"])
+         else ("id", metadata["id"], question["id"])) ,
         ("text", normalized(question["question_text"])),
     )
 
@@ -109,6 +120,7 @@ class Signals:
         )
 
 
+
 @dataclass
 class Concept:
     subject: str
@@ -125,7 +137,7 @@ class Concept:
     last_check_at: datetime | None = None
     last_check_passed: bool | None = None
     draft_id: UUID | None = None
-    candidate: tuple[int, str] | None = None
+    candidate: tuple[int | str, str] | None = None
     candidate_count: int = 0
     failures: int = 0
     dismissed_at: datetime | None = None
@@ -307,7 +319,7 @@ def recovery_evidence(session, account, profile, policy=RecoveryPolicy()):
     return concepts, seen, pending
 
 
-def recovery_concepts(session, account, profile, now, policy=RecoveryPolicy()):
+def recovery_concepts(session, account, profile, now, policy=RecoveryPolicy(), *, storage=None):
     concepts, seen, pending = recovery_evidence(session, account, profile, policy)
     dismissals = {row.recommendation_id: row.dismissed_at for row in session.scalars(
         select(RecoveryDismissal).where(RecoveryDismissal.study_profile_id == profile.id)
@@ -330,7 +342,7 @@ def recovery_concepts(session, account, profile, now, policy=RecoveryPolicy()):
         if not draft and not concept.dismissed_at and now >= due_at:
             due[key] = concept
     if due and profile.status == "active":
-        find_candidates(session, due, seen, account, profile)
+        find_candidates(session, due, seen, account, profile, storage=storage)
     return concepts
 
 
@@ -347,6 +359,8 @@ def mix_recovery_questions(session, account, profile, snapshot, eligible, attemp
     metadata = snapshot["set"]
     candidates = defaultdict(list)
     for question in eligible:
+        if question["id"] in EXCLUDED_QUESTION_IDS:
+            continue
         key = concept_key(metadata, question)
         if key in queued and not seen.intersection(question_keys(metadata, question)):
             candidates[key].append(question)
@@ -474,7 +488,7 @@ def apply_attempt(concepts, signals, attempt, snapshot, fresh, started, policy):
         concepts[key] = concept
 
 
-def find_candidates(session, due, seen, account, profile):
+def find_candidates(session, due, seen, account, profile, *, storage=None):
     # New checks may use only currently authorized, selected Library content.
     selections = select(LibrarySelection.set_id).where(
         LibrarySelection.student_account_id == account.id,
@@ -492,10 +506,12 @@ def find_candidates(session, due, seen, account, profile):
     )
     ranks = {}
     candidate_keys = defaultdict(set)
+    mapping = annotations(storage) if storage is not None else {}
     for pack, data in packs:
-        snapshot = json.loads(data)
+        snapshot = enrich_snapshot(json.loads(data), mapping)
         for question in questions(snapshot):
-            if not question.get("correct_key") or "options" not in question:
+            if (not question.get("correct_key") or "options" not in question
+                    or question["id"] in EXCLUDED_QUESTION_IDS):
                 continue
             key = concept_key(snapshot["set"], question)
             if key not in due:
@@ -512,10 +528,40 @@ def find_candidates(session, due, seen, account, profile):
                 concept.candidate = (pack.id, question["id"])
                 ranks[key] = rank
 
+    if storage is not None:
+        try:
+            archive = json.loads(storage.get("jee-main-index.json"))
+        except FileNotFoundError:
+            archive = {"chapters": []}
+        for chapter in archive.get("chapters", []):
+            if not chapter_branch(chapter) or not any(
+                concept.chapter == chapter["title"] and concept.subject == "JEE Main " + chapter["subject"]
+                for concept in due.values()
+            ):
+                continue
+            _, rows = archive_rows(storage, chapter["id"])
+            for row in rows:
+                snapshot = archive_snapshot(chapter, row, mapping)
+                question = snapshot["questions"][0]
+                key = concept_key(snapshot["set"], question)
+                if key not in due:
+                    continue
+                keys = question_keys(snapshot["set"], question)
+                if seen.intersection(keys):
+                    continue
+                concept = due[key]
+                if not candidate_keys[key].intersection(keys):
+                    candidate_keys[key].update(keys)
+                    concept.candidate_count += 1
+                rank = abs(question["difficulty"] - concept.difficulty)
+                if key not in ranks or rank < ranks[key]:
+                    concept.candidate = (ARCHIVE_PREFIX + chapter["id"], question["id"])
+                    ranks[key] = rank
 
 
-def recovery_analytics_view(session, account, profile, now, *, link_id=None):
-    concepts = recovery_concepts(session, account, profile, now)
+
+def recovery_analytics_view(session, account, profile, now, *, link_id=None, storage=None):
+    concepts = recovery_concepts(session, account, profile, now, storage=storage)
     if link_id is None:
         link_id = session.scalar(select(ProfileDeviceLink.id).where(
             ProfileDeviceLink.study_profile_id == profile.id,
@@ -542,10 +588,10 @@ def recovery_analytics_view(session, account, profile, now, *, link_id=None):
                   "pi_pack_id": pack if pack in deliveries else None}
         recovery_view = concept.view(key, now, active)
         recovery.append({**recovery_view, **(fields if not concept.verified_attempt_id else {}),
-                         "can_send_to_pi": link_id is not None and recovery_view["can_start"]})
+                         "can_send_to_pi": link_id is not None and bool(concept.candidate and isinstance(concept.candidate[0], int)) and recovery_view["can_start"]})
         view = concept.retention_view(key, now, active)
         if view:
             retention.append({**view, **(fields if view["stage"] else {}),
-                              "can_send_to_pi": link_id is not None and view["can_start"]})
+                              "can_send_to_pi": link_id is not None and bool(concept.candidate and isinstance(concept.candidate[0], int)) and view["can_start"]})
     return {"schema_version": 1, "study_profile_id": profile.id,
             "recovery": recovery, "retention": retention}

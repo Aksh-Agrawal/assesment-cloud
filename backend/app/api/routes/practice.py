@@ -275,7 +275,7 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
         raise HTTPException(409, "Practice identity unavailable")
 
     now = request.app.state.clock()
-    concept = recovery_concepts(session, account, profile, now).get(concept_id)
+    concept = recovery_concepts(session, account, profile, now, storage=request.app.state.storage).get(concept_id)
     if concept is None:
         raise HTTPException(404, "Recovery concept not found.")
     if concept.check_stage(concept_id) != body.stage or concept.dismissed_at:
@@ -286,8 +286,17 @@ def start_recovery(profile_id: UUID, concept_id: str, body: StartRecovery, reque
         raise HTTPException(409, "This recovery check is no longer available. Refresh and try again.")
 
     pack_id, question_id = concept.candidate
-    pack = session.get(QuestionPack, pack_id)
-    snapshot = read_practice_pack(request.app.state.storage, pack)
+    from backend.app.services.jee_learning import (
+        ARCHIVE_PREFIX,
+        archive_question,
+        pinned_archive_pack,
+    )
+    if isinstance(pack_id, str) and pack_id.startswith(ARCHIVE_PREFIX):
+        snapshot = archive_question(request.app.state.storage, pack_id.removeprefix(ARCHIVE_PREFIX), question_id)
+        pack = pinned_archive_pack(session, request.app.state.storage, snapshot, now)
+    else:
+        pack = session.get(QuestionPack, pack_id)
+        snapshot = read_practice_pack(request.app.state.storage, pack)
     question = next((q for q in snapshot["questions"] if q["id"] == question_id), None)
     if question is None:
         raise HTTPException(503, "Recovery question temporarily unavailable.")
@@ -530,7 +539,7 @@ def history(
 
 @router.get("/profiles/{profile_id}/analytics/knowledge")
 def knowledge(
-    profile_id: UUID, session: DB, account: Student,
+    profile_id: UUID, session: DB, account: Student, request: Request = None,
     window: int = Query(default=20, ge=5, le=20),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=12, ge=1, le=50),
@@ -553,7 +562,7 @@ def knowledge(
         return concept_projection(session, account, profile_id, window, offset, limit, datetime.now(UTC),
                                   namespace=namespace, subject=subject, chapter=chapter, concept_id=concept_id)
     if view == "map":
-        return knowledge_map(session, account, profile_id, window, offset, limit,
+        return knowledge_map(session, account, profile_id, window, offset, limit, storage=request.app.state.storage if request else None,
                              subject=subject, chapter=chapter, sort=sort, quadrant=quadrant, topic_id=topic_id)
     return knowledge_view(session, account, profile_id, window, offset, limit)
 

@@ -20,6 +20,8 @@ from backend.app.db.models import (
     QuestionSet,
     StudyProfile,
 )
+from backend.app.services.jee_learning import annotations, enrich_snapshot
+from backend.app.services.jee_scope import EXCLUDED_QUESTION_IDS
 from backend.app.services.pairing import _aware
 from shared.models import Confidence, Response
 from shared.scoring import score_attempt
@@ -63,7 +65,15 @@ def read_practice_pack(storage, pack):
         raise HTTPException(503, "Practice content temporarily unavailable") from None
     if validated.sha256 != pack.sha256 or len(data) != pack.size_bytes:
         raise HTTPException(503, "Practice content temporarily unavailable")
-    return json.loads(data)
+    snapshot = json.loads(data)
+    available = [question for question in snapshot["questions"]
+                 if question["id"] not in EXCLUDED_QUESTION_IDS]
+    if not available:
+        raise HTTPException(409, "No questions remain available in this practice pack.")
+    if len(available) != len(snapshot["questions"]):
+        snapshot["questions"] = [dict(question, position=index)
+                                 for index, question in enumerate(available, 1)]
+    return enrich_snapshot(snapshot, annotations(storage))
 
 
 def question_figure_key(question, field="media_ref"):
@@ -85,6 +95,7 @@ def practice_view(row):
         "attempt_id": row.id,
         "study_profile_id": row.study_profile_id,
         "source": "web",
+        "rich_text": bool(row.content_snapshot.get("jee_archive")),
         "institute_assignment_id": row.institute_assignment_id,
         "status": row.status,
         "revision": row.revision,
@@ -117,6 +128,8 @@ def score_practice(row):
     snapshot.pop("recovery_stage", None)
     snapshot.pop("automatic_recovery", None)
     snapshot.pop("practice_configuration", None)
+    snapshot.pop("jee_archive", None)
+    snapshot.pop("jee_labels", None)
     validated = validate_pack_bytes(json.dumps(snapshot).encode()).question_set
     by_id = {q.id: q for q in validated.questions}
     answers = [
@@ -347,7 +360,9 @@ def history_view(session, attempt, *, detail=False, context=None):
         "attempt_id": attempt.device_attempt_id,
         "study_profile_id": attempt.study_profile_id,
         "source": attempt.source,
-        "content_origin": "student_created" if content_owner and content_owner.owner_account_id is not None else "published",
+        "rich_text": bool(snapshot and snapshot.get("jee_archive")),
+        "content_origin": "jee_archive" if snapshot and snapshot.get("jee_archive") else
+        "student_created" if content_owner and content_owner.owner_account_id is not None else "published",
         "study_profile_name": profile.name,
         "institute_assignment_id": attempt.institute_assignment_id,
         "context": "institute" if attempt.institute_assignment_id else "personal",

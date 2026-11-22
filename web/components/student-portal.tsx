@@ -761,7 +761,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
                     />
                   )}
 
-                  {section === "jee-main" && <JeeMain initialChapterId={route[1]} libraryHref={studentPath("library")} />}
+                  {section === "jee-main" && <JeeMain initialChapterId={route[1]} initialProfileId={navigationProfile} onProfileChange={handleProfileSelect} libraryHref={studentPath("library")} />}
 
                   {section === "practice" && (
                     <StudentLibrary

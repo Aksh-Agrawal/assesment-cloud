@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import chemistryScope from "../../schemas/jee-release-scope.json";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import StudentUploads from "@/components/student-uploads";
@@ -28,6 +29,10 @@ function folderLabel(value: string | null, subject = false) {
 function QuestionSetCard({ pack, selection, primary, children, onDetails }: {
   pack: Pack; selection?: Selection; primary: ReactNode; children?: ReactNode; onDetails: () => void;
 }) {
+  if (pack.available === false && pack.origin !== "student") return <article className="content-card content-unavailable">
+    <h2>{pack.title}</h2><p>{pack.display_subject || pack.subject} · {pack.chapter}</p>
+    <button type="button" className="button secondary" disabled>Coming later</button>
+  </article>;
   return <article className="content-card">
     <div className="card-badges">
       <span className="badge badge-meta">{pack.source || "Question bank"}</span>
@@ -187,6 +192,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
     }, "", false);
   }
   function primary(pack: Pack) {
+    if (pack.available === false && pack.origin !== "student") return <button type="button" className="button secondary" disabled>Coming later</button>;
     if (pack.availability === "unavailable") return null;
     return pack.selection_id
       ? <Link className="button primary" href={"/practice/" + profileId}>Open Practice</Link>
@@ -213,6 +219,10 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
 
   return <section className="student-library-page" aria-label={personal ? "Practice & Downloads" : "Library"}>
     <h1>{personal ? "Practice" : "Library"}</h1>
+    {!personal && view === "explore" && <section className="library-archive">
+      <h2>JEE Main chemistry</h2><p>Available now: organic and inorganic chemistry. Other subjects are coming later.</p>
+      <Link className="button primary" href="/jee-main">JEE Main question bank</Link>
+    </section>}
     <p className="section-subtitle">{personal ? "Find your practice packs by subject and chapter, or continue a recent session." : "Browse subjects, open a chapter, and choose a practice pack."}</p>
     <nav aria-label="Library sections" className="library-tabs-nav">
       {personal ? <Link className="tab-chip" href={"/library/" + profileId}>Explore</Link> : <>
@@ -259,6 +269,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
       {loading ? <div className={atPacks ? "student-profiles" : "library-folder-grid"} role="status" aria-label="Loading question sets">{[0, 1, 2].map(i => <div className="content-card library-skeleton" key={i}>Loading question set…</div>)}</div> : <>
         {!(atPacks ? rows.length : folders.size) && !error && !facetError && <div className="empty-state"><p>{personal ? allRows.length ? "No practice packs in this folder." : "No available packs in Practice yet." : "No question sets match this view."}</p>{personal && allRows.length ? <button type="button" className="button primary" onClick={() => openFolder(rootFolder)}>Browse subjects</button> : personal ? <Link className="button primary" href={"/library/" + profileId}>Explore question banks</Link> : <button type="button" className="button secondary" onClick={resetFolders}>Clear filters</button>}</div>}
         {!atPacks && <div className="library-folder-grid">{folderEntries.map(([name, group]) => <button type="button" className="library-folder-card" key={name} aria-label={`Open ${folderLabel(name, folder.subject === null)} folder`}
+          disabled={!personal && view === "explore" && (folder.subject === null ? name !== "Chemistry" : !Object.hasOwn(chemistryScope, name))}
           onClick={() => openFolder(folder.subject === null ? { subject: name, chapter: null } : { subject: folder.subject, chapter: name })}>
           <svg aria-hidden="true" width="32" height="28" viewBox="0 0 32 28" fill="none"><path d="M3 5a2 2 0 0 1 2-2h7l3 4h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" fill="currentColor" opacity=".12"/><path d="M3 9V5a2 2 0 0 1 2-2h7l3 4h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Z" stroke="currentColor" strokeWidth="1.5"/></svg>
           <span className="library-folder-name">{folderLabel(name, folder.subject === null)}</span>

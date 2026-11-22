@@ -13,6 +13,7 @@ from backend.app.db.models import (
     QuestionSet,
     StudentLibraryPublication,
 )
+from backend.app.services.jee_scope import chapter_branch
 from backend.app.services.pairing import _aware
 
 JEE_MAIN_INDEX_KEY = "jee-main-index.json"
@@ -103,6 +104,7 @@ def latest(session, set_id, account_id=None):
 
 def pack_view(row):
     return {
+        "available": row.set_id.startswith("jee-main-") and bool(chapter_branch({"subject": row.subject, "title": row.chapter})),
         "set_id": row.set_id,
         "version": row.version,
         "title": row.title,
@@ -170,8 +172,12 @@ def selection_views(session, rows):
     from backend.app.db.models import Device, ProfileDeviceLink
 
     set_ids = {r.set_id for r in rows}
-    available = {p.set_id: p for p in session.scalars(
-        latest_packs(rows[0].student_account_id).where(QuestionPack.set_id.in_(set_ids)))}
+    packs_with_owners = list(session.execute(
+        latest_packs(rows[0].student_account_id).where(QuestionPack.set_id.in_(set_ids))
+        .join(QuestionSet, QuestionSet.set_id == QuestionPack.set_id)
+        .add_columns(QuestionSet.owner_account_id)))
+    available = {p.set_id: p for p, _owner in packs_with_owners}
+    private_sets = {p.set_id for p, owner in packs_with_owners if owner is not None}
     missing = set_ids - available.keys()
     fallback = {}
     if missing:
@@ -187,7 +193,7 @@ def selection_views(session, rows):
         .where(ProfileContentDelivery.selection_id.in_([r.id for r in rows]))):
         recipients.setdefault(delivery.selection_id, []).append((delivery, link))
         devices[link.device_id] = device
-    return [selection_view(session, row, cache=(available, fallback, recipients, devices)) for row in rows]
+    return [selection_view(session, row, cache=(available, fallback, recipients, devices, private_sets)) for row in rows]
 
 
 def selection_view(session, row, *, cache=None):
@@ -197,6 +203,8 @@ def selection_view(session, row, *, cache=None):
         pack = cache[1].get(row.set_id)
     elif pack is None:
         pack = session.scalar(select(QuestionPack).where(QuestionPack.set_id == row.set_id).order_by(QuestionPack.version.desc()).limit(1))
+    private = row.set_id in cache[4] if cache else bool(
+        session.scalar(select(QuestionSet.owner_account_id).where(QuestionSet.set_id == row.set_id)))
     deliveries = []
     from backend.app.db.models import Device, ProfileDeviceLink
 
@@ -247,7 +255,8 @@ def selection_view(session, row, *, cache=None):
         "status": row.status,
         "updated_at": _aware(row.updated_at),
         "version_policy": row.version_policy,
-        "pack": {**pack_view(pack), "availability": "available" if available else "unavailable",
+        "pack": {**pack_view(pack), "origin": "student" if private else "official",
+                 "available": private or pack_view(pack)["available"], "availability": "available" if available else "unavailable",
                  "web_practice": "available" if available else "unavailable"} if pack else None,
         "deliveries": deliveries,
     }

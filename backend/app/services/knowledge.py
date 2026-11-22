@@ -16,6 +16,8 @@ from backend.app.db.models import (
     QuestionSet,
 )
 from backend.app.services.concepts import CALCULATION_VERSION, mapped_questions
+from backend.app.services.jee_learning import annotations, enrich_snapshot
+from backend.app.services.jee_scope import EXCLUDED_QUESTION_IDS
 from backend.app.services.library import latest_packs
 from backend.app.services.pairing import _aware
 from backend.app.services.practice import fingerprint, owned_attempt_query, question_metadata
@@ -153,7 +155,7 @@ def knowledge_view(session, account, profile_id, window, offset, limit):
             "next_offset": offset + limit if len(topics) > offset + limit else None}
 
 
-def selected_topics(session, account, profile_id):
+def selected_topics(session, account, profile_id, *, storage=None):
     selections = select(LibrarySelection.set_id).where(
         LibrarySelection.student_account_id == account.id,
         LibrarySelection.study_profile_id == profile_id,
@@ -165,10 +167,11 @@ def selected_topics(session, account, profile_id):
         .join(ContentVersion, ContentVersion.pack_id == QuestionPack.id)
         .where(QuestionPack.set_id.in_(selections)).order_by(QuestionPack.set_id)
     )
+    mapping = annotations(storage) if storage is not None else {}
     catalog = query.subquery()
     indexed = set()
-    for version_id, subject, chapter, topic, count, expected in session.execute(
-        select(catalog.c.id, catalog.c.subject, catalog.c.chapter, QuestionMetadata.topic,
+    for version_id, subject, chapter, topic, question_id, count, expected in session.execute(
+        select(catalog.c.id, catalog.c.subject, catalog.c.chapter, QuestionMetadata.topic, QuestionMetadata.question_id,
                func.count().over(partition_by=catalog.c.id), catalog.c.question_count)
         .join(QuestionMetadata, QuestionMetadata.content_version_id == catalog.c.id)
         .where(QuestionMetadata.source_sha256 == catalog.c.sha256,
@@ -176,6 +179,10 @@ def selected_topics(session, account, profile_id):
     ):
         if count == expected:
             indexed.add(version_id)
+            if question_id in EXCLUDED_QUESTION_IDS:
+                continue
+            if subject.casefold().startswith("jee main ") and question_id in mapping:
+                topic = mapping[question_id].get("subtopic") or topic
             if topic:
                 yield {"subject": subject, "chapter": chapter, "topic": topic}
     # Compatibility for unindexed legacy content. Reconciliation removes this
@@ -186,15 +193,15 @@ def selected_topics(session, account, profile_id):
         ContentVersion.id.in_(select(catalog.c.id)), ContentVersion.id.not_in(indexed),
     ).execution_options(yield_per=32)
     for data in session.scalars(fallback):
-        snapshot = json.loads(data)
+        snapshot = enrich_snapshot(json.loads(data), mapping)
         metadata = snapshot["set"]
         for question in snapshot["questions"]:
-            if question.get("topic"):
+            if question.get("topic") and question["id"] not in EXCLUDED_QUESTION_IDS:
                 yield {"subject": metadata["subject"], "chapter": metadata["chapter"], "topic": question["topic"]}
 
 
 def knowledge_map(session, account, profile_id, window, offset, limit, *,
-                  subject=None, chapter=None, sort="weakest", quadrant=None, topic_id=None):
+                  subject=None, chapter=None, sort="weakest", quadrant=None, topic_id=None, storage=None):
     rows, attempts = recent_evidence(session, account, profile_id, window)
     rows = list(unique_evidence(rows))
     if topic_id:
@@ -224,7 +231,7 @@ def knowledge_map(session, account, profile_id, window, offset, limit, *,
     overall = Breakdown()
     for row in rows:
         overall.add(row)
-    topics = topic_breakdowns(rows, selected_topics(session, account, profile_id))
+    topics = topic_breakdowns(rows, selected_topics(session, account, profile_id, storage=storage))
     facets = {}
     visible = []
     for (subject_key, chapter_key, topic_key), values in topics.items():

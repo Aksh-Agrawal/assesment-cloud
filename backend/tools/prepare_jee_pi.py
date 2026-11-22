@@ -21,6 +21,8 @@ from urllib.parse import urlsplit
 import httpx
 from PIL import Image, ImageDraw, ImageOps
 
+from backend.app.services.jee_learning import labels
+from backend.app.services.jee_scope import ANNOTATIONS_KEY, EXCLUDED_QUESTION_IDS
 from shared.validator import PackValidationError, validate_pack_bytes
 
 MIN_JEE_YEAR = 2018
@@ -237,10 +239,10 @@ def balanced_batches(rows, max_pack_size):
 
 
 def pack_groups(chapter, rows, topic_map, *, max_pack_size, chapter_practice=False):
-    """Keep small chapters whole; group large chapters by verified concepts.
+    """Keep small chapters whole; group large chapters by supplied concept labels.
 
-    Concept names must come from source metadata or a reviewer-maintained map.
-    Avoid inventing topics based on question text.
+    Reviewed maps override source subtopic annotations. Provisional annotation
+    status remains in the source sidecar; this function does not infer labels.
     """
     if chapter_practice or max_pack_size < len(rows) <= TOPIC_SPLIT_THRESHOLD:
         return [(f"Practice Set {index:02d}", batch) for index, batch in
@@ -251,7 +253,7 @@ def pack_groups(chapter, rows, topic_map, *, max_pack_size, chapter_practice=Fal
     topics = {}
     missing = []
     for row in rows:
-        topic = topic_map.get(row["id"]) or row.get("topic") or row.get("concept")
+        topic = topic_map.get(row["id"]) or row.get("subtopic") or row.get("topic") or row.get("concept")
         if (not isinstance(topic, str) or not topic.strip()
                 or topic.strip().casefold() == chapter["title"].strip().casefold()):
             missing.append(row["id"])
@@ -289,6 +291,8 @@ def prepare(source, cache, output, *, only=None, version=1, topic_map=None,
     topic_map = topic_map or {}
     index_bytes = (source / "jee-main-index.json").read_bytes()
     manifest = json.loads(index_bytes)
+    annotations_path = source / ANNOTATIONS_KEY
+    annotation_map = json.loads(annotations_path.read_bytes()).get("questions", {}) if annotations_path.exists() else {}
     chapter_ids = [chapter["id"] for chapter in manifest["chapters"]]
     if not chapter_ids or len(set(chapter_ids)) != len(chapter_ids):
         raise ValueError("Archive index is empty or contains duplicate chapter identifiers")
@@ -312,6 +316,16 @@ def prepare(source, cache, output, *, only=None, version=1, topic_map=None,
         source_rows = json.loads((source / f"jee-main-{chapter['id']}.json").read_bytes())
         if not isinstance(source_rows, list):
             raise ValueError(f"Invalid archive chapter: {chapter['id']}")
+        source_rows = [row for row in source_rows
+                       if not isinstance(row, dict) or row.get("id") not in EXCLUDED_QUESTION_IDS]
+        labelled_rows = []
+        for row in source_rows:
+            if isinstance(row, dict) and row.get("id") in annotation_map:
+                tag = labels(row, chapter, annotation_map[row["id"]])
+                row = {**row, "subtopic": tag["topic"], "difficulty": tag["difficulty"],
+                       "annotation_status": tag["status"]}
+            labelled_rows.append(row)
+        source_rows = labelled_rows
         archive.append((chapter, source_rows))
         seen.update(row["id"] for row in source_rows if isinstance(row, dict)
                     and isinstance(row.get("id"), str)
@@ -479,12 +493,15 @@ def prepare_question(row, chapter, topic_map, cache, output):
     else:
         raise ValueError("unsupported_question_kind")
     explanation = text_content(row["solution"], solution_figures)
-    original_topic = topic_map.get(row["id"]) or row.get("topic") or row.get("concept")
+    original_topic = topic_map.get(row["id"]) or row.get("subtopic") or row.get("topic") or row.get("concept")
+    difficulty = row.get("difficulty", 3)
+    if type(difficulty) is not int or not 1 <= difficulty <= 5:
+        raise ValueError("invalid_difficulty")
     item = {
         "id": row["id"], "position": 1,
         "topic": original_topic.strip() if isinstance(original_topic, str)
         and original_topic.strip() else chapter["title"],
-        "difficulty": 3, "question_text": f"{row['paper']}\n{prompt}",
+        "difficulty": difficulty, "question_text": f"{row['paper']}\n{prompt}",
         "options": options, "correct_key": correct_key,
         "media_ref": montage(figures, cache, output, missing),
     }
