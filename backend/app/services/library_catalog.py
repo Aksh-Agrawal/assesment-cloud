@@ -50,11 +50,11 @@ def catalog_query(account_id, profile_id=None, *, exam=None, subject=None, chapt
     query = latest_packs(account_id).join(QuestionSet, QuestionSet.set_id == QuestionPack.set_id)
     if exam:
         query = query.where(exam_field == exam)
-    if subject:
+    if subject is not None:
         # Preserve clients filtering on the original subject as well.
         query = query.where(or_(subject_field == subject, QuestionPack.subject == subject))
-    if chapter:
-        query = query.where(QuestionPack.chapter == chapter)
+    if chapter is not None:
+        query = query.where(func.coalesce(QuestionPack.chapter, "") == chapter)
     if search:
         query = query.where(or_(*(field.icontains(search, autoescape=True) for field in (
             QuestionPack.title, QuestionPack.subject, QuestionPack.chapter))))

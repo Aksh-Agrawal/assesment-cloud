@@ -106,8 +106,12 @@ def browse(
 @router.get("/api/v1/student/library/facets")
 def catalog_facets(
     session: DB, account: Student,
+    profile_id: UUID | None = None,
     exam: Literal["JEE Main", "IAT", "Other"] | None = None,
     subject: str | None = Query(default=None, max_length=200),
+    search: str = Query(default="", max_length=200),
+    selected: bool | None = None, saved: bool | None = None,
+    source: Literal["My upload", "Sample", "Published question bank"] | None = None,
     collection: bool = False,
     offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100),
 ):
@@ -115,12 +119,17 @@ def catalog_facets(
 
     from backend.app.services.library_catalog import catalog_query, taxonomy
 
-    e, s, source = taxonomy()
-    query = catalog_query(account.id, exam=exam, subject=subject, collection=collection)
+    if profile_id is not None:
+        owned(session, account, profile_id)
+    elif selected is not None:
+        raise HTTPException(422, "Choose a study profile to filter selections")
+    e, s, source_field = taxonomy()
+    query = catalog_query(account.id, profile_id, exam=exam, subject=subject, search=search,
+                          selected=selected, saved=saved, source=source, collection=collection)
     query = query.with_only_columns(e.label("exam"), s.label("subject"), QuestionPack.chapter,
-        source.label("source"), func.count().label("sets"), func.sum(QuestionPack.question_count).label("questions"))
-    rows = session.execute(query.group_by(e, s, QuestionPack.chapter, source)
-        .order_by(e, s, QuestionPack.chapter, source).offset(offset).limit(limit + 1)).mappings().all()
+        source_field.label("source"), func.count().label("sets"), func.sum(QuestionPack.question_count).label("questions"))
+    rows = session.execute(query.group_by(e, s, QuestionPack.chapter, source_field)
+        .order_by(e, s, QuestionPack.chapter, source_field).offset(offset).limit(limit + 1)).mappings().all()
     return {"items": [dict(row) for row in rows[:limit]],
             "next_offset": offset + limit if len(rows) > limit else None}
 

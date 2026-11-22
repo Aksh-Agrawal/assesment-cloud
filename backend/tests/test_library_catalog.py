@@ -154,10 +154,10 @@ def test_detail_only_returns_safe_aggregate_evidence(catalog):
 
 def test_facets_bounded_scoped_counts_and_no_pack_bytes(catalog):
     c = catalog
-    one = catalog_facets(c.session, c.a, exam='JEE Main', subject=None, collection=False, offset=0, limit=1)
+    one = catalog_facets(c.session, c.a, search="", exam='JEE Main', subject=None, collection=False, offset=0, limit=1)
     assert one['items'][0]['subject'] == 'Physics'
     assert one['items'][0]['sets'] == 1 and one['items'][0]['questions'] > 0
-    mine = catalog_facets(c.session, c.a, exam=None, subject=None, collection=True, offset=0, limit=100)
+    mine = catalog_facets(c.session, c.a, search="", exam=None, subject=None, collection=True, offset=0, limit=100)
     assert len(mine['items']) == 1 and mine['items'][0]['source'] == 'My upload'
 
 
@@ -176,7 +176,7 @@ def test_catalog_query_count_constant_without_content_deserialization(catalog):
         assert len(queries) == 1
         assert all('content_versions.data' not in sql for sql in queries)
         queries.clear()
-        response = catalog_facets(c.session, c.a, exam=None, subject=None, collection=False, offset=0, limit=24)
+        response = catalog_facets(c.session, c.a, search="", exam=None, subject=None, collection=False, offset=0, limit=24)
         assert len(response['items']) == 24 and response['next_offset'] == 24
         assert len(queries) == 1 and 'content_versions.data' not in queries[0]
     finally:
@@ -336,3 +336,39 @@ def test_local_audit_counts_public_metadata_without_private_titles(catalog, monk
     main()
     assert json.loads(capsys.readouterr().out)["public_latest_sets"] == 3
     assert opened and all("mode=ro" in uri and options.get("uri") for uri, options in opened)
+
+
+def test_folder_facets_match_filtered_catalog_and_enforce_profile_ownership(catalog):
+    c = catalog
+    def facets(account=None, **filters):
+        defaults = dict(profile_id=None, exam=None, subject=None, search='', selected=None,
+                        saved=None, source=None, collection=False, offset=0, limit=100)
+        return catalog_facets(c.session, account or c.a, **(defaults | filters))
+    save_to_collection('jee', c.request, c.session, c.a)
+    c.session.add(LibrarySelection(id=uuid4(), student_account_id=c.a.id,
+        study_profile_id=c.profile.id, set_id='jee', status='active',
+        version_policy='latest_available', created_at=datetime.now(UTC), updated_at=datetime.now(UTC)))
+    c.session.commit()
+    for filters in (dict(saved=True), dict(search='jee'), dict(source='My upload'),
+                    dict(collection=True), dict(profile_id=c.profile.id, selected=True),
+                    dict(profile_id=c.other_profile.id, selected=True)):
+        expected = page(c, **filters)['items']
+        actual = facets(**filters)['items']
+        assert sum(f['sets'] for f in actual) == len(expected)
+        assert sum(f['questions'] for f in actual) == sum(p['question_count'] for p in expected)
+    with pytest.raises(HTTPException) as forbidden:
+        facets(account=c.b, profile_id=c.profile.id, selected=True)
+    assert forbidden.value.status_code == 404
+    with pytest.raises(HTTPException) as missing:
+        facets(selected=True)
+    assert missing.value.status_code == 422
+
+
+def test_general_practice_folder_does_not_include_other_chapters(catalog):
+    c = catalog
+    legacy = c.publish('general-biology', subject='Biology', chapter='General')
+    legacy.chapter = ''  # Historical metadata can be incomplete; published bytes stay intact.
+    c.session.flush()
+    c.publish('cell-biology', subject='Biology', chapter='Cells')
+    assert [p['set_id'] for p in page(c, subject='Biology', chapter='')['items']] == ['general-biology']
+    assert [p['set_id'] for p in page(c, subject='Biology', chapter='Cells')['items']] == ['cell-biology']

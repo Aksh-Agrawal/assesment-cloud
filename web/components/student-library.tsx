@@ -13,6 +13,17 @@ type Facet = { exam: string; subject: string; chapter: string; source: string; s
 type Filters = { exam: string; subject: string; chapter: string; search: string; source: string; saved: string; selected: string; sort: string };
 const emptyFilters: Filters = { exam: "", subject: "", chapter: "", search: "", source: "", saved: "", selected: "", sort: "grouped" };
 const PAGE_SIZE = 24;
+type FolderPath = { subject: string | null; chapter: string | null };
+const rootFolder: FolderPath = { subject: null, chapter: null };
+function subjectName(pack: Pack) {
+  const raw = (pack.display_subject || pack.subject || "").trim();
+  const name = raw.replace(/^(?:JEE Main|IAT)\s+/i, "");
+  const known: Record<string, string> = { biology: "Biology", physics: "Physics", chemistry: "Chemistry", math: "Mathematics", maths: "Mathematics", mathematics: "Mathematics" };
+  return known[name.toLowerCase()] || raw;
+}
+function folderLabel(value: string | null, subject = false) {
+  return value || (subject ? "Other subjects" : "General practice");
+}
 
 function QuestionSetCard({ pack, selection, primary, children, onDetails }: {
   pack: Pack; selection?: Selection; primary: ReactNode; children?: ReactNode; onDetails: () => void;
@@ -40,6 +51,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   const [profiles, setProfiles] = useState<StudyProfile[]>([]);
   const [profileId, setProfileId] = useState(initialProfileId || "");
   const [view, setView] = useState("explore");
+  const [folder, setFolder] = useState<FolderPath>(rootFolder);
   const [editing, setEditing] = useState(false);
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [offset, setOffset] = useState(0);
@@ -50,6 +62,7 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   const [details, setDetails] = useState<Pack | null>(null);
   const [versions, setVersions] = useState<Pack[] | null>(null);
   const [error, setError] = useState("");
+  const [facetError, setFacetError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadedKey, setLoadedKey] = useState("");
@@ -57,13 +70,18 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   const base = `profiles/${profileId}`;
   const query = new URLSearchParams({ offset: String(offset), limit: String(PAGE_SIZE) });
   Object.entries(filters).forEach(([k, v]) => { if (v) query.set(k, v); });
+  if (folder.subject !== null) query.set("subject", folder.subject);
+  if (folder.chapter !== null) query.set("chapter", folder.chapter);
   if (profileId) query.set("profile_id", profileId);
   if (view === "mine") query.set("collection", "true");
   const path = "library?" + query;
   const loadKey = `${personal}:${profileId}:${path}`;
-  const loading = loadedKey !== loadKey;
-  const facetPath = "library/facets?" + new URLSearchParams(view === "mine" ? { collection: "true" } : {});
-  const facetKey = `${view}:${revision}`;
+  const facetQuery = new URLSearchParams(view === "mine" ? { collection: "true" } : {});
+  for (const key of ["search", "source", "saved", "selected"] as const) if (filters[key]) facetQuery.set(key, filters[key]);
+  if (profileId) facetQuery.set("profile_id", profileId);
+  const facetPath = "library/facets?" + facetQuery;
+  const facetKey = `${facetPath}:${revision}`;
+  const loading = loadedKey !== loadKey || (!personal && facets?.key !== facetKey && !facetError);
   const currentFacets = facets?.key === facetKey ? facets.items : [];
   const currentPage = catalog?.key === path ? catalog : null;
 
@@ -82,9 +100,19 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   useEffect(() => {
     if (personal || editing) return;
     let active = true;
-    studentApi<{ items: Facet[]; next_offset: number | null }>(facetPath).then(result => {
-      if (active) setFacets({ key: facetKey, items: result.items, next: result.next_offset });
-    }).catch(e => { if (active) setError(e.message); });
+    async function loadFolders() {
+      setFacetError("");
+      const items: Facet[] = [];
+      let next: number | null = 0;
+      // Folder counts must include the entire catalogue, not just its first page.
+      while (next !== null && active) {
+        const result: { items: Facet[]; next_offset: number | null } = await studentApi(facetPath + "&offset=" + next);
+        items.push(...result.items);
+        next = result.next_offset;
+      }
+      if (active) setFacets({ key: facetKey, items, next: null });
+    }
+    void loadFolders().catch(e => { if (active) setFacetError(e.message); });
     return () => { active = false; };
   }, [facetKey, facetPath, personal, editing]);
 
@@ -123,9 +151,18 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
     finally { setBusy(false); }
   }
   function setFilter(name: keyof Filters, value: string) {
-    setFilters(previous => ({ ...previous, [name]: value, ...(name === "exam" ? { subject: "", chapter: "" } : name === "subject" ? { chapter: "" } : {}) }));
+    setFilters(previous => ({ ...previous, [name]: value, ...((name === "exam" || name === "search") ? { subject: "", chapter: "" } : name === "subject" ? { chapter: "" } : {}) }));
     setOffset(0);
+    if (name === "exam" || name === "search") setFolder(rootFolder);
+    if (name === "subject") setFolder({ subject: value || null, chapter: null });
+    if (name === "chapter") setFolder({ subject: filters.subject || folder.subject, chapter: value || null });
   }
+  function openFolder(next: FolderPath) {
+    setFolder(next); setOffset(0);
+    setFilters(previous => ({ ...previous, subject: next.subject || "", chapter: next.chapter || "" }));
+    requestAnimationFrame(() => document.getElementById("library-folder-title")?.focus());
+  }
+  function resetFolders() { setFolder(rootFolder); setFilters(emptyFilters); setOffset(0); }
   function save(pack: Pack) {
     void act(async () => {
       await studentApi("collection/" + encodeURIComponent(pack.set_id), pack.saved ? "DELETE" : "PUT");
@@ -158,58 +195,77 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
   const selectedFacets = currentFacets.filter(f => !filters.exam || f.exam === filters.exam);
   const subjects = [...new Set(selectedFacets.map(f => f.subject))];
   const chapters = selectedFacets.filter(f => !filters.subject || f.subject === filters.subject);
-  const rows = personal ? selections.filter(s => s.pack).map(s => ({ ...s.pack!, selection_id: s.status === "removed" ? null : s.id })) : currentPage?.items || [];
+  const allRows = personal ? selections.filter(s => s.pack).map(s => ({ ...s.pack!, selection_id: s.status === "removed" ? null : s.id })) : currentPage?.items || [];
+  const rows = personal ? allRows.filter(p => (folder.subject === null || subjectName(p) === folder.subject)
+    && (folder.chapter === null || (p.chapter || "") === folder.chapter))
+    .sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" })) : allRows;
+  const folderFacets = personal ? allRows.map(p => ({ subject: subjectName(p), chapter: p.chapter || "", sets: 1, questions: p.question_count }))
+    : selectedFacets.filter(f => !filters.chapter || f.chapter === filters.chapter);
+  const folders = new Map<string, { packs: number; questions: number; chapters: Set<string> }>();
+  for (const f of folderFacets) {
+    if (folder.subject !== null && f.subject !== folder.subject) continue;
+    const key = (folder.subject === null ? f.subject : f.chapter) || "";
+    const group = folders.get(key) || { packs: 0, questions: 0, chapters: new Set<string>() };
+    group.packs += f.sets; group.questions += f.questions; group.chapters.add(f.chapter || ""); folders.set(key, group);
+  }
+  const atPacks = folder.chapter !== null;
+  const folderEntries = [...folders].sort(([a], [b]) => folderLabel(a).localeCompare(folderLabel(b), undefined, { numeric: true, sensitivity: "base" }));
 
   return <section className="student-library-page" aria-label={personal ? "Practice & Downloads" : "Library"}>
     <h1>{personal ? "Practice" : "Library"}</h1>
-    <p className="section-subtitle">{personal ? "Continue practice or prepare selected sets on your Raspberry Pi." : "Explore question banks. Save sets for your account and choose what to practice with each profile."}</p>
+    <p className="section-subtitle">{personal ? "Find your practice packs by subject and chapter, or continue a recent session." : "Browse subjects, open a chapter, and choose a practice pack."}</p>
     <nav aria-label="Library sections" className="library-tabs-nav">
       {personal ? <Link className="tab-chip" href={"/library/" + profileId}>Explore</Link> : <>
-        <button type="button" className="tab-chip" aria-pressed={view === "explore"} onClick={() => { setView("explore"); setEditing(false); setFilters(emptyFilters); setOffset(0); }}>Explore</button>
-        <button type="button" className="tab-chip" aria-pressed={view === "mine"} onClick={() => { setView("mine"); setEditing(false); setFilters({ ...emptyFilters, sort: "recent" }); setOffset(0); }}>My Library</button>
+        <button type="button" className="tab-chip" aria-pressed={view === "explore"} onClick={() => { setView("explore"); setEditing(false); resetFolders(); }}>Explore</button>
+        <button type="button" className="tab-chip" aria-pressed={view === "mine"} onClick={() => { setView("mine"); setEditing(false); resetFolders(); }}>My Library</button>
       </>}
       {!personal && <Link className="tab-chip" href={profileId ? "/practice/" + profileId : "/practice"}>Practice</Link>}
       <Link className="tab-chip" href={profileId ? "/institutes/" + profileId : "/institutes"}>Assignments</Link>
     </nav>
     {profiles.length > 0 && <label className="library-profile-field">Study profile<select aria-label="Study profile" disabled={busy} value={profileId} onChange={e => {
       const id = e.target.value; setProfileId(id); setSelections([]); setLinks([]); setCatalog(null); setDetails(null); setMessage(""); setError(""); setOffset(0);
-      setFilters(previous => ({ ...previous, selected: "" }));
+      setFolder(rootFolder); setFilters(previous => ({ ...previous, selected: "", subject: "", chapter: "" }));
       localStorage.setItem("study-profile", id); onProfileChange?.(id); router.push(`/${personal ? "practice" : "library"}/${id}`);
     }}>{profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
     {!loading && !profiles.length && <p><Link href="/profiles">Create a study profile</Link> to add content to Practice. Saving is available for your account.</p>}
-    {error && <div className="error-banner" role="alert"><p>{error}</p><button type="button" className="button secondary" disabled={busy} onClick={() => { setLoadedKey(""); setRevision(v => v + 1); }}>Retry</button></div>}
+    {(error || facetError) && <div className="error-banner" role="alert"><p>{error || facetError}</p><button type="button" className="button secondary" disabled={busy} onClick={() => { setLoadedKey(""); setFacetError(""); setRevision(v => v + 1); }}>Retry</button></div>}
     {message && <p role="status">{message}</p>}
     {!personal && view === "mine" && <div className="library-personal-heading"><h2>My Library</h2><p>Saved sets and your private uploads. Saving does not add a set to Practice.</p><button type="button" className="button secondary" onClick={() => { setEditing(!editing); setRevision(v => v + 1); }}>{editing ? "Back to My Library" : "Create or Import"}</button></div>}
     {!personal && view === "mine" && !editing && profileId && <LibraryResources key={profileId} profileId={profileId} />}
     {personal && <Link className="button secondary" href={"/library/" + profileId}>Create or Import in My Library</Link>}
     {editing ? <StudentUploads key={profileId} profileId={profileId} /> : <>
       {personal && profileId && <ContinuePractice profileId={profileId} />}
-      {!personal && <>
+      {!personal && <details className="library-pack-filters"><summary>Search and filter packs</summary>
         <form className="library-filter-form" onSubmit={e => { e.preventDefault(); const data = new FormData(e.currentTarget); setFilter("search", String(data.get("search") || "").trim()); }}>
           <div className="filter-grid">
             <label>Exam<select aria-label="Exam" value={filters.exam} onChange={e => setFilter("exam", e.target.value)}><option value="">All exams and categories</option>{[...new Set(currentFacets.map(f => f.exam))].map(v => <option key={v}>{v}</option>)}</select></label>
             <label>Subject<select aria-label="Subject" value={filters.subject} onChange={e => setFilter("subject", e.target.value)}><option value="">All subjects</option>{subjects.map(v => <option key={v}>{v}</option>)}</select></label>
-            <label>Chapter<select aria-label="Chapter" value={filters.chapter} onChange={e => setFilter("chapter", e.target.value)}><option value="">All chapters</option>{[...new Set(chapters.map(f => f.chapter))].filter(Boolean).map(v => <option key={v}>{v}</option>)}</select></label>
+            <label>Chapter<select disabled={folder.subject === null} aria-label="Chapter" value={filters.chapter} onChange={e => setFilter("chapter", e.target.value)}><option value="">All chapters</option>{[...new Set(chapters.map(f => f.chapter))].filter(Boolean).map(v => <option key={v}>{v}</option>)}</select></label>
             <label>Search<input name="search" aria-label="Search question sets" maxLength={200} placeholder="Title, subject or chapter" defaultValue={filters.search} key={filters.search} /></label>
             <label>Source<select aria-label="Source" value={filters.source} onChange={e => setFilter("source", e.target.value)}><option value="">All sources</option>{[...new Set(currentFacets.map(f => f.source))].map(v => <option key={v}>{v}</option>)}</select></label>
             <label>Saved status<select aria-label="Saved status" value={filters.saved} onChange={e => setFilter("saved", e.target.value)}><option value="">All sets</option><option value="true">Saved</option><option value="false">Not saved</option></select></label>
             <label>Practice status<select aria-label="Practice status" disabled={!profileId} value={filters.selected} onChange={e => setFilter("selected", e.target.value)}><option value="">All sets</option><option value="true">In Practice</option><option value="false">Not in Practice</option></select></label>
             <label>Sort<select aria-label="Sort" value={filters.sort} onChange={e => setFilter("sort", e.target.value)}><option value="grouped">Subject and chapter</option><option value="recent">{view === "mine" ? "Recently added" : "Recently published"}</option><option value="alphabetical">Alphabetical</option><option value="questions">Question count</option></select></label>
-          </div><div className="card-actions-row"><button type="submit" className="button primary" disabled={loading}>Search</button><button type="button" className="button secondary" onClick={() => { setFilters(emptyFilters); setOffset(0); }}>Clear filters</button></div>
+          </div><div className="card-actions-row"><button type="submit" className="button primary" disabled={loading}>Search</button><button type="button" className="button secondary" onClick={resetFolders}>Clear filters</button></div>
         </form>
-        {filters.exam && <details className="library-chapter-browser"><summary>Browse {filters.subject || filters.exam} chapters</summary>
-          <ul>{chapters.map(f => <li key={[f.exam, f.subject, f.chapter, f.source].join(":")}><button type="button" className="button secondary" onClick={() => { setFilters(p => ({ ...p, subject: f.subject, chapter: f.chapter })); setOffset(0); }}>{f.subject} · {f.chapter || "Unspecified chapter"} · {f.questions} questions in {f.sets} sets</button></li>)}</ul>
-        </details>}
-        {facets?.key === facetKey && facets.next !== null && <button type="button" className="button secondary" onClick={() => {
-          setBusy(true);
-          void studentApi<{ items: Facet[]; next_offset: number | null }>(facetPath + "&offset=" + facets.next).then(result => {
-            setFacets(previous => previous?.key === facetKey ? { ...previous, items: [...previous.items, ...result.items], next: result.next_offset } : previous);
-          }).catch(e => setError(e.message)).finally(() => setBusy(false));
-        }} disabled={busy}>Load more subjects and chapters</button>}
-      </>}
-      {loading ? <div className="student-profiles" role="status" aria-label="Loading question sets">{[0, 1, 2].map(i => <div className="content-card library-skeleton" key={i}>Loading question set…</div>)}</div> : <>
-        {!rows.length && !error && <div className="empty-state"><p>{personal ? "No available packs in Practice yet." : "No question sets match this view."}</p>{personal ? <Link className="button primary" href={"/library/" + profileId}>Explore question banks</Link> : <button type="button" className="button secondary" onClick={() => { setFilters(emptyFilters); setOffset(0); }}>Clear filters</button>}</div>}
-        <div className="student-profiles">{rows.map(pack => {
+      </details>}
+      <nav className="library-folder-trail" aria-label="Practice pack folders">
+        <button type="button" className="button secondary" aria-current={folder.subject === null ? "page" : undefined} onClick={() => openFolder(rootFolder)}>All subjects</button>
+        {folder.subject !== null && <><span aria-hidden="true">/</span><button type="button" className="button secondary" aria-current={!atPacks ? "page" : undefined} onClick={() => openFolder({ subject: folder.subject, chapter: null })}>{folderLabel(folder.subject, true)}</button></>}
+        {atPacks && <><span aria-hidden="true">/</span><span aria-current="page">{folderLabel(folder.chapter)}</span></>}
+      </nav>
+      <h2 id="library-folder-title" tabIndex={-1}>{atPacks ? folderLabel(folder.chapter) : folder.subject !== null ? folderLabel(folder.subject, true) : "Subjects"}</h2>
+      <p className="section-subtitle">{atPacks ? "Choose a pack to practice." : folder.subject !== null ? "Open a chapter to see its practice packs." : "Open a subject to explore its chapters."}</p>
+      {loading ? <div className={atPacks ? "student-profiles" : "library-folder-grid"} role="status" aria-label="Loading question sets">{[0, 1, 2].map(i => <div className="content-card library-skeleton" key={i}>Loading question set…</div>)}</div> : <>
+        {!(atPacks ? rows.length : folders.size) && !error && !facetError && <div className="empty-state"><p>{personal ? allRows.length ? "No practice packs in this folder." : "No available packs in Practice yet." : "No question sets match this view."}</p>{personal && allRows.length ? <button type="button" className="button primary" onClick={() => openFolder(rootFolder)}>Browse subjects</button> : personal ? <Link className="button primary" href={"/library/" + profileId}>Explore question banks</Link> : <button type="button" className="button secondary" onClick={resetFolders}>Clear filters</button>}</div>}
+        {!atPacks && <div className="library-folder-grid">{folderEntries.map(([name, group]) => <button type="button" className="library-folder-card" key={name} aria-label={`Open ${folderLabel(name, folder.subject === null)} folder`}
+          onClick={() => openFolder(folder.subject === null ? { subject: name, chapter: null } : { subject: folder.subject, chapter: name })}>
+          <svg aria-hidden="true" width="32" height="28" viewBox="0 0 32 28" fill="none"><path d="M3 5a2 2 0 0 1 2-2h7l3 4h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" fill="currentColor" opacity=".12"/><path d="M3 9V5a2 2 0 0 1 2-2h7l3 4h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Z" stroke="currentColor" strokeWidth="1.5"/></svg>
+          <span className="library-folder-name">{folderLabel(name, folder.subject === null)}</span>
+          <span className="library-folder-meta">{folder.subject === null && `${group.chapters.size} ${group.chapters.size === 1 ? "chapter" : "chapters"} · `}{group.packs} {group.packs === 1 ? "pack" : "packs"} · {group.questions} questions</span>
+          <span className="library-folder-open">{folder.subject === null ? "Open subject" : "Open chapter"}<span aria-hidden="true"> →</span></span>
+        </button>)}</div>}
+        {atPacks && <div className="student-profiles">{rows.map(pack => {
           const selection = personal ? selections.find(s => s.set_id === pack.set_id) : undefined;
           return <QuestionSetCard key={pack.set_id} pack={pack} selection={selection} onDetails={() => showDetails(pack)} primary={personal
             ? selection?.status !== "removed" && pack.availability !== "unavailable" && <Link className="button primary" href={"/web-practice/setup/" + profileId + "/" + encodeURIComponent(pack.set_id)}>Practice on Web</Link> : primary(pack)}>
@@ -222,10 +278,10 @@ export default function StudentLibrary({ personal, initialProfileId, onProfileCh
               {selection.status === "removed" ? <button type="button" className="button secondary" disabled={busy || pack.availability === "unavailable"} onClick={() => add(pack)}>Add to Practice</button> : <button type="button" className="button danger" disabled={busy} onClick={() => void act(async () => { await studentApi(base + "/library/" + selection.id, "DELETE"); }, "Removed from Practice. History is retained.")}>Remove from Practice</button>}
             </details>}
           </QuestionSetCard>;
-        })}</div>
+        })}</div>}
         {personal && selections.filter(s => !s.pack).map(s => <article className="content-card" key={s.id}><h2>Unavailable question set</h2><p>Your history is retained.</p><button type="button" className="button secondary" disabled={busy} onClick={() => void act(async () => { await studentApi(base + "/library/" + s.id, "DELETE"); }, "Removed from Practice.")}>Remove from Practice</button></article>)}
       </>}
-      {!personal && <div className="paging-actions" role="group" aria-label="Library pages"><button type="button" className="button secondary" disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Previous page</button><button type="button" className="button secondary" disabled={loading || currentPage?.next_offset == null} onClick={() => setOffset(currentPage?.next_offset || 0)}>Next page</button></div>}
+      {!personal && atPacks && <div className="paging-actions" role="group" aria-label="Library pages"><button type="button" className="button secondary" disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Previous page</button><button type="button" className="button secondary" disabled={loading || currentPage?.next_offset == null} onClick={() => setOffset(currentPage?.next_offset || 0)}>Next page</button></div>}
     </>}
     {details && <dialog className="modal-card library-details-dialog" aria-labelledby="library-details-title" ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }} onClose={() => setDetails(null)}>
       <h2 id="library-details-title">{details.title}</h2><p>{details.exam !== "Other" ? details.exam : ""} · {details.display_subject || details.subject} · {details.chapter}</p>

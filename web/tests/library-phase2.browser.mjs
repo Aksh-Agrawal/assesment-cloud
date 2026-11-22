@@ -39,7 +39,20 @@ try {
       if (path === 'me') return respond({ id: 'a', email: 'fixture@example.test', display_name: 'Library learner' });
       if (path === 'profiles') return respond(profiles);
       if (path === 'resources' || path === 'resource-collections' || /^profiles\/p[12]\/imports$/.test(path)) return respond({ items: [], next_offset: null });
-      if (path === 'library/facets') return respond({ items: packs.slice(0, 3).map(p => ({ exam: p.exam, subject: p.display_subject, chapter: p.chapter, source: p.source, sets: 1, questions: p.question_count })), next_offset: null });
+      if (path === 'library/facets') {
+        let items = packs.map(view).filter(p => !params.get('collection') || p.source === 'My upload' || p.saved);
+        if (params.get('search')) items = items.filter(p => `${p.title} ${p.chapter}`.toLowerCase().includes(params.get('search').toLowerCase()));
+        for (const key of ['source']) if (params.get(key)) items = items.filter(p => p[key] === params.get(key));
+        if (params.get('saved')) items = items.filter(p => p.saved === (params.get('saved') === 'true'));
+        if (params.get('selected')) items = items.filter(p => !!p.selection_id === (params.get('selected') === 'true'));
+        const groups = new Map();
+        for (const p of items) {
+          const key = [p.exam, p.display_subject, p.chapter, p.source].join('|');
+          const f = groups.get(key) || { exam: p.exam, subject: p.display_subject, chapter: p.chapter, source: p.source, sets: 0, questions: 0 };
+          f.sets++; f.questions += p.question_count; groups.set(key, f);
+        }
+        return respond({ items: [...groups.values()], next_offset: null });
+      }
       if (path === 'library') {
         if (slowCatalog) await new Promise(r => setTimeout(r, 600));
         if (failCatalog) {
@@ -77,12 +90,16 @@ try {
     });
     await page.goto(origin + '/library/p1');
     const library = page.getByRole('region', { name: 'Library', exact: true });
+    await library.getByRole('button', { name: 'Open Physics folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open Mechanics folder', exact: true }).click();
     await library.getByText('Motion practice', { exact: true }).waitFor();
     assert.equal(await library.locator('article').count(), 24);
     await library.getByRole('button', { name: 'Next page', exact: true }).click();
     await library.getByRole('button', { name: 'Previous page' }).click();
+    await library.locator('.library-pack-filters > summary').click();
     await library.getByLabel('Exam', { exact: true }).selectOption('JEE Main');
     await library.getByLabel('Subject', { exact: true }).selectOption('Physics');
+    await library.getByRole('button', { name: 'Open Mechanics folder', exact: true }).click();
     await library.getByText('Motion practice', { exact: true }).waitFor();
     const motion = library.locator('article').filter({ has: page.getByRole('heading', { name: 'Motion practice', exact: true }) });
     await motion.getByRole('button', { name: 'View details' }).click();
@@ -94,16 +111,22 @@ try {
     await dialog.getByRole('link', { name: 'Open Practice', exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await library.getByRole('button', { name: 'My Library', exact: true }).click();
+    await library.getByRole('button', { name: 'Open Chemistry folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open Atoms folder', exact: true }).click();
     await library.getByText('My revision questions', { exact: true }).waitFor();
-    assert.equal(await library.locator('article').count(), 2);
+    assert.equal(await library.locator('article').count(), 1);
     await library.getByRole('button', { name: 'Create or Import', exact: true }).click();
     await library.getByRole('region', { name: 'Create or Import', exact: true }).waitFor();
     await library.getByRole('button', { name: 'Back to My Library' }).click();
     await library.getByLabel('Study profile', { exact: true }).selectOption('p2');
+    await library.getByRole('button', { name: 'Open Physics folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open Mechanics folder', exact: true }).click();
     await library.getByText('Motion practice', { exact: true }).waitFor();
     assert.equal(await library.getByRole('link', { name: 'Open Practice', exact: true }).count(), 0);
     await library.getByRole('button', { name: 'Explore', exact: true }).click();
     await library.getByLabel('Exam', { exact: true }).selectOption('IAT');
+    await library.getByRole('button', { name: 'Open Biology folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open Cells folder', exact: true }).click();
     await library.getByText('IAT biology practice', { exact: true }).waitFor();
     await library.getByLabel('Search question sets').fill('nothing matches');
     await library.getByRole('button', { name: 'Search', exact: true }).click();
@@ -114,6 +137,8 @@ try {
     failCatalog = false; slowCatalog = true;
     await library.getByRole('button', { name: 'Retry', exact: true }).click();
     await library.getByRole('status', { name: 'Loading question sets' }).waitFor();
+    await library.getByRole('button', { name: 'Open Physics folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open Mechanics folder', exact: true }).click();
     await library.getByText('Motion practice', { exact: true }).waitFor();
     slowCatalog = false;
     await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
