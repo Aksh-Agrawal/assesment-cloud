@@ -15,14 +15,14 @@ mkdirSync(output, { recursive: true });
 const evidence = new BrowserEvidence(output);
 const profiles = [{ id: 'p1', name: 'JEE learner', exam_context: 'JEE Main', status: 'active' }, { id: 'p2', name: 'IAT learner', exam_context: 'IAT', status: 'active' }];
 const packs = [
-  { set_id: 'motion', title: 'Motion practice', subject: 'JEE Main Physics', display_subject: 'Physics', chapter: 'Mechanics', exam: 'JEE Main', source: 'Published question bank' },
+  { set_id: 'motion', title: 'Motion practice', subject: 'JEE Main Chemistry', display_subject: 'Chemistry', chapter: 'General Organic Chemistry', exam: 'JEE Main', source: 'Published question bank' },
   { set_id: 'iat', title: 'IAT biology practice', subject: 'IAT Biology', display_subject: 'Biology', chapter: 'Cells', exam: 'IAT', source: 'Published question bank' },
   { set_id: 'upload', title: 'My revision questions', subject: 'Chemistry', display_subject: 'Chemistry', chapter: 'Atoms', exam: 'Other', source: 'My upload' },
-  ...Array.from({ length: 25 }, (_, i) => ({ set_id: `extra-${i}`, title: `Revision ${String(i).padStart(2, '0')}`, subject: 'JEE Main Physics', display_subject: 'Physics', chapter: 'Mechanics', exam: 'JEE Main', source: 'Published question bank' })),
+  ...Array.from({ length: 25 }, (_, i) => ({ set_id: `extra-${i}`, title: `Revision ${String(i).padStart(2, '0')}`, subject: 'JEE Main Chemistry', display_subject: 'Chemistry', chapter: 'General Organic Chemistry', exam: 'JEE Main', source: 'Published question bank' })),
 ].map(p => ({ ...p, version: 1, question_count: 20, size_bytes: 2000, availability: 'available', web_practice: 'available' }));
 let browser;
 try {
-  browser = await chromium.launch({ channel: 'msedge', headless: true });
+  browser = await chromium.launch({ channel: 'msedge', executablePath: process.env.BROWSER_EXECUTABLE, headless: true });
   for (const [width, height] of [[1440, 1000], [1024, 900], [390, 844]]) {
     const page = await browser.newPage({ viewport: { width, height } });
     await evidence.watch(page, `library-${width}`);
@@ -90,16 +90,16 @@ try {
     });
     await page.goto(origin + '/library/p1');
     const library = page.getByRole('region', { name: 'Library', exact: true });
-    await library.getByRole('button', { name: 'Open Physics folder', exact: true }).click();
-    await library.getByRole('button', { name: 'Open Mechanics folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open Chemistry folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open General Organic Chemistry folder', exact: true }).click();
     await library.getByText('Motion practice', { exact: true }).waitFor();
     assert.equal(await library.locator('article').count(), 24);
     await library.getByRole('button', { name: 'Next page', exact: true }).click();
     await library.getByRole('button', { name: 'Previous page' }).click();
     await library.locator('.library-pack-filters > summary').click();
     await library.getByLabel('Exam', { exact: true }).selectOption('JEE Main');
-    await library.getByLabel('Subject', { exact: true }).selectOption('Physics');
-    await library.getByRole('button', { name: 'Open Mechanics folder', exact: true }).click();
+    await library.getByLabel('Subject', { exact: true }).selectOption('Chemistry');
+    await library.getByRole('button', { name: 'Open General Organic Chemistry folder', exact: true }).click();
     await library.getByText('Motion practice', { exact: true }).waitFor();
     const motion = library.locator('article').filter({ has: page.getByRole('heading', { name: 'Motion practice', exact: true }) });
     await motion.getByRole('button', { name: 'View details' }).click();
@@ -119,15 +119,14 @@ try {
     await library.getByRole('region', { name: 'Create or Import', exact: true }).waitFor();
     await library.getByRole('button', { name: 'Back to My Library' }).click();
     await library.getByLabel('Study profile', { exact: true }).selectOption('p2');
-    await library.getByRole('button', { name: 'Open Physics folder', exact: true }).click();
-    await library.getByRole('button', { name: 'Open Mechanics folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open Chemistry folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open General Organic Chemistry folder', exact: true }).click();
     await library.getByText('Motion practice', { exact: true }).waitFor();
     assert.equal(await library.getByRole('link', { name: 'Open Practice', exact: true }).count(), 0);
     await library.getByRole('button', { name: 'Explore', exact: true }).click();
+    await library.locator('.library-pack-filters > summary').click();
     await library.getByLabel('Exam', { exact: true }).selectOption('IAT');
-    await library.getByRole('button', { name: 'Open Biology folder', exact: true }).click();
-    await library.getByRole('button', { name: 'Open Cells folder', exact: true }).click();
-    await library.getByText('IAT biology practice', { exact: true }).waitFor();
+    assert.equal(await library.getByRole('button', { name: 'Open Biology folder', exact: true }).isDisabled(), true);
     await library.getByLabel('Search question sets').fill('nothing matches');
     await library.getByRole('button', { name: 'Search', exact: true }).click();
     await library.getByText('No question sets match this view.', { exact: true }).waitFor();
@@ -137,8 +136,8 @@ try {
     failCatalog = false; slowCatalog = true;
     await library.getByRole('button', { name: 'Retry', exact: true }).click();
     await library.getByRole('status', { name: 'Loading question sets' }).waitFor();
-    await library.getByRole('button', { name: 'Open Physics folder', exact: true }).click();
-    await library.getByRole('button', { name: 'Open Mechanics folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open Chemistry folder', exact: true }).click();
+    await library.getByRole('button', { name: 'Open General Organic Chemistry folder', exact: true }).click();
     await library.getByText('Motion practice', { exact: true }).waitFor();
     slowCatalog = false;
     await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });

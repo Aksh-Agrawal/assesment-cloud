@@ -70,4 +70,3 @@ export default function RichText({ text }: { text: string }) {
   }, [text]);
   return <div className="jee-rich-text" dangerouslySetInnerHTML={{ __html: html }} />;
 }
-
