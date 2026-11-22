@@ -12,13 +12,24 @@ async function proxy(
   const upstreamUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL;
   if (!origin || !upstreamUrl)
     return Response.json({ detail: "Server configuration incomplete" }, { status: 503 });
+  try {
+    const frontend = new URL(origin);
+    const backend = new URL(upstreamUrl);
+    if (origin !== frontend.origin || !["http:", "https:"].includes(frontend.protocol) ||
+        !["http:", "https:"].includes(backend.protocol) || backend.username || backend.password ||
+        backend.search || backend.hash || !["", "/"].includes(backend.pathname)) {
+      throw new Error("Invalid API origin configuration");
+    }
+  } catch {
+    return Response.json({ detail: "Server API configuration invalid" }, { status: 503 });
+  }
   if (
     !["GET", "HEAD"].includes(request.method) &&
     request.headers.get("origin") !== origin
   )
     return Response.json({ detail: "Untrusted origin" }, { status: 403 });
   const headers = new Headers({ Origin: origin });
-  for (const key of ["cookie", "content-type"]) {
+  for (const key of ["cookie", "content-type", "idempotency-key"]) {
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
   }
@@ -75,6 +86,10 @@ async function proxy(
     });
     for (const cookie of upstream.headers.getSetCookie())
       output.append("set-cookie", cookie);
+    for (const key of ["content-disposition", "x-content-type-options", "content-security-policy"]) {
+      const value = upstream.headers.get(key);
+      if (value) output.set(key, value);
+    }
     return new Response(upstream.body, {
       status: upstream.status,
       headers: output,

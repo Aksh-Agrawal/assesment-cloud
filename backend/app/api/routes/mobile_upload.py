@@ -404,15 +404,34 @@ def session_status(
             pack_title = p.title
             question_count = p.question_count
 
+    # Universal imports persist independently; project their latest state into
+    # the existing device protocol without granting the QR token broader access.
+    display_status, error_code, error_message = row.status.upper(), row.error_code, row.error_message
+    if row.status not in {"expired", "cancelled", "syncing_to_device", "ready", "completed"}:
+        from backend.app.db.models import ContentImportJob
+
+        job = session.scalar(select(ContentImportJob).where(
+            ContentImportJob.mobile_session_id == row.id,
+            ContentImportJob.owner_account_id == row.student_account_id,
+            ContentImportJob.study_profile_id == row.study_profile_id,
+        ).order_by(ContentImportJob.created_at.desc(), ContentImportJob.id.desc()).limit(1))
+        if job:
+            display_status = {"queued": "PROCESSING", "processing": "PROCESSING",
+                              "needs_review": "NEEDS_REVIEW", "failed": "FAILED",
+                              "cancelled": "CANCELLED", "resource": "COMPLETED",
+                              "published": "COMPLETED"}[job.status]
+            question_count = len(job.draft.get("questions", []))
+            error_code, error_message = job.error_code, job.error_message
+
     return {
         "session_id": str(row.id),
-        "status": row.status.upper(),
+        "status": display_status,
         "expires_at": _aware(row.expires_at),
         "result_set_id": row.result_set_id,
         "pack_title": pack_title,
         "question_count": question_count,
-        "error_code": row.error_code,
-        "error_message": row.error_message,
+        "error_code": error_code,
+        "error_message": error_message,
     }
 
 
@@ -647,7 +666,7 @@ async def upload_file(
     try:
         request.app.state.storage.put(storage_key, content_bytes)
     except Exception:
-        pass  # Storage failure will not block in-memory processing if ephemeral
+        raise HTTPException(503, {"code": "SOURCE_STORAGE_FAILED", "message": "Your original file could not be saved. Please retry."}) from None
 
     row.status = "processing"
     row.uploaded_at = now

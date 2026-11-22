@@ -18,7 +18,7 @@ async function proxy(
   )
     return Response.json({ detail: "Untrusted origin" }, { status: 403 });
   const headers = new Headers({ Origin: origin });
-  for (const key of ["cookie", "content-type"]) {
+  for (const key of ["cookie", "content-type", "idempotency-key"]) {
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
   }
@@ -68,6 +68,10 @@ async function proxy(
     });
     for (const cookie of upstream.headers.getSetCookie())
       output.append("set-cookie", cookie);
+    for (const key of ["content-disposition", "x-content-type-options", "content-security-policy"]) {
+      const value = upstream.headers.get(key);
+      if (value) output.set(key, value);
+    }
     return new Response(upstream.body, {
       status: upstream.status,
       headers: output,

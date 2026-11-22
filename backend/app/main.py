@@ -20,11 +20,14 @@ from backend.app.api.routes import (
     account_devices,
     admin,
     attempts,
+    concepts,
     content,
     health,
     heartbeat,
+    imports,
     institutes,
     jee_main,
+    learning,
     library,
     mobile_upload,
     pairing,
@@ -38,6 +41,7 @@ from backend.app.config import Settings
 from backend.app.db.models import Base
 from backend.app.db.session import create_database_engine, create_session_factory
 from backend.app.services.auth import password_hash
+from backend.app.services.password_recovery import configured_delivery
 from backend.app.services.storage import make_storage
 from backend.app.services.student_auth import PasswordAuthentication, StudentAuthentication
 
@@ -47,6 +51,7 @@ def create_app(
     *,
     clock: Callable[[], datetime] | None = None,
     student_auth: StudentAuthentication | None = None,
+    password_reset_delivery: Callable[[str, str], None] | None = None,
 ) -> FastAPI:
     resolved = settings or Settings.from_environment()
     if resolved.environment == "production":
@@ -97,6 +102,7 @@ def create_app(
         resolved.admin_auth_secret or secrets.token_urlsafe(48)
     ).encode()
     application.state.student_auth = student_auth or PasswordAuthentication()
+    application.state.password_reset_delivery = password_reset_delivery or configured_delivery(resolved)
     application.state.dummy_password_hash = password_hash(secrets.token_urlsafe(32))
     application.add_middleware(
         CORSMiddleware,
@@ -125,7 +131,7 @@ def create_app(
             ):
                 return JSONResponse({"detail": "Untrusted origin"}, status_code=403)
         if request.method == "POST" and (
-            path.endswith("/auth/login") or path.endswith("/auth/register") or path.endswith("/pairing/request") or path == "/api/v1/profile-links/claim" or path.endswith("/link-sessions") or path.endswith("/devices/preview") or path.endswith("/devices/connect") or "/institute-invitations/" in path
+            path.endswith("/auth/login") or path.endswith("/auth/register") or path.endswith("/auth/forgot-password") or path.endswith("/auth/reset-password") or path.endswith("/pairing/request") or path == "/api/v1/profile-links/claim" or path.endswith("/link-sessions") or path.endswith("/devices/preview") or path.endswith("/devices/connect") or "/institute-invitations/" in path
         ):
             key = (request.client.host if request.client else "unknown", path)
             now = time.monotonic()
@@ -184,9 +190,12 @@ def create_app(
         return JSONResponse({"detail": "Internal server error"}, status_code=500)
 
     application.include_router(admin.router)
+    application.include_router(concepts.router)
     application.include_router(student.router)
     application.include_router(account_devices.router)
     application.include_router(uploads.router)
+    application.include_router(imports.router)
+    application.include_router(learning.router)
     application.include_router(mobile_upload.router)
     application.include_router(profile_links.router)
     application.include_router(library.router)

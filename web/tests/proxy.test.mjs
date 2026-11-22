@@ -140,3 +140,12 @@ test("upstream failure produces a safe retryable error", async () => {
   assert.equal(response.status, 502);
   assert.doesNotMatch(await response.text(), /private upstream/);
 });
+
+test("teaching file uploads preserve retry identity and private download headers", async () => {
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(options.headers.get("idempotency-key"), "file-retry-key");
+    return new Response("private file", {headers:{"content-disposition":'attachment; filename="work.txt"',"x-content-type-options":"nosniff","content-security-policy":"default-src 'none'; sandbox"}});
+  };
+  const response = await POST(request("POST", {headers:{Origin:process.env.WEB_ORIGIN,"Idempotency-Key":"file-retry-key"},body:"file"}),context(["institutes","test","assignment-files"]));
+  assert.equal(response.headers.get("x-content-type-options"),"nosniff");assert.match(response.headers.get("content-disposition"),/attachment/);assert.match(response.headers.get("content-security-policy"),/sandbox/);
+});

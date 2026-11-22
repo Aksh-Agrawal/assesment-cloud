@@ -7,6 +7,7 @@ import pytest
 
 from backend.tools.verify_database_phase1 import (
     DATABASE,
+    DEVICE_FILES,
     MANDATORY_FILES,
     MARKER,
     REQUIRED,
@@ -26,7 +27,44 @@ def test_all_core_api_security_and_connected_migration_suites_are_mandatory():
     assert {"backend/tests/test_pairing.py", "backend/tests/test_content.py",
             "backend/tests/test_workflow_permissions.py", "backend/tests/test_migrations.py",
             "backend/tests/test_phase1_verification.py", "backend/tests/test_mobile_upload.py",
+            "backend/tests/test_phase5_intelligence.py", "backend/tests/test_phase5_migration.py",
+            "backend/tests/test_phase6_migrations.py", "backend/tests/test_phase6_journeys.py",
             "backend/tests/test_production_config.py", "tests/test_cloud.py"} <= MANDATORY_FILES
+
+
+def test_phase6_device_gate_requires_every_cross_repository_suite():
+    assert {"backend/tests/test_unified_device_sync.py", "backend/tests/test_postgresql.py",
+            "backend/tests/test_end_to_end.py", "tests/test_contract_files.py"} <= DEVICE_FILES
+    assert "backend/tests/test_jee_pack_preparation.py" not in DEVICE_FILES
+    assert "backend/tests/test_jee_pack_preparation.py" in MANDATORY_FILES
+
+
+def test_device_environment_preserves_required_cloud_source_and_scrubs_live_settings(tmp_path):
+    from backend.tools.verify_device_phase6 import device_environment
+
+    device, output = tmp_path / "device", tmp_path / "results"
+    child = device_environment({"DATABASE_URL": "production-secret", "SUPABASE_URL": "production-secret",
+        "ASSESS_API_URL": "production-secret", "ASSESS_CREDENTIAL_PATH": "production-secret",
+        "TEST_DATABASE_URL": "production-secret", "ADMIN_AUTH_SECRET": "production-secret",
+        "PYTEST_ADDOPTS": "-m not_cloud_integration"}, device, output)
+    assert child["DEVICE_REPO_PATH"] == str(device)
+    assert "production-secret" not in json.dumps(child)
+    assert "ASSESS_API_URL" not in child and "TEST_DATABASE_URL" not in child
+    assert "WORKFLOW_TEST_ADMIN_URL" not in child and "PYTEST_ADDOPTS" not in child
+    assert child["ASSESS_DATA_DIR"] == str(output / "device-data")
+
+
+def test_gate_rejects_a_skipped_required_class_even_when_the_file_has_other_tests(tmp_path):
+    path = tmp_path / "evidence.json"
+    evidence = ExecutionEvidence(path, "run")
+    evidence.collected = ["required.py::test_other"]
+    evidence.reports[evidence.collected[0]] = [dict(phase=p, outcome="passed", xfail=False)
+                                             for p in ("setup", "call", "teardown")]
+    evidence.collection_skips = ["required.py::TestSecurity"]
+    evidence.pytest_sessionfinish(None, 0)
+    result = evidence_summary(path, "run", required=(), mandatory_files={"required.py"})
+    assert not result["missing_mandatory_files"]
+    assert result["required_collection_skips"] == ["required.py::TestSecurity"]
 
 
 @pytest.mark.parametrize("raw", [
@@ -56,6 +94,7 @@ def test_runner_removes_production_settings_from_test_process():
     environment = {"PHASE1_DISPOSABLE_SERVER": MARKER, "WORKFLOW_TEST_ADMIN_URL": LOCAL,
         "DATABASE_URL": "production-secret", "DATABASE_AUDIT_URL": "production-secret",
         "SUPABASE_SERVICE_ROLE_KEY": "production-secret", "SUPABASE_URL": "production-secret",
+        "ASSESS_API_URL": "production-secret", "ASSESS_CREDENTIAL_PATH": "production-secret",
         "ADMIN_AUTH_SECRET": "production-secret"}
     url = target_url(environment)
     child = child_environment(environment, url)
@@ -107,6 +146,34 @@ def test_runner_fails_closed_without_test_configuration(tmp_path, monkeypatch):
     assert main(["--output", str(tmp_path)]) == 2
     report = json.loads(Path(tmp_path, "summary.json").read_text())
     assert report["status"] == "BLOCKED" and report["production_access"] is False
+
+
+def test_device_gate_cannot_fall_back_to_optional_suites(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("PHASE1_DISPOSABLE_SERVER", MARKER)
+    monkeypatch.setenv("WORKFLOW_TEST_ADMIN_URL", LOCAL)
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DEVICE_REPO_PATH", raising=False)
+    prepare = Mock()
+    monkeypatch.setattr("backend.tools.verify_database_phase1.prepare_database", prepare)
+    assert main(["--require-device", "--output", str(tmp_path)]) == 2
+    prepare.assert_not_called()
+    assert json.loads(Path(tmp_path, "summary.json").read_text())["status"] == "BLOCKED"
+
+
+def test_device_suite_runner_rejects_missing_source_before_launching_tests(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from backend.tools.verify_device_phase6 import main as device_main
+
+    launch = Mock(side_effect=AssertionError("Must not start a process"))
+    monkeypatch.setattr("backend.tools.verify_device_phase6.subprocess.run", launch)
+    output = tmp_path / "evidence"
+    assert device_main(["--device", str(tmp_path / "missing"), "--output", str(output)]) == 2
+    launch.assert_not_called()
+    report = json.loads((output / "summary.json").read_text())
+    assert report["status"] == "BLOCKED" and report["physical_hardware"] == "NOT RUN"
 
 
 def test_runner_removes_inherited_pytest_selection_options():

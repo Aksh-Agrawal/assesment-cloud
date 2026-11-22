@@ -25,7 +25,9 @@ from app.core.models import Confidence, Profile
 from app.data.intelligence import load_intelligence
 from app.data.repo import Repository, SyncStatus
 from app.sync import service
+from app.sync.payloads import build_upload_payload
 from app.sync.scheduler import AutoSyncScheduler
+from app.sync.worker import SyncWorker
 from app.ui.controller import UIController
 from app.ui.device import DeviceConsole
 from sqlalchemy import select
@@ -83,6 +85,67 @@ def deliver(client, profile, mapping, set_id="biology-cell-practice-01"):
     assert client.post(path + "/deliveries", headers=ORIGIN,
         json={"link_id": mapping["link_id"]}).status_code == 201
     return path
+
+
+def test_phase6_offline_restart_lost_ack_exact_replay_and_revoked_download(client, setup_sync):
+    config, _, profiles, mappings, _, faults = setup_sync
+    profile = profiles[0]
+    mapping = next(item for item in mappings if item["id"] == profile["id"])
+    local = mapping["local_profile_id"]
+    deliver(client, profile, mapping)
+    service.run_cycle(config, refresh=True)
+    base = f"/api/v1/profile-content/{mapping['link_id']}"
+    params = {"local_profile_id": local, "pack_schema": 2}
+    headers = {"Authorization": "Bearer " + TOKEN}
+    [pack] = client.get(base + "/catalog", params=params, headers=headers).json()["packs"]
+    download = base + f"/packs/{pack['set_id']}/{pack['version']}"
+    data = client.get(download, params=params, headers=headers).content
+    assert sha256_bytes(data) == pack["sha256"] and len(data) == pack["size_bytes"]
+    # Assessment completion uses installed SQLite content with no network cycle.
+    with Repository(config.database_path) as repo:
+        assessment = AssessmentApplication(repo)
+        assessment.start_test(local, pack["set_id"], pack["version"])
+        assessment.select_answer(assessment.current_question().correct_key)
+        assessment.set_confidence(Confidence.SURE)
+        assessment.request_submit()
+        assessment.submit()
+        identity = assessment.engine.attempt.id
+        original = build_upload_payload(repo, identity)
+        assert repo.get_attempt_sync_state(identity).status is SyncStatus.PENDING
+    with Repository(config.database_path) as repo:
+        assert repo.quick_check().ok
+        assert build_upload_payload(repo, identity) == original
+
+    def lose_committed_ack(request):
+        result = client.put(str(request.url), content=request.content, headers=dict(request.headers))
+        assert result.status_code == 201, result.text
+        return httpx.ReadTimeout("Synthetic acknowledgement loss after cloud commit")
+
+    faults["/api/v1/attempts/"] = lose_committed_ack
+    now = datetime.now(UTC)
+    with Repository(config.database_path) as repo, service.DeviceApi(config).attempts() as sync:
+        first = SyncWorker(repo, sync, clock=lambda: now + timedelta(days=1)).run_sync_once()
+        assert first.transient_failures == 1
+        assert repo.get_attempt_sync_state(identity).status is SyncStatus.FAILED
+        assert build_upload_payload(repo, identity) == original
+        faults.clear()
+        retried = SyncWorker(repo, sync, clock=lambda: now + timedelta(days=2)).run_sync_once()
+        assert retried.synced == 1
+        assert repo.get_attempt_sync_state(identity).status is SyncStatus.SYNCED
+        assert sync.upload_attempt(original, identity).status_code == 200
+    history_path = BASE + f"/profiles/{profile['id']}/history"
+    [history] = client.get(history_path).json()["items"]
+    assert history["attempt_id"] == identity
+    analytics_path = BASE + f"/profiles/{profile['id']}/analytics/knowledge"
+    evidence = client.get(analytics_path).json()["overall"]
+    assert evidence["graded"] == 1 and evidence["quadrants"]["confident_correct"] == 1
+    service.run_cycle(config, refresh=True)
+    with Repository(config.database_path) as repo:
+        assert [row["attempt_id"] for row in repo.completed_results(local)] == [identity]
+    assert client.delete(BASE + f"/profiles/{profile['id']}/links/{mapping['link_id']}", headers=ORIGIN).status_code == 200
+    assert client.get(download, params=params, headers=headers).status_code == 403
+    assert client.get(history_path).json()["items"][0]["attempt_id"] == identity
+    assert client.get(analytics_path).json()["overall"] == evidence
 
 
 def test_unlink_retries_restart_and_switch_accounts_without_moving_attempts(client, setup_sync):
@@ -236,6 +299,8 @@ def test_device_figure_and_delayed_recovery(client, setup_sync):
     pack["set"]["id"] = "pi-fresh-recovery"
     pack["questions"] = [dict(question, id="new-cell-theory", question_text="How are new cells formed?")]
     publish(client, pack=pack)
+    # Phase 5 deliberately limits fresh recovery candidates to selected Practice content.
+    select_pack(client, profile, set_id=pack["set"]["id"])
     later = now + timedelta(days=7, seconds=1)
     client.app.state.clock = lambda: later
     assert client.post(BASE + "/auth/login", headers=ORIGIN, json={
@@ -261,6 +326,7 @@ def test_device_figure_and_delayed_recovery(client, setup_sync):
     pack["questions"] = [dict(question, id="new-cell-theory-retention",
                               question_text="What must already exist before a new cell is formed?")]
     publish(client, pack=pack)
+    select_pack(client, profile, set_id=pack["set"]["id"])
     day_three = later + timedelta(days=3)
     client.app.state.clock = lambda: day_three
     assert client.post(BASE + "/auth/login", headers=ORIGIN, json={

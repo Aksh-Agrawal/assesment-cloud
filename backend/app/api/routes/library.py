@@ -74,80 +74,64 @@ def publish_to_library(
 
 @router.get("/api/v1/student/library")
 def browse(
-    session: DB,
-    account: Student,
-    profile_id: UUID | None = None,
-    subject: str | None = None,
-    chapter: str | None = None,
+    session: DB, account: Student, profile_id: UUID | None = None,
+    subject: str | None = Query(default=None, max_length=200),
+    chapter: str | None = Query(default=None, max_length=200),
     search: str = Query(default="", max_length=200),
-    selected: bool | None = None,
-    saved: bool | None = None,
+    selected: bool | None = None, saved: bool | None = None,
     category: Literal["general", "iat"] | None = None,
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=50, ge=1, le=100),
+    exam: Literal["JEE Main", "IAT", "Other"] | None = None,
+    source: Literal["My upload", "Sample", "Published question bank"] | None = None,
+    collection: bool = False,
+    sort: Literal["grouped", "alphabetical", "recent", "questions"] = "grouped",
+    offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=100),
 ):
-    query = (
-        latest_packs(account.id)
-        .join(QuestionSet, QuestionSet.set_id == QuestionPack.set_id)
-        .add_columns(QuestionSet.owner_account_id)
-    )
-    if category is not None:
-        official_iat = QuestionSet.owner_account_id.is_(None) & iat_pack(QuestionPack.set_id, QuestionPack.title)
-        query = query.where(official_iat if category == "iat" else ~official_iat)
+    from backend.app.services.library_catalog import catalog_query, catalog_view, ordering
+
     if profile_id is not None:
         owned(session, account, profile_id)
     elif selected is not None:
         raise HTTPException(422, "Choose a study profile to filter selections")
-    selections = {}
-    saved_sets = set(session.scalars(select(SavedLibraryItem.set_id).where(
-        SavedLibraryItem.account_id == account.id, SavedLibraryItem.status == "saved")))
-    if saved is not None:
-        query = query.where(QuestionPack.set_id.in_(saved_sets) if saved else ~QuestionPack.set_id.in_(saved_sets))
+    query = catalog_query(account.id, profile_id, exam=exam, subject=subject, chapter=chapter,
+                          search=search, selected=selected, saved=saved, source=source, collection=collection)
+    # Keep the historical category contract for existing clients; the new UI uses exam.
+    if category is not None:
+        legacy_iat = QuestionSet.owner_account_id.is_(None) & iat_pack(QuestionPack.set_id, QuestionPack.title)
+        query = query.where(legacy_iat if category == "iat" else ~legacy_iat)
+    rows = session.execute(query.order_by(*ordering(sort, account.id, collection=collection)).offset(offset).limit(limit + 1)).all()
+    return {"items": [catalog_view(row) for row in rows[:limit]],
+            "next_offset": offset + limit if len(rows) > limit else None}
+
+
+@router.get("/api/v1/student/library/facets")
+def catalog_facets(
+    session: DB, account: Student,
+    profile_id: UUID | None = None,
+    exam: Literal["JEE Main", "IAT", "Other"] | None = None,
+    subject: str | None = Query(default=None, max_length=200),
+    search: str = Query(default="", max_length=200),
+    selected: bool | None = None, saved: bool | None = None,
+    source: Literal["My upload", "Sample", "Published question bank"] | None = None,
+    collection: bool = False,
+    offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100),
+):
+    from sqlalchemy import func
+
+    from backend.app.services.library_catalog import catalog_query, taxonomy
+
     if profile_id is not None:
-        selections = {
-            row.set_id: str(row.id)
-            for row in session.scalars(
-                select(LibrarySelection).where(
-                    LibrarySelection.study_profile_id == profile_id,
-                    LibrarySelection.student_account_id == account.id,
-                    LibrarySelection.status == "active",
-                )
-            )
-        }
-    if subject:
-        query = query.where(QuestionPack.subject == subject)
-    if chapter:
-        query = query.where(QuestionPack.chapter == chapter)
-    if search:
-        query = query.where(
-            QuestionPack.title.ilike(
-                "%" + search.replace("%", r"\%").replace("_", r"\_") + "%", escape="\\"
-            )
-        )
-    if selected is not None:
-        query = query.where(
-            QuestionPack.set_id.in_(selections)
-            if selected
-            else ~QuestionPack.set_id.in_(selections)
-        )
-    rows = session.execute(
-        query.order_by(QuestionPack.subject, QuestionPack.set_id).offset(offset).limit(limit + 1)
-    ).all()
-    return {
-        "items": [
-            {
-                **pack_view(p),
-                "selection_id": selections.get(p.set_id),
-                "saved": p.set_id in saved_sets,
-                "origin": "student" if owner_id is not None else "official",
-                "availability": "available",
-                "platforms": ["pi", "web"],
-                "web_practice": "available",
-            }
-            for p, owner_id in rows[:limit]
-        ],
-        "next_offset": offset + limit if len(rows) > limit else None,
-    }
+        owned(session, account, profile_id)
+    elif selected is not None:
+        raise HTTPException(422, "Choose a study profile to filter selections")
+    e, s, source_field = taxonomy()
+    query = catalog_query(account.id, profile_id, exam=exam, subject=subject, search=search,
+                          selected=selected, saved=saved, source=source, collection=collection)
+    query = query.with_only_columns(e.label("exam"), s.label("subject"), QuestionPack.chapter,
+        source_field.label("source"), func.count().label("sets"), func.sum(QuestionPack.question_count).label("questions"))
+    rows = session.execute(query.group_by(e, s, QuestionPack.chapter, source_field)
+        .order_by(e, s, QuestionPack.chapter, source_field).offset(offset).limit(limit + 1)).mappings().all()
+    return {"items": [dict(row) for row in rows[:limit]],
+            "next_offset": offset + limit if len(rows) > limit else None}
 
 
 @router.get("/api/v1/student/library/streams/neet")
@@ -196,11 +180,25 @@ def versions(set_id: str, session: DB, account: Student):
 
 
 @router.get("/api/v1/student/library/{set_id}")
-def detail(set_id: str, session: DB, account: Student):
-    row = latest(session, set_id, account.id)
+def detail(set_id: str, session: DB, account: Student, profile_id: UUID | None = None):
+    from collections import Counter
+
+    from backend.app.services.library_catalog import catalog_query, catalog_view
+
+    if profile_id is not None:
+        owned(session, account, profile_id)
+    row = session.execute(catalog_query(account.id, profile_id).where(QuestionPack.set_id == set_id)).first()
     if row is None:
         raise HTTPException(404, "Library item not found")
-    return {**pack_view(row), "platforms": ["pi", "web"], "web_practice": "available"}
+    # Decode one authorized current version only on demand. Never return questions/answers.
+    data = session.scalar(select(ContentVersion.data).where(ContentVersion.pack_id == row[0].id))
+    content = json.loads(data)
+    topics = Counter(q.get("topic") for q in content["questions"] if q.get("topic"))
+    difficulties = Counter(str(q["difficulty"]) for q in content["questions"] if q.get("difficulty") is not None)
+    return {**catalog_view(row), "marking": content["set"].get("marking"),
+            "topics": dict(topics), "difficulties": dict(difficulties),
+            "can_edit": row.source == "My upload", "pi_compatible": row[0].schema_version <= 2,
+            "published_at": row[0].published_at}
 
 
 class SelectInput(BaseModel):
@@ -221,12 +219,15 @@ def selected_content(profile_id: UUID, session: DB, account: Student):
         .order_by(LibrarySelection.created_at)
     )
     active = list(rows)
-    from backend.app.services.device_operations import pending_removal
+    from backend.app.services.library import selection_views
+
+    pending = select(ProfileContentDelivery.selection_id).where(
+        ProfileContentDelivery.operation == "remove", ProfileContentDelivery.status != "removed")
     removed = session.scalars(select(LibrarySelection).where(
         LibrarySelection.study_profile_id == profile_id, LibrarySelection.student_account_id == account.id,
-        LibrarySelection.status == "removed"))
-    active.extend(row for row in removed if pending_removal(session, row.id))
-    return [selection_view(session, row) for row in active]
+        LibrarySelection.status == "removed", LibrarySelection.id.in_(pending)))
+    active.extend(removed)
+    return selection_views(session, active)
 
 
 @router.post(PREFIX, status_code=201)
@@ -468,18 +469,16 @@ def device_history(
 ):
     """Completed summaries only, authorized by the same exact device/profile link."""
     from backend.app.db.models import Attempt, StudentAccount
-    from backend.app.services.practice import history_view, owned_attempt_query
+    from backend.app.services.practice import history_views, owned_attempt_query
 
     link = device_link(session, device, link_id, local_profile_id)
     account = session.get(StudentAccount, link.student_account_id)
     rows = session.scalars(owned_attempt_query(account).where(
         Attempt.study_profile_id == link.study_profile_id
     ).order_by(Attempt.completed_at.desc(), Attempt.device_attempt_id.desc()).offset(offset).limit(limit + 1)).all()
-    items = []
-    for row in rows[:limit]:
-        item = history_view(session, row)
+    items = history_views(session, account, rows[:limit])
+    for item in items:
         item["question_count"] = sum(item["result"].get(key, 0) for key in ("correct", "wrong", "skipped"))
-        items.append(item)
     return {"items": items,
             "next_offset": offset + limit if len(rows) > limit else None}
 

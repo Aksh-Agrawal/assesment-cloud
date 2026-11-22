@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { studentApi, type Selection } from "@/lib/student-api";
 import { useToast } from "@/components/toast";
+import ContentImporter from "@/components/content-importer";
 
 export type Question = {
   id: string;
@@ -281,6 +282,8 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
 
   return (
     <section className="student-uploads-section">
+      <ContentImporter key={profileId} profileId={profileId} />
+      <details><summary>Manage published sets and legacy JSON builder</summary>
       <div className="section-header">
         <div>
           <h2>My Uploads</h2>
@@ -346,7 +349,7 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
           </div>
         )}
         <p className="note-text">
-          PDF reference resources are deferred. Upload a compatible JSON MCQ pack or use the builder.
+          Existing JSON packs and published versions remain available here. Use Create or Import above for documents and durable drafts.
         </p>
       </div>
 
@@ -632,6 +635,7 @@ export default function StudentUploads({ profileId }: { profileId: string }) {
           </div>
         </div>
       )}
+      </details>
     </section>
   );
 }

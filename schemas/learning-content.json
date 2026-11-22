@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "content_types": {"practice_assessment": "Practice assessment", "learning_resource": "Learning resource", "assignment": "Assignment"},
+  "assignment_types": {"online_assessment": "Online assessment", "file_submission": "File submission", "written_response": "Written response", "resource_task": "Resource-based task"},
+  "resource_types": {"document": "Document", "notes": "Study notes", "worksheet": "Worksheet", "formula_sheet": "Formula sheet", "reference": "Reference", "image": "Image", "spreadsheet": "Spreadsheet"},
+  "submission_states": {"draft": "Draft", "submitted": "Submitted", "late": "Submitted late", "under_review": "Under review", "reviewed": "Reviewed", "returned": "Returned for revision", "resubmitted": "Resubmitted"},
+  "task_states": {"not_started": "Not started", "in_progress": "In progress", "completed": "Completed", "archived": "Archived"}
+}

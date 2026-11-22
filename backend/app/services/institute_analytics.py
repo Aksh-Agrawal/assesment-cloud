@@ -88,6 +88,7 @@ def institute_analytics(session, institute_id):
         .where(
             InstituteAssignment.institute_id == institute_id,
             InstituteAssignment.status == "active",
+            InstituteAssignment.assignment_type == "online_assessment",
         )
         .order_by(InstituteAssignment.created_at.desc(), InstituteAssignment.id)
     ).all()
@@ -101,6 +102,7 @@ def institute_analytics(session, institute_id):
         .where(
             InstituteAssignment.institute_id == institute_id,
             InstituteAssignment.status == "active",
+            InstituteAssignment.assignment_type == "online_assessment",
             InstituteMembership.status == "active",
             InstituteMembership.study_profile_id == AssignmentRecipient.study_profile_id,
             StudyProfile.status == "active",

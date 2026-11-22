@@ -4,16 +4,18 @@ import json
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 
 from backend.app.db.models import (
     Attempt,
     ContentVersion,
     LibrarySelection,
     PracticeSession,
+    QuestionMetadata,
     QuestionPack,
     QuestionSet,
 )
+from backend.app.services.concepts import CALCULATION_VERSION, mapped_questions
 from backend.app.services.library import latest_packs
 from backend.app.services.pairing import _aware
 from backend.app.services.practice import fingerprint, owned_attempt_query, question_metadata
@@ -58,7 +60,36 @@ def project_evidence(session, account, attempts):
     ).all())
     versions = {(attempt.question_set_id, attempt.question_set_version)
                 for attempt in attempts if attempt.id not in draft_snapshots}
-    version_snapshots = {}
+    version_snapshots, version_refs, indexed = {}, {}, {}
+    identities = {(attempt.question_set_id, attempt.question_set_version) for attempt in attempts}
+    for version_id, set_id, version, sha256, count, subject, chapter, title in session.execute(
+        select(ContentVersion.id, ContentVersion.set_id, ContentVersion.version,
+               QuestionPack.sha256, QuestionPack.question_count, QuestionPack.subject,
+               QuestionPack.chapter, QuestionPack.title)
+        .join(QuestionPack, QuestionPack.id == ContentVersion.pack_id)
+        .join(QuestionSet, QuestionSet.set_id == ContentVersion.set_id)
+        .where(tuple_(ContentVersion.set_id, ContentVersion.version).in_(identities),
+               ContentVersion.state == "PUBLISHED", ContentVersion.set_id == QuestionPack.set_id,
+               ContentVersion.version == QuestionPack.version,
+               QuestionSet.owner_account_id.is_(None) | (QuestionSet.owner_account_id == account.id))
+    ):
+        version_refs[set_id, version] = (version_id, sha256, count, subject, chapter, title)
+    projections = defaultdict(dict)
+    if version_refs:
+        for item in session.scalars(select(QuestionMetadata).where(
+            QuestionMetadata.content_version_id.in_([ref[0] for ref in version_refs.values()]),
+            QuestionMetadata.calculation_version == CALCULATION_VERSION,
+        )):
+            projections[item.content_version_id][item.question_id] = item
+        for key, (version_id, digest, count, subject, chapter, title) in version_refs.items():
+            items = projections[version_id]
+            if len(items) == count and all(item.source_sha256 == digest for item in items.values()):
+                indexed[key] = {"set": {"subject": subject, "chapter": chapter, "title": title},
+                                "questions": [{"id": item.question_id, "topic": item.topic,
+                                               "difficulty": item.difficulty,
+                                               "indexed_type": item.question_type} for item in items.values()]}
+        versions -= indexed.keys()
+    mappings = mapped_questions(session, [ref[0] for ref in version_refs.values()])
     if versions:
         for set_id, version, data in session.execute(
             select(ContentVersion.set_id, ContentVersion.version, ContentVersion.data)
@@ -72,7 +103,7 @@ def project_evidence(session, account, attempts):
     rows, history = [], []
     for attempt in attempts:
         version_id = (attempt.question_set_id, attempt.question_set_version)
-        snapshot = draft_snapshots.get(attempt.id) or version_snapshots.get(version_id) or {}
+        snapshot = draft_snapshots.get(attempt.id) or indexed.get(version_id) or version_snapshots.get(version_id) or {}
         meta = snapshot.get("set", {})
         questions = {question["id"]: question for question in snapshot.get("questions", [])}
         identity = {
@@ -83,6 +114,8 @@ def project_evidence(session, account, attempts):
             "version": version_id[1],
             "subject": meta.get("subject"),
             "chapter": meta.get("chapter"),
+            "content_version_id": version_refs[version_id][0] if version_id in version_refs else None,
+            "context": "institute" if attempt.institute_assignment_id else "personal",
         }
         marking = {"correct": attempt.marking_correct, "wrong": attempt.marking_wrong,
                    "skip": attempt.marking_skip}
@@ -90,14 +123,20 @@ def project_evidence(session, account, attempts):
         for answer in attempt.responses:
             # Score browser responses on submission and use the same persisted
             # verdict for Pi as History. No re-grading against newer versions.
+            question = questions.get(answer.question_id)
+            metadata = question_metadata(question)
+            if question and "indexed_type" in question:
+                metadata["question_type"] = question["indexed_type"]
             rows.append({
-                **identity, **question_metadata(questions.get(answer.question_id)),
+                **identity, **metadata,
                 "question_id": answer.question_id,
                 "response_id": answer.device_response_id,
                 "outcome": outcome(answer.selected_key, answer.is_correct),
                 "confidence": answer.confidence,
                 "response_time_ms": answer.response_time_ms or None,
                 "marked_review": answer.marked_review,
+                "selected_key": answer.selected_key,
+                "concepts": mappings.get((identity["content_version_id"], answer.question_id), []),
             })
     return rows, history
 
@@ -121,12 +160,32 @@ def selected_topics(session, account, profile_id):
         LibrarySelection.status == "active",
     )
     query = (
-        latest_packs(account.id).with_only_columns(ContentVersion.data)
+        latest_packs(account.id).with_only_columns(ContentVersion.id, QuestionPack.subject,
+            QuestionPack.chapter, QuestionPack.sha256, QuestionPack.question_count)
         .join(ContentVersion, ContentVersion.pack_id == QuestionPack.id)
         .where(QuestionPack.set_id.in_(selections)).order_by(QuestionPack.set_id)
-        .execution_options(yield_per=32)
     )
-    for data in session.scalars(query):
+    catalog = query.subquery()
+    indexed = set()
+    for version_id, subject, chapter, topic, count, expected in session.execute(
+        select(catalog.c.id, catalog.c.subject, catalog.c.chapter, QuestionMetadata.topic,
+               func.count().over(partition_by=catalog.c.id), catalog.c.question_count)
+        .join(QuestionMetadata, QuestionMetadata.content_version_id == catalog.c.id)
+        .where(QuestionMetadata.source_sha256 == catalog.c.sha256,
+               QuestionMetadata.calculation_version == CALCULATION_VERSION).distinct()
+    ):
+        if count == expected:
+            indexed.add(version_id)
+            if topic:
+                yield {"subject": subject, "chapter": chapter, "topic": topic}
+    # Compatibility for unindexed legacy content. Reconciliation removes this
+    # fallback without changing immutable bytes or inventing taxonomy labels.
+    if session.scalar(select(catalog.c.id).where(catalog.c.id.not_in(indexed)).limit(1)) is None:
+        return
+    fallback = select(ContentVersion.data).where(
+        ContentVersion.id.in_(select(catalog.c.id)), ContentVersion.id.not_in(indexed),
+    ).execution_options(yield_per=32)
+    for data in session.scalars(fallback):
         snapshot = json.loads(data)
         metadata = snapshot["set"]
         for question in snapshot["questions"]:
@@ -201,11 +260,13 @@ def knowledge_map(session, account, profile_id, window, offset, limit, *,
     }
 
 
-def trend_points(batches, period, *, subject=None, chapter=None, topic_id=None):
+def trend_points(batches, period, *, subject=None, chapter=None, topic_id=None, concept_id=None):
     """Aggregate real observed responses. Database batches contain distinct attempts."""
     buckets = defaultdict(Counter)
     for rows in batches:
         for row in unique_evidence(rows):
+            if concept_id and str(concept_id) not in {str(item["id"]) for item in row.get("concepts", [])}:
+                continue
             if row["outcome"] not in {"correct", "wrong"}:
                 continue
             if subject is not None or chapter is not None or topic_id:

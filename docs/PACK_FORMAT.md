@@ -1,6 +1,6 @@
 # Question Pack Format
 
-`schemas/pack.schema.json` is the normative JSON Schema Draft 2020-12 contract for pack schema version `1`.
+`schemas/pack.schema.json` is the normative JSON Schema Draft 2020-12 contract for pack schema versions `1` and `2`.
 
 ## Version 1 rules
 
@@ -29,3 +29,21 @@ JSON Schema validates each value and object shape, but the future pack validator
 - the pack or manifest passes the future integrity/signature policy.
 
 In a design that allowed options in arbitrary order, JSON Schema would need more elaborate constraints and still would not conveniently express all cross-field uniqueness rules. Version 1 avoids ambiguity by requiring the literal order `A`, `B`, `C`, `D`; a future schema version must retain an explicit validator check if it relaxes that ordering.
+
+## Version 2 and reviewed imports
+
+Version 2 retains four-option MCQs and supports numeric questions with an empty
+`options` array and a verified decimal `correct_key`. The canonical validator
+checks the supported numeric syntax. Descriptive answers are not graded Pi packs.
+
+Universal import candidates are editable drafts, not pack schema objects. They
+retain source filename/page/number, warnings, review flags, educational metadata
+and resource image references. See [import API contract](UNIVERSAL_IMPORT_API.md).
+Publication reuses `uploads.save_pack`, canonical validation and immutable
+QuestionSet / QuestionPack / ContentVersion storage. No new assessment format was
+added in Phase 3. Source uploads do not alter existing packs or scores.
+
+This importer emits text-only graded packs: referenced JSON media/solutions and
+attached images require an ungraded resource until media bundling is supported.
+PDF/DOCX diagrams remain in the privately retained original, with review warnings.
+Existing media-aware publication/delivery paths remain separate and unchanged.

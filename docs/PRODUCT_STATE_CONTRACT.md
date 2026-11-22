@@ -140,3 +140,49 @@ scoped. Analytics remains unavailable; no new calculations or unrelated features
 Local software tests and rendered previews do not certify physical display/touch/GPIO,
 NetworkManager privileges, boot/reboot or deployed hosting. Record physical acceptance
 separately at 800×480 logical and 800×600 physical.
+
+## Phase 2 Library navigation and display taxonomy
+
+Current Library behavior is documented in
+[Library restructuring report](LIBRARY_RESTRUCTURING_REPORT.md). Explore uses one
+server-paginated catalog, with verified display categories and conservative source
+labels. My Library is account saves plus owned uploads; Practice is profile-scoped
+selection and device operations; Assignments links to the existing institute screen.
+Saving and Practice membership remain independent. Private uploads use the existing
+JSON/manual editor and immutable version semantics. No schema or Pi protocol changes
+are introduced. Older statements about title-derived sample/Official badges or
+separate Sample/IAT/NEET/My Uploads navigation no longer describe the new Library UI.
+Original metadata remains stored. Unknown exam metadata is shown under Other and
+never silently relabelled. A successful Phase 2 production build and rendered Edge
+verification remain outstanding; this is not a deployment-readiness claim.
+
+## Phase 4 content types and workflow ownership
+
+`schemas/learning-content.json` defines three separate content types:
+practice_assessment, learning_resource and assignment. Resources and file/written
+submissions are never routed through automatic assessment scoring or Pi pack
+delivery. Personal study tasks are student-owned plans, not institute assignments.
+
+Online institute assignments retain exact QuestionPack/Attempt semantics and
+informational due dates. File/written/resource assignments use explicit availability,
+late acceptance, private drafts, immutable submitted revisions and appended teacher
+feedback. Membership withdrawal stops new work/staff access while retaining owned
+student historical submission reads. No resource ID alone grants sharing access.
+See [Phase 4 contract](ASSIGNMENT_RESOURCE_API.md) for permitted transitions and
+the [verification report](ASSIGNMENT_RESOURCE_MANAGEMENT_REPORT.md) for readiness.
+
+## Phase 5 knowledge evidence and reviewed concepts
+
+Analytics now has a local implementation over owned Web/Pi attempt evidence.
+The earlier statement that Analytics remains unavailable does not describe this
+working tree. Recorded-topic history remains available alongside reviewed concepts;
+unmapped questions are never assigned a canonical concept from their title.
+Concept mappings refer to exact immutable content versions and have append-only
+review decisions. Missing confidence, explicit Unrated, skipped and ungraded
+responses retain separate meanings. Concept counts cannot be summed as a profile
+denominator when a question maps to several concepts.
+
+Recovery, retention and simulated strategy results expose their supporting evidence
+and limits; they do not certify mastery or predict an exam score. Acceptance is
+incomplete: PostgreSQL/HTTP, production-build and rendered Edge checks remain open.
+See the [Phase 5 implementation and verification report](KNOWLEDGE_INTELLIGENCE_PHASE5_REPORT.md).

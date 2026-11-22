@@ -428,6 +428,7 @@ export default function StudentPortal({ route }: { route: string[] }) {
               </button>
             </form>
             <div className={authStyles.switch}>
+              {section === "login" && <Link href="/forgot-password">Forgot password?</Link>}
               <span>{section === "register" ? "Already have an account?" : "New here?"}</span>
               <Link href={section === "register" ? "/login" : "/register"}>
                 {section === "register" ? "Log in" : "Create a student account"}

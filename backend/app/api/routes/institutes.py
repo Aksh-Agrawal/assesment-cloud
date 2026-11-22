@@ -394,7 +394,13 @@ def group_member(institute_id: UUID, group_id: UUID, body: GroupMember, session:
 
 
 class AssignmentInput(Input):
-    pack_id: int
+    pack_id: int | None = None
+    assignment_type: Literal["online_assessment", "file_submission", "written_response", "resource_task"] = "online_assessment"
+    asset_ids: list[UUID] = Field(default_factory=list, max_length=10)
+    publish: bool = True
+    accept_late: bool = True
+    max_score: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    subject: str = Field(default="", max_length=64)
     title: str = Field(min_length=1, max_length=200)
     instructions: str = Field(default="", max_length=4000)
     available_from: datetime | None = None
@@ -429,7 +435,21 @@ def assignment(
     institute_id: UUID, body: AssignmentInput, request: Request, session: DB, user: User
 ):
     require_staff(session, user, institute_id)
-    pack = published_pack(session, body.pack_id)
+    pack = None
+    if body.assignment_type == "online_assessment":
+        if body.pack_id is None:
+            raise HTTPException(422, "Choose published content for an online assessment")
+        pack = published_pack(session, body.pack_id)
+        if body.max_score is not None:
+            raise HTTPException(422, "Online assessment scoring uses the existing question pack")
+    elif body.pack_id is not None:
+        raise HTTPException(422, "File and written assignments do not use question packs")
+    from backend.app.db.models import AssignmentAttachment
+    from backend.app.services.learning_resources import source_for
+
+    assets = [source_for(session, aid, staff_id=user.id) for aid in set(body.asset_ids)]
+    if sum(a.byte_size for a in assets) > 20 * 1024 * 1024:
+        raise HTTPException(413, "Use assignment attachments totaling 20 MB or less")
     ids = set(body.membership_ids)
     for gid in set(body.group_ids):
         group = session.get(InstituteGroup, gid)
@@ -453,16 +473,21 @@ def assignment(
         id=uuid4(),
         institute_id=institute_id,
         created_by_staff_id=user.id,
-        pack_id=pack.id,
+        pack_id=pack.id if pack else None,
+        assignment_type=body.assignment_type,
+        accept_late=True if pack else body.accept_late,
+        max_score=body.max_score,
+        subject=body.subject,
         title=body.title,
         instructions=body.instructions,
         available_from=available,
         due_at=body.due_at,
-        status="active",
+        status="active" if body.publish else "draft",
         created_at=now,
     )
     session.add(row)
     session.flush()
+    session.add_all([AssignmentAttachment(assignment_id=row.id, asset_id=a.id) for a in assets])
     session.add_all(
         [
             AssignmentRecipient(
@@ -475,14 +500,15 @@ def assignment(
         ]
     )
     session.commit()
-    return {"id": row.id, "title": row.title, "version": pack.version, "recipients": len(members)}
+    return {"id": row.id, "title": row.title, "version": pack.version if pack else None,
+            "assignment_type": row.assignment_type, "recipients": len(members)}
 
 
 @router.get(STAFF + "/{institute_id}/assignments")
 def assignments(institute_id: UUID, session: DB, user: User):
     require_staff(session, user, institute_id)
     return [
-        {"id": a.id, "title": a.title, "status": a.status, "due_at": a.due_at}
+        {"id": a.id, "title": a.title, "status": a.status, "due_at": a.due_at, "assignment_type": a.assignment_type}
         for a in session.scalars(
             select(InstituteAssignment).where(InstituteAssignment.institute_id == institute_id)
         )

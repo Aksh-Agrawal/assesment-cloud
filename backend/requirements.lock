@@ -33,3 +33,4 @@ tzdata==2026.5
 uvicorn==0.54.0
 pymupdf==2.1
 python-multipart==0.0.33
+Pillow==13.0.0

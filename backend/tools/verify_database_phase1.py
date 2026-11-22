@@ -35,8 +35,9 @@ REQUIRED = (
     "backend/tests/test_practice.py::test_server_scoring_result_review_retry_and_conflict[postgres]",
 )
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-# Only tests needing a separate device checkout or optional image preparation
-# dependency may skip. All other backend/API/security suites are mandatory,
+# Only tests needing a separate device checkout may skip in the core DB job.
+# Pillow is locked and required now; image preparation is no longer optional.
+# All other backend/API/security suites are mandatory,
 # including future test files discovered in these two directories.
 OPTIONAL_FILES = {
     "backend/tests/test_auto_sync_e2e.py", "backend/tests/test_content_end_to_end.py",
@@ -44,8 +45,8 @@ OPTIONAL_FILES = {
     "backend/tests/test_library_e2e.py", "backend/tests/test_postgresql.py",
     "backend/tests/test_profile_link_e2e.py", "backend/tests/test_unified_device_sync.py",
     "backend/tests/test_workflow_e2e.py", "tests/test_contract_files.py",
-    "backend/tests/test_jee_pack_preparation.py",
 }
+DEVICE_FILES = frozenset(OPTIONAL_FILES)
 MANDATORY_FILES = frozenset(
     path.relative_to(REPOSITORY_ROOT).as_posix()
     for folder in ("backend/tests", "tests")
@@ -128,7 +129,7 @@ def prepare_database(url):
 
 def child_environment(environment, url):
     child = {key: value for key, value in environment.items()
-             if not key.startswith("SUPABASE_") and key not in PG_OVERRIDES and key not in {
+             if not key.startswith(("SUPABASE_", "ASSESS_")) and key not in PG_OVERRIDES and key not in {
                  "DATABASE_URL", "DATABASE_AUDIT_URL", "WORKFLOW_TEST_ADMIN_URL", "TEST_DATABASE_URL",
                  "ADMIN_AUTH_SECRET", "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_CURRENT_TEST",
              }}
@@ -199,7 +200,11 @@ def evidence_summary(path, token, *, required=REQUIRED, mandatory_files=MANDATOR
         "mandatory_cases": len(mandatory),
         "skipped": sorted(node for node, phases in reports.items()
                           if any(p["outcome"] == "skipped" for p in phases)),
-        "optional_collection_skips": evidence["collection_skips"],
+        "collection_skips": evidence["collection_skips"],
+        "optional_collection_skips": sorted(node for node in evidence["collection_skips"]
+                                            if node.split("::", 1)[0] not in mandatory_files),
+        "required_collection_skips": sorted(node for node in evidence["collection_skips"]
+                                            if node.split("::", 1)[0] in mandatory_files),
         "required_not_passed": sorted((set(required) | mandatory) - passed),
         "deselected_required": sorted(node for node in evidence["deselected"]
                                       if node.split("::", 1)[0] in mandatory_files or node in required),
@@ -215,6 +220,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("artifacts/phase1"))
     parser.add_argument("--preflight-only", action="store_true")
+    parser.add_argument("--require-device", action="store_true",
+                        help="Require the separate device checkout and every device/cloud suite")
     args = parser.parse_args(argv)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -225,6 +232,21 @@ def main(argv=None):
     try:
         url = target_url(os.environ)
         environment = child_environment(os.environ, url)
+        result["cloud_revision"] = subprocess.run(
+            ["git", "-C", str(REPOSITORY_ROOT), "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+        mandatory_files = MANDATORY_FILES
+        if args.require_device:
+            device = Path(environment.get("DEVICE_REPO_PATH", ""))
+            if not (device / "app/data/repo.py").is_file():
+                raise UnsafeTarget("--require-device needs DEVICE_REPO_PATH with the device source")
+            revision = subprocess.run(["git", "-C", str(device), "rev-parse", "HEAD"],
+                                      check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+            expected = environment.get("PHASE6_DEVICE_REVISION")
+            if expected and revision != expected:
+                raise UnsafeTarget("Device checkout does not match PHASE6_DEVICE_REVISION")
+            result["device_revision"] = revision
+            mandatory_files = MANDATORY_FILES | DEVICE_FILES
         prepare_database(url)
         probe = (
             "from fastapi import FastAPI; from fastapi.testclient import TestClient; "
@@ -249,9 +271,10 @@ def main(argv=None):
                     "--phase1-evidence", str(evidence), "--phase1-token", token,
                     "-q", f"--junitxml={junit}",
                 ], env=environment, stdout=log, stderr=subprocess.STDOUT, timeout=1200)
-            result.update(evidence_summary(evidence, token))
+            result.update(evidence_summary(evidence, token, mandatory_files=mandatory_files))
             success = completed.returncode == result["pytest_exitstatus"] == 0 and not any(
                 result[key] for key in ("required_not_passed", "deselected_required",
+                                       "required_collection_skips",
                                        "missing_mandatory_files", "duplicate_nodes",
                                        "unexpected_reports", "collection_errors")
             )

@@ -2,6 +2,17 @@
 
 # Device/cloud API contract (v1)
 
+## Phase 6 compatibility verification
+
+The cloud now batches authorized History summaries without changing this wire
+format, stable UUIDs, result fields, exact content versions or device-scoped detail
+authorization. No new device payload, SQLite migration or OTA release is required.
+The integration regression includes offline restart, a lost cloud acknowledgement,
+same-payload retry, one History/Analytics result and revoked download denial.
+Execution and physical acceptance are tracked separately in
+[the Phase 6 report](PHASE6_PLATFORM_INTEGRATION_REPORT.md); test existence is not
+proof of a passed device gate.
+
 The device repository owns its HTTP clients and validation copies of formats. The
 independent `assasement-cloud` repository owns endpoint implementations, device
 registry, approval, server persistence, dashboards, storage and cloud deployment.

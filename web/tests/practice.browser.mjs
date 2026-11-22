@@ -79,8 +79,8 @@ try {
   assert.equal(publication.status, 0, publication.stderr);
   await page.goto(webOrigin + "/library/" + profileId);
   await page.getByRole("button", { name: "Add to Practice", exact: true }).click();
-  await page.getByText("Added to Practice.", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
+  await page.getByText("Added to Practice for this study profile.", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "Open Practice", exact: true }).first().click();
   page.on("console", recordConsoleError);
   await page.getByRole("link", { name: "Practice on Web", exact: true }).click();
   await page.getByRole("heading", { name: "Set up your practice", exact: true }).waitFor();

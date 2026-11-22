@@ -1,3 +1,4 @@
+import { openSaveOptions, openPiOptions } from "./library-browser-actions.mjs";
 // Real Edge + Next proxy + cloud HTTP routes + device reconciliation and SQLite.
 import assert from "node:assert/strict";
 import { seedJeeMainStream } from "./browser-stream-fixture.mjs";
@@ -104,17 +105,21 @@ run_cycle(config,refresh=True)
   const practice = webOrigin + "/practice/" + profileId;
   await page.goto(library);
   const main = page.getByRole("main");
-  await main.getByRole("button", { name: "Add to My Library", exact: true }).click();
-  await main.getByRole("button", { name: "Remove from My Library", exact: true }).waitFor();
+  await openSaveOptions(main);
+  await main.getByRole("button", { name: "Save to My Library", exact: true }).click();
+  await main.getByRole("button", { name: "Unsave", exact: true }).waitFor();
   await main.getByRole("button", { name: "My Library", exact: true }).click();
-  await main.getByRole("button", { name: "Remove from My Library", exact: true }).click();
-  await main.getByRole("button", { name: "Remove from My Library", exact: true }).waitFor({ state: "detached" });
-  await main.getByRole("button", { name: "General", exact: true }).click();
-  await main.getByRole("button", { name: "Add to My Library", exact: true }).click();
-  await main.getByRole("button", { name: "Remove from My Library", exact: true }).waitFor();
+  await openSaveOptions(main);
+  await main.getByRole("button", { name: "Unsave", exact: true }).click();
+  await main.getByRole("button", { name: "Unsave", exact: true }).waitFor({ state: "detached" });
+  await main.getByRole("button", { name: "Explore", exact: true }).click();
+  await openSaveOptions(main);
+  await main.getByRole("button", { name: "Save to My Library", exact: true }).click();
+  await main.getByRole("button", { name: "Unsave", exact: true }).waitFor();
   await main.getByRole("button", { name: "Add to Practice", exact: true }).click();
-  await main.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
+  await main.getByRole("link", { name: "Open Practice", exact: true }).first().click();
   await page.waitForURL(practice);
+  await openPiOptions(main);
   await main.getByRole("button", { name: "Send to Pi", exact: true }).click();
   await syncPi();
   await main.getByText("Ready on Pi", { exact: true }).waitFor();
@@ -125,11 +130,12 @@ run_cycle(config,refresh=True)
       await main.getByRole("button", { name: "Add to Practice", exact: true }).waitFor({ state: "detached" });
       await page.goto(library);
       await main.getByRole("button", { name: "Add to Practice", exact: true }).click();
-      await main.getByRole("link", { name: "Open Practice & Downloads", exact: true }).first().click();
+      await main.getByRole("link", { name: "Open Practice", exact: true }).first().click();
     } else {
       await main.getByRole("button", { name: "Add to Practice", exact: true }).click();
     }
     await syncPi();
+    await openPiOptions(main);
     await main.getByText("Ready on Pi", { exact: true }).waitFor();
     assert.equal(await main.locator(".pi-device-status-canonical").count(), 1);
     assert.equal(await main.getByText(/Removing|Removed from Pi|Content will become unavailable/).count(), 0);
@@ -143,8 +149,9 @@ run_cycle(config,refresh=True)
       await page.waitForFunction(() => !document.querySelector(".loading-status"));
       if (name === "library") {
         await main.getByRole("button", { name: "My Library", exact: true }).click();
-        await main.getByRole("button", { name: "Remove from My Library", exact: true }).waitFor();
-      } else await main.getByText("Ready on Pi", { exact: true }).waitFor();
+        await openSaveOptions(main);
+        await main.getByRole("button", { name: "Unsave", exact: true }).waitFor();
+      } else { await openPiOptions(main); await main.getByText("Ready on Pi", { exact: true }).waitFor(); }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await page.addScriptTag({ path: axePath });
       const violations = await page.evaluate(async () => (await window.axe.run({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] } })).violations);

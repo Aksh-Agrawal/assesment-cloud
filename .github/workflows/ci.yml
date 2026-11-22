@@ -1,25 +1,44 @@
 name: Verify cloud
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17
         env:
           POSTGRES_USER: assessment
           POSTGRES_PASSWORD: assessment
-          POSTGRES_DB: assessment_test
+          POSTGRES_DB: questraa_phase1_test
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U assessment -d assessment_test"
+          --health-cmd "pg_isready -U assessment -d questraa_phase1_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Aksh-Agrawal/assasement
+          ref: f3459e75a7d55d4ab6b0f8016b119add44660de3
+          path: startup
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - run: pip install -r backend/requirements.lock && pip install -e . --no-deps && pip install pytest ruff
+      - name: Install locked runtime and verification tools
+        run: |
+          python -m pip install -r backend/requirements.lock -r backend/requirements-ci-tools.lock
+          python -m pip install -e . --no-deps
+      - name: Install device source test prerequisites
+        run: |
+          python -m pip check
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0
       - run: ruff check backend shared schemas tests
       - name: Install PostgreSQL 17 clients
         run: |
@@ -31,12 +50,26 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/ci-postgresql.list >/dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql-client-17
-      - run: pytest -q
+      - name: Require disposable PostgreSQL and HTTP verification without required skips
+        run: python -m backend.tools.verify_database_phase1 --require-device --output artifacts/phase6/backend
         env:
+          DEVICE_REPO_PATH: ${{ github.workspace }}/startup
+          PHASE6_DEVICE_REVISION: f3459e75a7d55d4ab6b0f8016b119add44660de3
+          QT_QPA_PLATFORM: offscreen
+          PHASE1_DISPOSABLE_SERVER: questraa-phase1-disposable-v1
           PG_BIN: /usr/lib/postgresql/17/bin
-          TEST_DATABASE_URL: postgresql+psycopg://assessment:assessment@localhost:5432/assessment_test
+          WORKFLOW_TEST_ADMIN_URL: postgresql+psycopg://assessment:assessment@127.0.0.1:5432/questraa_phase1_test
+          TEST_DATABASE_URL: postgresql+psycopg://assessment:assessment@127.0.0.1:5432/questraa_phase1_test
+      - name: Upload backend verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-backend-verification
+          path: artifacts/phase6/backend
+          if-no-files-found: warn
   web:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: web
@@ -48,7 +81,75 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install local live-browser API dependencies
+        run: python -m pip install -r ../backend/requirements.lock
+      - name: Require complete frontend unit execution
+        run: |
+          mkdir -p ../artifacts/phase6
+          npm run test:ci
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse('../artifacts/phase6/web-unit.xml').getroot()
+          cases = list(root.iter('testcase'))
+          bad = [case.attrib.get('name') for case in cases
+                 if any(case.find(kind) is not None for kind in ('skipped', 'failure', 'error'))]
+          skipped = sum(int(s.attrib.get('skipped', 0)) for s in root.iter('testsuite'))
+          assert cases and not bad and not skipped, {'cases': len(cases), 'not_passed': bad, 'skipped': skipped}
+          print(f'{len(cases)} frontend cases passed; no skips')
+          PY
+      - name: Upload frontend unit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-web-unit
+          path: artifacts/phase6/web-unit.xml
+          if-no-files-found: warn
       - run: npm run lint
+      - run: npx next typegen
       - run: npm run typecheck
       - run: npm run build
+      - name: Install Microsoft Edge for rendered acceptance
+        run: npx playwright install --with-deps msedge
+      - name: Verify Library, imports, assignments and knowledge in rendered Edge
+        env:
+          LIBRARY_TEST_URL: http://127.0.0.1:3105
+          LIBRARY_SCREENSHOTS: ../artifacts/phase6/browser/library
+          IMPORT_TEST_URL: http://127.0.0.1:3105
+          IMPORT_TEST_OUTPUT: ../artifacts/phase6/browser/import
+          LEARNING_TEST_URL: http://127.0.0.1:3105
+          LEARNING_TEST_OUTPUT: ../artifacts/phase6/browser/assignments
+          KNOWLEDGE_TEST_URL: http://127.0.0.1:3105
+          KNOWLEDGE_TEST_OUTPUT: ../artifacts/phase6/browser/knowledge
+          PLATFORM_TEST_PYTHON: python
+        run: |
+          mkdir -p ../artifacts/phase6/browser
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3105 > ../artifacts/phase6/browser/server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          ready=false
+          for attempt in {1..60}; do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:3105/login > /dev/null; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat ../artifacts/phase6/browser/server.log
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            cat ../artifacts/phase6/browser/server.log
+            exit 1
+          fi
+          node tests/platform.browser.mjs
+      - name: Upload rendered acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-edge
+          path: artifacts/phase6/browser
+          if-no-files-found: warn

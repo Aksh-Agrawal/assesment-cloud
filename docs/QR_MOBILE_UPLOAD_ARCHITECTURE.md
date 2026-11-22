@@ -1,5 +1,17 @@
 # Architecture Audit & Design: QR-Based Mobile Quick Add Questions
 
+> Current implementation note (22 November 2026): Quick Add now renders the shared
+> Create or Import editor. The additive import API and durable worker supersede
+> the temporary PDF-only architecture proposed below. This original design is
+> retained as historical context; do not use its automatic delivery assumptions,
+> proposed signed-upload path, or version-1-only wording as current behavior.
+> See [current API](UNIVERSAL_IMPORT_API.md) and
+> [implementation/verification report](UNIVERSAL_UPLOAD_IMPLEMENTATION_REPORT.md).
+> QR tokens still expire after ten minutes and recheck the original live grant.
+> Refreshing a valid link lists only imports created by that session. Device
+> polling projects durable processing/review/failure state through its existing
+> protocol. Publication does not automatically send a pack to a Pi.
+
 This document serves as the Phase 1 architectural audit and technical specification for introducing QR-based mobile question uploads to the Offline Assessment ecosystem.
 
 ---

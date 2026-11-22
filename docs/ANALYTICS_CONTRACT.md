@@ -1,5 +1,23 @@
 # Student Analytics and History contract
 
+## Current Phase 5/6 behavior
+
+The Phase 5 implementation extends the legacy topic-only descriptions below with
+reviewed canonical concepts, prerequisites and append-only exact-version mapping
+decisions. `view=concepts` uses only approved current mappings and owned completed
+evidence; unmapped topics remain available. See
+[the Phase 5 report](KNOWLEDGE_INTELLIGENCE_PHASE5_REPORT.md) for its API and
+conservative comparison/recovery/retention rules. No inferred prerequisite or
+fabricated mastery is permitted.
+
+Phase 6 batches one bounded web/device History page's pinned snapshots, profile
+names, ownership labels and institute context. UUIDs, ordering, scoring, confidence,
+timing, exact versions, detail authorization and the recent Analytics denominator
+are unchanged. Single-attempt review remains separately authorized. Batch loading
+never assigns unclaimed legacy evidence or loads foreign private version bytes.
+Acceptance evidence and unresolved release gates are in
+[the integration report](PHASE6_PLATFORM_INTEGRATION_REPORT.md).
+
 ## Student-facing Analytics
 
 The student web dashboard calculates its recent performance metrics from the authorized StudyProfile History response. It does not depend on a separate aggregate Analytics API. The dashboard requests `GET /api/v1/student/profiles/{profile_id}/history?limit=20`, then derives the selected recent window (5, 10, or 20 completed attempts) in the web client.

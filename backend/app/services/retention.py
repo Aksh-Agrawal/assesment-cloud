@@ -76,4 +76,7 @@ class Retention:
         else:
             status = "due" if self.due_at <= now else "upcoming"
         return {"status": status, "day": self.day, "due_at": self.due_at,
-                "history": list(self.history)}
+                "history": list(self.history), "verified_at": self.anchor,
+                "overdue": status == "due" and self.due_at < now,
+                "failed_reviews": sum(not event["passed"] for event in self.history),
+                "completed_reviews": len(self.history)}

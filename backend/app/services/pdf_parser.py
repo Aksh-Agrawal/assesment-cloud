@@ -107,7 +107,7 @@ def _infer_subject(text: str) -> str:
     return "General Practice"
 
 
-def parse_pdf_questions(pdf_bytes: bytes, fallback_title: str = "Uploaded Assessment") -> dict[str, Any]:
+def parse_pdf_questions(pdf_bytes: bytes, fallback_title: str = "Uploaded Assessment", *, text_pages=None) -> dict[str, Any]:
     """Parse multiple-choice questions from PDF bytes using PyMuPDF.
 
     Returns dict containing:
@@ -115,32 +115,23 @@ def parse_pdf_questions(pdf_bytes: bytes, fallback_title: str = "Uploaded Assess
       - metadata: dict(title, subject, chapter, page_count)
       - warnings: list[str]
     """
-    if not pdf_bytes:
+    if text_pages is not None:
+        raw_pages = text_pages
+    elif not pdf_bytes:
         raise PdfParseError("Empty PDF file")
-
-    try:
-        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    except Exception as err:
-        raise PdfParseError(f"Could not open PDF file: {err}") from err
-
-    if doc.page_count == 0:
+    else:
+        try:
+            doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        except Exception as err:
+            raise PdfParseError(f"Could not open PDF file: {err}") from err
+        if doc.page_count == 0 or doc.page_count > 80:
+            doc.close()
+            raise PdfParseError("Use a PDF with 1–80 pages")
+        if _is_scanned_pdf(doc):
+            doc.close()
+            raise ScannedPdfError("This looks like a scanned PDF. OCR processing is not currently available.")
+        raw_pages = [page.get_text("text") for page in doc]
         doc.close()
-        raise PdfParseError("PDF contains no pages")
-
-    if _is_scanned_pdf(doc):
-        doc.close()
-        # Per specification: Return clear message when OCR is unavailable
-        raise ScannedPdfError(
-            "This looks like a scanned PDF. OCR processing is not currently available."
-        )
-
-    # Extract text block by block preserving page flow
-    raw_pages = []
-    for page_idx in range(doc.page_count):
-        page = doc[page_idx]
-        text = page.get_text("text")
-        raw_pages.append(text)
-    doc.close()
 
     full_text = "\n\n".join(raw_pages)
     answer_key_map = _extract_answer_key_map(full_text)
