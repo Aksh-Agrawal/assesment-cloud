@@ -167,3 +167,7 @@ folder Library, imports, assignments/resources, and Knowledge Map. Frontend
 unit tests remain 81/81 passing. The three migration/permission regression suites
 passed five cases on SQLite/PostgreSQL. The device runner's package-collision
 fix passed a real child-process smoke test with a shadowing backend package.
+
+The independent device gate now tests a disposable archive of the pinned source
+with clean default configuration. All 433 device software tests passed with no
+skips; no physical hardware was exercised.
