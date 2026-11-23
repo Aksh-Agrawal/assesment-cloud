@@ -9,7 +9,7 @@ const origin = process.env.KNOWLEDGE_TEST_URL || "http://127.0.0.1:3105";
 assert.ok(["localhost", "127.0.0.1"].includes(new URL(origin).hostname));
 const output = resolve(process.env.KNOWLEDGE_TEST_OUTPUT || "../artifacts/knowledge-phase5");
 mkdirSync(output, { recursive: true });
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+const browser = await chromium.launch({ channel: "msedge", executablePath: process.env.BROWSER_EXECUTABLE, headless: true });
 const date = "2026-11-22T08:00:00Z";
 const profiles = ["p1", "p2"].map(id => ({ id, name: id === "p1" ? "Pilot learner" : "Other profile", exam_context: "JEE Main", status: "active" }));
 const quadrants = { confident_correct: 1, confident_wrong: 2, uncertain_correct: 1, uncertain_wrong: 1 };
@@ -27,7 +27,7 @@ async function audit(page) {
   await page.addScriptTag({ content: readFileSync(require.resolve("axe-core/axe.min.js"), "utf8") });
   const violations = await page.evaluate(async () => (await window.axe.run(document.querySelector("main"), {
     runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
-  })).violations.map(item => item.id));
+  })).violations.map(item => ({id: item.id, targets: item.nodes.map(node => node.target)})));
   assert.deepEqual(violations, []);
   const short = await page.locator("main button, main select, main summary").evaluateAll(elements => elements
     .filter(element => element.getClientRects().length && !element.disabled)

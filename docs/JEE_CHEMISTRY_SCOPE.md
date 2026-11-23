@@ -91,7 +91,7 @@ Every exported topic/difficulty was checked against the active annotations.
 Labels remain provisional source annotations, not teacher validation or empirical
 difficulty calibration.
 
-Production storage and existing device copies have not been modified. Deploy
+The matching annotations were uploaded and exact-byte verified in private production storage on 2026-11-22. Existing device copies have not been modified. Deploy
 backend and frontend together because the answer-check contract now requires
 learning context; place the matching annotation sidecar in the configured private
 storage. Publishing the rebuilt offline release is a separate existing workflow.
@@ -134,3 +134,36 @@ SQLite downgrade guard fixtures now stamp the revision whose guard is under
 test, and the readiness migration fixture prevents development create_all from
 creating tables ahead of Alembic. On macOS the unrelated isolated-import worker
 fails because RLIMIT_AS is unsupported; Linux CI validates that worker.
+
+
+## Deployment attempt status
+
+Production database migrated to `20261122_03`; live API `/ready` returned HTTP
+200 with `migration=current`, and the Render frontend login returned HTTP 200.
+The application source release remains in PR #4. Vercel rejected its deployment
+because the commit author lacks hosting-team access; Render dashboard access is
+unavailable. No new app deployment has been verified.
+
+Hosted backend verification executed 499 cases with no skips: 494 passed and
+five failed in existing assignment/concept migration assertions, institute/device
+validation, exact device replay and restricted runtime concept permissions.
+These failures were corrected before another hosted run: migration assertions
+match immutable-trigger database errors, the restricted-role fixture reproduces
+existing catalog read grants, exact replay accepts both documented durable 2xx
+acknowledgements while verifying one stored result, and the institute device
+catalog carries the immutable pack title separately from the assignment title. Local chemistry and
+Library/Practice regression selection: 45 passed, 11 environment-gated skips;
+PostgreSQL Library/institute/learning selection: 50 passed. Frontend unit tests:
+81 passed. The broader local run passed 369 tests, skipped 91 environment-gated
+cases, and failed the macOS-only RLIMIT_AS setup in the isolated import worker.
+
+Release preparation also repairs accessible names for import, resource,
+assignment and analytics controls and the prior-mistake link's touch target.
+The independent device runner explicitly loads the cloud evidence plugin before
+pytest processes the device checkout, preventing a package-name collision.
+
+All five rendered frontend acceptance areas passed locally: chemistry learning,
+folder Library, imports, assignments/resources, and Knowledge Map. Frontend
+unit tests remain 81/81 passing. The three migration/permission regression suites
+passed five cases on SQLite/PostgreSQL. The device runner's package-collision
+fix passed a real child-process smoke test with a shadowing backend package.

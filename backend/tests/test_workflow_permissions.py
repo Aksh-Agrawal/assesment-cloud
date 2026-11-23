@@ -54,6 +54,12 @@ def test_workflow_restricted_role_permissions(tmp_path):
         config = Config("backend/alembic.ini")
         config.attributes["database_url"] = target.render_as_string(hide_password=False)
         command.upgrade(config, "20261117_01")
+        # Reproduce the existing server's read-only catalog grants. The additive
+        # migrations are required to preserve them, rather than provision them.
+        with engine.begin() as c:
+            for table in ("content_versions", "question_packs", "question_sets"):
+                c.execute(text(f"GRANT SELECT ON {table} TO assessment_backend"))
+                c.execute(text(f"CREATE POLICY test_catalog_read ON {table} FOR SELECT TO assessment_backend USING(true)"))
         def authorization_snapshot():
             # Additive Phase 3/4 tables have their own assertions below. Every
             # pre-existing table, column grant, policy and trigger stays exact.

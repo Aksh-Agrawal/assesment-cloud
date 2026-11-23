@@ -48,7 +48,7 @@ export default function StudentAnalytics({ profileId, attempts, recovery, retent
       </section>
     </>}
     {view === "Knowledge Map" && <>
-      <label>Knowledge view<select value={mapKind} onChange={event => setMapKind(event.target.value)}>
+      <label>Knowledge view<select aria-label="Knowledge view" value={mapKind} onChange={event => setMapKind(event.target.value)}>
         <option value="topics">Recorded topics</option><option value="concepts">Reviewed concepts</option>
       </select></label>
       {mapKind === "concepts" ? <StudentConcepts key={profileId + windowSize} profileId={profileId} windowSize={windowSize}

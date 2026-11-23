@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from sqlalchemy import inspect, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from backend.app.api.routes.uploads import save_pack
@@ -52,7 +52,7 @@ def test_phase5_upgrade_rebuild_rollback_preserves_existing_domain(database, tmp
         session.commit()
     retained = domain_snapshot(engine, names)
     for action in ("UPDATE", "DELETE"):
-        with engine.begin() as connection, pytest.raises(IntegrityError, match="immutable"):
+        with engine.begin() as connection, pytest.raises(DBAPIError, match="immutable"):
             connection.execute(text("UPDATE question_concept_mappings SET status='rejected'" if action == "UPDATE"
                                     else "DELETE FROM question_concept_mappings"))
     with pytest.raises(RuntimeError, match="Retain Phase 5 curation evidence"):

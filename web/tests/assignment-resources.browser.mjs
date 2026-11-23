@@ -6,7 +6,7 @@ import {BrowserEvidence} from './browser-evidence.mjs';
 const require=createRequire(import.meta.url),{chromium}=require('playwright');
 const origin=process.env.LEARNING_TEST_URL||'http://127.0.0.1:3104';
 assert.ok(['localhost','127.0.0.1'].includes(new URL(origin).hostname));
-const browser=await chromium.launch({channel:'msedge',headless:true});
+const browser=await chromium.launch({channel:'msedge',executablePath:process.env.BROWSER_EXECUTABLE,headless:true});
 const evidence=new BrowserEvidence(process.env.LEARNING_TEST_OUTPUT||'../artifacts/phase6/browser/assignments');
 const clone=value=>structuredClone(value);
 const profile={id:'p1',account_id:'account',name:'JEE learner',exam_context:'JEE Main',status:'active'};
