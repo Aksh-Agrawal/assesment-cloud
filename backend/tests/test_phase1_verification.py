@@ -154,8 +154,13 @@ def test_phase1_readiness_database_transition(database):
         )
 
 
-def test_phase1_health_readiness_http_transition(database, tmp_path):
+def test_phase1_health_readiness_http_transition(database, tmp_path, monkeypatch):
     engine, config = database
+    if engine.dialect.name == "sqlite":
+        from backend.app.db.models import Base
+        # This test advances Alembic itself; development create_all must not
+        # create future tables before their migrations run.
+        monkeypatch.setattr(Base.metadata, "create_all", lambda _engine: None)
     app = create_app(Settings(database_url=config.attributes["database_url"],
                               content_storage_path=tmp_path / "objects"))
     postgres = engine.dialect.name == "postgresql"

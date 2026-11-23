@@ -610,7 +610,7 @@ def device_catalog(
     return {
         "schema_version": 1,
         "packs": [
-            work_view(row)
+            {**work_view(row), "assignment_title": row[0].title, "title": row[2].title}
             for row in rows
             if _aware(row[0].available_from) <= request.app.state.clock()
         ],

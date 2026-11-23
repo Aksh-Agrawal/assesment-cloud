@@ -339,6 +339,7 @@ def queue_install(session, row, link, now):
 def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: DB, account: Student,
                   stage: str | None = Query(default=None, pattern=r"^[a-f0-9]{64}$")):
     from backend.app.api.routes.uploads import save_pack
+    from backend.app.services.jee_learning import annotations, enrich_snapshot
 
     profile = owned(session, account, profile_id)
     if stage is None:
@@ -354,12 +355,15 @@ def send_recovery(profile_id: UUID, concept_id: str, request: Request, session: 
     if profile.status != "active" or link is None:
         raise HTTPException(409, "Connect this study profile to a Raspberry Pi first.")
     now = request.app.state.clock()
-    concept = recovery_concepts(session, account, profile, now).get(concept_id)
+    concept = recovery_concepts(session, account, profile, now, storage=request.app.state.storage).get(concept_id)
     if not concept or not concept.candidate or concept.check_stage(concept_id) != stage:
         raise HTTPException(409, "A fresh recovery question is not available yet.")
     pack_id, question_id = concept.candidate
+    if not isinstance(pack_id, int):
+        raise HTTPException(409, "This archive question is available for browser practice.")
     data = session.scalar(select(ContentVersion.data).where(ContentVersion.pack_id == pack_id))
-    content = json.loads(data)
+    content = enrich_snapshot(json.loads(data), annotations(request.app.state.storage))
+    content.pop("jee_labels", None)
     question = next(q for q in content["questions"] if q["id"] == question_id)
     set_id = concept.pi_pack_id(profile.id, concept_id)
     if session.get(QuestionSet, set_id) is None:
@@ -451,7 +455,7 @@ def device_analytics_checks(link_id: UUID, local_profile_id: str, request: Reque
     link = device_link(session, device, link_id, local_profile_id)
     account = session.get(StudentAccount, link.student_account_id)
     profile = session.get(StudyProfile, link.study_profile_id)
-    view = recovery_analytics_view(session, account, profile, request.app.state.clock(), link_id=link.id)
+    view = recovery_analytics_view(session, account, profile, request.app.state.clock(), link_id=link.id, storage=request.app.state.storage)
     limit = 100
     return {
         "schema_version": 1, "study_profile_id": profile.id,

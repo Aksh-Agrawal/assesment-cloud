@@ -10,7 +10,7 @@ const origin = process.env.IMPORT_TEST_URL || 'http://127.0.0.1:3103';
 assert.ok(['localhost', '127.0.0.1'].includes(new URL(origin).hostname));
 const output = resolve(process.env.IMPORT_TEST_OUTPUT || '../artifacts/phase6/browser/import'); mkdirSync(output, { recursive: true });
 const evidence = new BrowserEvidence(output);
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const browser = await chromium.launch({ channel: 'msedge', executablePath: process.env.BROWSER_EXECUTABLE, headless: true });
 const clone = value => JSON.parse(JSON.stringify(value));
 const question = { id: 'q-one', position: 1, question_text: 'What is 2 + 2?', question_type: 'mcq', options: ['3', '4', '5', '6'].map((text, i) => ({key:'ABCD'[i], text})), correct_key: '', explanation:'', subject:'', chapter:'', topic:'', difficulty:1, source_filename:'paper.csv', source_page:2, source_number:'1', warnings:['Check the answer key.'], reviewed:false, media_ids:[] };
 const freshJob = () => ({ id:'job-one', profile_id:'p1', status:'queued', revision:1, draft:{metadata:{title:'My revision',subject:'Mathematics',chapter:'Arithmetic',exam_context:'JEE Main',language:'English',source:'My upload'},questions:[clone(question)],headers:[]}, warnings:['Found 1 candidate. Check the source for missed questions.'],error_message:null,result_set_id:null,resource_id:null,assets:[] });

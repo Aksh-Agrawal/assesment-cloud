@@ -5,10 +5,13 @@ contact a configured service, or certify physical hardware.
 """
 
 import argparse
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -30,10 +33,7 @@ def device_environment(environment, device, output):
         child.pop(key, None)
     child.update(PYTHONPATH=str(REPOSITORY_ROOT), DEVICE_REPO_PATH=str(device),
                  QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
-                 CONTENT_STORAGE_PATH=str(output / "objects"),
-                 ASSESS_DATA_DIR=str(output / "device-data"),
-                 ASSESS_MEDIA_DIR=str(output / "media"), ASSESS_UPDATE_DIR=str(output / "updates"),
-                 ASSESS_UPDATE_INBOX=str(output / "inbox"), ASSESS_DOWNLOAD_DIR=str(output / "downloads"))
+                 CONTENT_STORAGE_PATH=str(output / "objects"))
     return child
 
 
@@ -49,7 +49,6 @@ def main(argv=None):
     try:
         if not (device / "app/data/repo.py").is_file():
             raise ValueError("The explicit device source checkout is required")
-        environment = device_environment(os.environ, device, output)
         revision = subprocess.run(["git", "-C", str(device), "rev-parse", "HEAD"], check=True,
                                   capture_output=True, text=True, timeout=10).stdout.strip()
         if os.environ.get("PHASE6_DEVICE_REVISION", revision) != revision:
@@ -60,12 +59,25 @@ def main(argv=None):
             raise ValueError("No device tests found")
         token = uuid4().hex
         evidence = output / f"execution-{token}.json"
-        with (output / "pytest.log").open("w", encoding="utf-8") as log:
-            completed = subprocess.run([
-                sys.executable, "-m", "pytest", "tests", "-o", "addopts=", "-q",
-                "-p", "backend.tools.verify_database_phase1", "--phase1-evidence", str(evidence),
-                "--phase1-token", token, f"--junitxml={output / 'pytest.xml'}",
-            ], cwd=device, env=environment, stdout=log, stderr=subprocess.STDOUT, timeout=1200)
+        # Run the pinned source with its normal defaults in a disposable checkout.
+        # This keeps default-config tests valid without touching a user's device data.
+        archive = subprocess.run(["git", "-C", str(device), "archive", "HEAD"],
+                                 check=True, capture_output=True, timeout=30).stdout
+        with tempfile.TemporaryDirectory(prefix="device-source-", dir=output) as temporary:
+            sandbox = Path(temporary)
+            with tarfile.open(fileobj=io.BytesIO(archive)) as source:
+                source.extractall(sandbox, filter="data")
+            environment = device_environment(os.environ, sandbox, output)
+            with (output / "pytest.log").open("w", encoding="utf-8") as log:
+                completed = subprocess.run([
+                    sys.executable, "-c",
+                    "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+                    "import pytest; from backend.tools import verify_database_phase1 as evidence; "
+                    "raise SystemExit(pytest.main(sys.argv[1:], plugins=[evidence]))",
+                    str(REPOSITORY_ROOT), "tests", "-o", "addopts=", "-q",
+                    "--phase1-evidence", str(evidence),
+                    "--phase1-token", token, f"--junitxml={output / 'pytest.xml'}",
+                ], cwd=sandbox, env=environment, stdout=log, stderr=subprocess.STDOUT, timeout=1200)
         summary.update(evidence_summary(evidence, token, required=(), mandatory_files=mandatory))
         success = completed.returncode == summary["pytest_exitstatus"] == 0 and not any(
             summary[key] for key in ("required_not_passed", "required_collection_skips",

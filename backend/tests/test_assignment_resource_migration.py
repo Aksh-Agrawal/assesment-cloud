@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from sqlalchemy import select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from backend.app.db.models import (
@@ -68,11 +68,11 @@ def test_phase4_migration_preserves_domain_and_guards_submitted_evidence(databas
         session.commit()
     for table in ('assignment_submission_revisions','assignment_submission_assets','assignment_feedback'):
         for action in ('UPDATE','DELETE'):
-            with engine.connect() as connection, pytest.raises(IntegrityError), connection.begin():
+            with engine.connect() as connection, pytest.raises(DBAPIError, match="immutable"), connection.begin():
                 sql = f'DELETE FROM {table}' if action == 'DELETE' else f'UPDATE {table} SET ' + ('number=number' if table.endswith('revisions') else 'asset_id=asset_id' if table.endswith('assets') else 'notes=notes')
                 connection.execute(text(sql))
     for table, column in (('assignment_submissions','membership_id'), ('source_assets','storage_key')):
-        with engine.connect() as connection, pytest.raises(IntegrityError, match='immutable'), connection.begin():
+        with engine.connect() as connection, pytest.raises(DBAPIError, match='immutable'), connection.begin():
             replacement = 'changed-source.txt' if column == 'storage_key' else uuid4() if engine.dialect.name == 'postgresql' else uuid4().hex
             connection.execute(text(f'UPDATE {table} SET {column}=:replacement'), {'replacement':replacement})
     assert domain_snapshot(engine,names) == before

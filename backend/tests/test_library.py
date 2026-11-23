@@ -231,7 +231,7 @@ def test_persisted_selection_prevents_destructive_downgrade_and_history_is_retai
     config = Config("backend/alembic.ini")
     config.attributes["database_url"] = client.app.state.settings.database_url
     if client.app.state.engine.dialect.name == "sqlite":
-        command.stamp(config, "head")  # This fixture creates a disposable schema via metadata.
+        command.stamp(config, "20261029_01")  # This fixture creates a disposable schema via metadata.
     with pytest.raises(RuntimeError, match="Library data exists"):
         command.downgrade(config, "20261028_02")
     with client.app.state.session_factory() as session:

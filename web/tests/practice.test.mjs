@@ -35,9 +35,10 @@ function harness(file, props, api) {
     useEffect(fn, deps) { const i = effectCursor++, key = JSON.stringify(deps);
       if (deps === undefined || !(i in dependencies) || dependencies[i] !== key) { dependencies[i] = key; jobs.push(fn); } },
   };
-  const Component = compile(file, { react: hooks, "next/link": { __esModule: true, default: "a" },
+  const Component = compile(file, { react: hooks, "next/image": { __esModule: true, default: "img" }, "next/link": { __esModule: true, default: "a" },
     "next/navigation": { useRouter: () => router }, "@/lib/student-api": { studentApi: api },
     "@/lib/api": { ApiError: class extends Error {} }, "@/lib/practice": { ...domain, practiceClock: () => 1000 },
+    "@/components/jee-rich-text": { __esModule: true, default: "jee-rich-text" },
     "@/components/practice-setup": { __esModule: true, default: "practice-setup" },
   }).default;
   function render() {

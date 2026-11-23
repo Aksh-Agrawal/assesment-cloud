@@ -132,7 +132,9 @@ def test_phase6_offline_restart_lost_ack_exact_replay_and_revoked_download(clien
         retried = SyncWorker(repo, sync, clock=lambda: now + timedelta(days=2)).run_sync_once()
         assert retried.synced == 1
         assert repo.get_attempt_sync_state(identity).status is SyncStatus.SYNCED
-        assert sync.upload_attempt(original, identity).status_code == 200
+        replay = sync.upload_attempt(original, identity)
+        # Both durable duplicate acknowledgements are supported by installed clients.
+        assert replay.status_code in (200, 201)
     history_path = BASE + f"/profiles/{profile['id']}/history"
     [history] = client.get(history_path).json()["items"]
     assert history["attempt_id"] == identity

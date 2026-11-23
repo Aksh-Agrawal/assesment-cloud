@@ -82,7 +82,7 @@ export default function StudentRecovery({
             concept.draft_id ? "Check in progress" : concept.can_start ? "Ready to check" : concept.status === "waiting" ? "Scheduled" : "Recommended practice"}.
             {" "}{recoveryReasonLabels[concept.recommendation?.reason ?? "missed_topic"]}</p>
           <p>{concept.recommendation?.observations ?? 0} rated observations; {concept.recommendation?.available_questions ?? 0} fresh questions available.</p>
-          <Link href={`/history/${concept.mistake_attempt_id}`}>Review prior mistake</Link>
+          <Link className="button secondary" href={`/history/${concept.mistake_attempt_id}`}>Review prior mistake</Link>
           {concept.can_start || concept.draft_id ? <RecoveryActions profileId={profileId} target={concept} kind="recovery" onRefresh={onRefresh} /> :
             <p>Add suitable questions to Practice when a fresh check is unavailable.</p>}
         </article>)}

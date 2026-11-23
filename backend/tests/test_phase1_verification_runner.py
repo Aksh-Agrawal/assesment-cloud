@@ -51,7 +51,7 @@ def test_device_environment_preserves_required_cloud_source_and_scrubs_live_sett
     assert "production-secret" not in json.dumps(child)
     assert "ASSESS_API_URL" not in child and "TEST_DATABASE_URL" not in child
     assert "WORKFLOW_TEST_ADMIN_URL" not in child and "PYTEST_ADDOPTS" not in child
-    assert child["ASSESS_DATA_DIR"] == str(output / "device-data")
+    assert not any(key.startswith(("ASSESS_", "QUESTRAA_")) for key in child)
 
 
 def test_gate_rejects_a_skipped_required_class_even_when_the_file_has_other_tests(tmp_path):

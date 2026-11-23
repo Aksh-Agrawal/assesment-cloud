@@ -302,7 +302,7 @@ def restore(profile_id: UUID, request: Request, session: DB, account: Student):
 @router.get("/profiles/{profile_id}/analytics")
 def analytics(profile_id: UUID, request: Request, session: DB, account: Student):
     profile = owned(session, account, profile_id)
-    return recovery_analytics_view(session, account, profile, request.app.state.clock())
+    return recovery_analytics_view(session, account, profile, request.app.state.clock(), storage=request.app.state.storage)
 
 
 class DismissRecovery(Input):
@@ -318,7 +318,7 @@ def dismiss_recovery(profile_id: UUID, concept_id: str, body: DismissRecovery,
                     .values(updated_at=StudyProfile.updated_at))
     session.refresh(profile)
     now = request.app.state.clock()
-    concept = recovery_concepts(session, account, profile, now).get(concept_id)
+    concept = recovery_concepts(session, account, profile, now, storage=request.app.state.storage).get(concept_id)
     if (profile.status != "active" or concept is None
             or concept.view(concept_id, now, True)["recommendation"]["id"] != body.recommendation_id
             or concept.verified_attempt_id or concept.draft_id):

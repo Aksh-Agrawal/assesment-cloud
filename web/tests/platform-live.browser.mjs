@@ -29,9 +29,9 @@ const seed = spawnSync(python, ["-c", [
   "from backend.app.api.routes.uploads import save_pack",
   "from backend.app.services.library import JEE_MAIN_INDEX_KEY",
   "Base.metadata.create_all(app.state.engine)",
-  "app.state.storage.put(JEE_MAIN_INDEX_KEY,b'{\"total\":1,\"chapters\":[{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"Motion\",\"subject\":\"Physics\",\"count\":1,\"years\":[2026]}]}')",
+  "app.state.storage.put(JEE_MAIN_INDEX_KEY,b'{\"total\":1,\"chapters\":[{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"General Organic Chemistry\",\"subject\":\"Chemistry\",\"count\":1,\"years\":[2026]}]}')",
   "data=json.loads(Path('content/sample_biology.json').read_bytes())",
-  "data['set'].update(id='phase6-live',title='Phase 6 synthetic practice',subject='JEE Main Physics',chapter='Motion')",
+  "data['set'].update(id='jee-main-phase6-live',title='Phase 6 synthetic practice',subject='JEE Main Chemistry',chapter='General Organic Chemistry')",
   "data['questions']=[dict(data['questions'][0],question_text='Which option is labelled A?',correct_key='A',explanation='A is the labelled answer in this synthetic fixture.')]",
   "now=datetime.now(UTC)",
   "with app.state.session_factory() as session:",
@@ -66,10 +66,12 @@ try {
   server(python, ["-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1", "--port", "8116", "--no-access-log"], root, "backend.log");
   server(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "localhost", "--port", "3116"], process.cwd(), "web.log");
   await Promise.all([ready(api + "/health"), ready(origin + "/register")]);
-  browser = await chromium.launch({ channel: "msedge", headless: true });
+  browser = await chromium.launch({ channel: "msedge", executablePath: process.env.BROWSER_EXECUTABLE, headless: true });
   for (const width of [1440, 1024, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
     await evidence.watch(page, `student-${width}`);
+    // The journey intentionally visits registration and login without a session.
+    evidence.expectFailure(origin + "/api/student/me");
     await page.goto(origin + "/register");
     const email = `phase6-${width}@example.test`, password = "synthetic-browser-password";
     await page.getByLabel("Display name").fill("Synthetic learner");
@@ -91,14 +93,20 @@ try {
     await page.waitForURL(/\/profiles\/[a-f0-9-]+$/);
     const profile = page.url().split("/").at(-1);
     await page.goto(origin + "/home");
-    await page.getByRole("link", { name: "Library", exact: true }).first().click();
+    await page.goto(origin + "/library/" + profile);
+    await page.getByRole("button", { name: "Open Chemistry folder", exact: true }).click();
+    await page.getByRole("button", { name: "Open General Organic Chemistry folder", exact: true }).click();
     await page.getByRole("heading", { name: "Phase 6 synthetic practice", exact: true }).waitFor();
     await page.getByText("Save options", { exact: true }).click();
     await page.getByRole("button", { name: "Save to My Library", exact: true }).click();
     await page.getByText("Saved to My Library for your account.", { exact: true }).waitFor();
     await page.getByRole("button", { name: "My Library", exact: true }).click();
+    await page.getByRole("button", { name: "Open Chemistry folder", exact: true }).click();
+    await page.getByRole("button", { name: "Open General Organic Chemistry folder", exact: true }).click();
     await page.getByRole("button", { name: "Add to Practice", exact: true }).click();
     await page.getByRole("link", { name: "Open Practice", exact: true }).first().click();
+    await page.getByRole("button", { name: "Open Chemistry folder", exact: true }).click();
+    await page.getByRole("button", { name: "Open General Organic Chemistry folder", exact: true }).click();
     await page.getByRole("link", { name: "Practice on Web", exact: true }).click();
     await page.getByRole("button", { name: "Start practice", exact: true }).click();
     await page.waitForURL(/\/web-practice\/[a-f0-9-]+$/);
@@ -118,10 +126,14 @@ try {
     assert.equal(knowledge.overall.graded, 1);
     assert.equal(knowledge.overall.quadrants.confident_correct, 1);
     await page.goto(origin + "/practice/" + profile);
+    await page.getByRole("button", { name: "Open Chemistry folder", exact: true }).click();
+    await page.getByRole("button", { name: "Open General Organic Chemistry folder", exact: true }).click();
     await page.getByText("Raspberry Pi and practice options", { exact: true }).click();
     await page.getByRole("button", { name: "Remove from Practice", exact: true }).click();
     await page.goto(origin + "/library/" + profile);
     await page.getByRole("button", { name: "My Library", exact: true }).click();
+    await page.getByRole("button", { name: "Open Chemistry folder", exact: true }).click();
+    await page.getByRole("button", { name: "Open General Organic Chemistry folder", exact: true }).click();
     await page.getByRole("heading", { name: "Phase 6 synthetic practice", exact: true }).waitFor();
     assert.equal((await json(page, `library?profile_id=${profile}&collection=true`)).items[0].saved, true);
     assert.equal((await json(page, `profiles/${profile}/history`)).items.length, 1);
